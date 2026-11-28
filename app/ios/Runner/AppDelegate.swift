@@ -476,9 +476,10 @@ enum ProtectorSesion {
     if instalado { return }
     instalado = true
     let clase: AnyClass = AVAudioSession.self
+    // por nombre: `setActive:error:` no se puede nombrar desde Swift (está marcado no disponible)
     let pares: [(Selector, Selector)] = [
-      (#selector(AVAudioSession.setActive(_:options:)), #selector(AVAudioSession.caudal_setActive(_:options:))),
-      (#selector(AVAudioSession.setActive(_:)), #selector(AVAudioSession.caudal_setActive(_:))),
+      (NSSelectorFromString("setActive:withOptions:error:"), NSSelectorFromString("caudal_setActive:options:error:")),
+      (NSSelectorFromString("setActive:error:"), NSSelectorFromString("caudal_setActive:error:")),
     ]
     for (original, nuestro) in pares {
       if let a = class_getInstanceMethod(clase, original), let b = class_getInstanceMethod(clase, nuestro) {
