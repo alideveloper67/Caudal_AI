@@ -45,6 +45,8 @@ workflows:
       - name: Dependencias de Dart
         script: |
           cd app
+          # CocoaPods y no Swift Package Manager (ver .github/workflows/ios.yml)
+          flutter config --no-enable-swift-package-manager
           flutter pub get
       - name: Compilar sin firma
         # Flutter genera el Podfile e instala los pods durante la compilacion.

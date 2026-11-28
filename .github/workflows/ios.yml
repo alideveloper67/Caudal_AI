@@ -82,7 +82,12 @@ jobs:
           cache: true
 
       - name: Dependencias de Dart
-        run: flutter pub get
+        # Con CocoaPods y no con Swift Package Manager: el paquete Swift de flutter_chrome_cast
+        # declara iOS 15 pero deja entrar un google-cast-sdk que exige iOS 16 y Xcode no compila.
+        # Su podspec fija google-cast-sdk ~> 4.8.4, que sí va.
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter pub get
 
       # Flutter genera el Podfile al compilar si no esta en el repo; la cache
       # se guarda igual y se renueva cuando cambian los paquetes de Dart.
