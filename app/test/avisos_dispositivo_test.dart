@@ -41,7 +41,18 @@ void main() {
     expect(guardado!.length, 36);
   });
 
-  test('registrar no hace nada fuera de Android', () async {
+  test('registrar no hace nada fuera de Android e iPhone', () async {
+    SharedPreferences.setMockInitialValues({});
+    Plataforma.forzada = TargetPlatform.windows;
+    addTearDown(() => Plataforma.forzada = null);
+
+    await AvisosDispositivo.registrar(_SesionRota());
+
+    final p = await SharedPreferences.getInstance();
+    expect(p.getString('caudal_token_aviso'), isNull);
+  });
+
+  test('en iPhone también se registra (CaudalFondo avisa con la app cerrada)', () async {
     SharedPreferences.setMockInitialValues({});
     Plataforma.forzada = TargetPlatform.iOS;
     addTearDown(() => Plataforma.forzada = null);
@@ -49,6 +60,6 @@ void main() {
     await AvisosDispositivo.registrar(_SesionRota());
 
     final p = await SharedPreferences.getInstance();
-    expect(p.getString('caudal_token_aviso'), isNull);
+    expect(p.getString('caudal_token_aviso')?.length, 36);
   });
 }
