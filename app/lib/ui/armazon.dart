@@ -510,7 +510,7 @@ class _ArmazonState extends State<Armazon> {
     );
     // el modo coche se abre al conectar el Bluetooth del coche: solo en Android, debajo del Armazon
     if (kIsWeb) return AtajosTeclado(alBuscar: () => _ir(1), child: raiz);
-    return Plataforma.esAndroid ? VigiaCoche(child: raiz) : raiz;
+    return Plataforma.esAndroid || Plataforma.esIOS ? VigiaCoche(child: raiz) : raiz;
   }
 
   void _abrirEnPestana(Widget pagina) =>

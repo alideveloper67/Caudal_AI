@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show MethodChannel;
 
 import '../nucleo/coleccion.dart';
 import '../nucleo/letra_bloqueo.dart';
+import '../nucleo/letra_pantalla_bloqueo.dart';
 import '../nucleo/letras_cache.dart';
 import '../nucleo/plataforma.dart';
 import '../nucleo/premium_letras.dart';
@@ -14,6 +15,7 @@ import 'biblioteca_auto.dart';
 import 'eq_adaptable_control.dart';
 import 'frenos.dart';
 import 'reproductor.dart';
+import 'sesion_ios.dart';
 import 'widget_inicio.dart';
 
 /// Puente con el sistema: notificacion con controles (Android), pantalla de
@@ -179,6 +181,10 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
   /// wifi: con la pantalla apagada, si no, la siguiente canción no se abre.
   /// Al parar se sueltan con un pequeño retraso, para no soltar entre canciones.
   void _energia(bool activo) {
+    if (Plataforma.esIOS) {
+      _sesionIOS(activo);
+      return;
+    }
     if (!Plataforma.esAndroid) return;
     if (activo) {
       _soltarEnergia?.cancel();
@@ -192,6 +198,22 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
         _soltarEnergia = null;
         _energiaPuesta = false;
         _canalEnergia.invokeMethod('mantener', false).catchError((_) {});
+      });
+    }
+  }
+
+  /// iPhone: la sesión de audio se protege mientras suena (sesion_ios.dart). Al parar se suelta
+  /// con el mismo retraso que la energía en Android, para no soltarla entre canciones.
+  Timer? _soltarSesion;
+  void _sesionIOS(bool activo) {
+    if (activo) {
+      _soltarSesion?.cancel();
+      _soltarSesion = null;
+      unawaited(SesionIOS.sonando(true));
+    } else {
+      _soltarSesion ??= Timer(const Duration(seconds: 25), () {
+        _soltarSesion = null;
+        unawaited(SesionIOS.sonando(false));
       });
     }
   }
@@ -242,6 +264,9 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
 
   static bool get _letraActiva {
     try {
+      // iPhone: el interruptor «Letra en la pantalla bloqueada» (en Android va en su propia
+      // notificación, LetraEnBloqueo); aquí, en la línea del artista del bloqueo
+      if (Plataforma.esIOS && LetraEnBloqueo.i.activa.value) return true;
       return esPremiumLetras();
     } catch (_) {
       return false;
@@ -280,7 +305,18 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
 
   void _subtitulo(String texto) {
     final item = mediaItem.value;
-    if (item == null || item.id != _ultimaClave || item.displaySubtitle == texto) return;
+    if (item == null || item.id != _ultimaClave) return;
+    if (Plataforma.esIOS) {
+      // el bloqueo del iPhone solo enseña título y artista (audio_service no pasa el subtítulo
+      // a iOS): el verso va en la línea del artista, y sin verso vuelve el artista
+      final p = r.actual;
+      final artista = p == null ? '' : '${p['artista'] ?? ''}';
+      final linea = texto.isEmpty ? artista : '♪ $texto';
+      if (item.artist == linea && item.displaySubtitle == texto) return;
+      mediaItem.add(item.copyWith(artist: linea, displaySubtitle: texto));
+      return;
+    }
+    if (item.displaySubtitle == texto) return;
     mediaItem.add(item.copyWith(displaySubtitle: texto));
   }
 

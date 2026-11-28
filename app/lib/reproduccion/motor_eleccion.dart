@@ -32,7 +32,9 @@ class FalloNativo {
   /// el asignador de memoria (Scudo) sin memoria: todo lo que se ve cuando cae mientras suena.
   bool get delMotor => RegExp(
         r'libmpv|libav(codec|format|util|filter)|libswresample|CodecLooper|MediaCodec|AudioTrack|'
-        r'libaudioclient|Scudo|NO MEMORY|mpv/|ao/|demux',
+        r'libaudioclient|Scudo|NO MEMORY|mpv/|ao/|demux|'
+        // iPhone: los frameworks del libmpv de iOS y la salida de sonido de Apple
+        r'\bMpv\b|Avcodec|Avformat|Avutil|Avfilter|Swresample|Swscale|AudioToolbox|AVFAudio|AudioUnit|MediaToolbox',
         caseSensitive: false,
       ).hasMatch(texto);
 }
@@ -49,6 +51,13 @@ class EleccionMotor {
   static const claveAjuste = 'motor_sonido'; // automatico | caudal | android
   static const _claveRespaldo = 'motor_respaldo_version'; // versión en que se pasó a Android
   static const _canal = MethodChannel('caudal/salidas');
+
+  /// ¿Este teléfono tiene motor de respaldo? Android (ExoPlayer) e iPhone (AVPlayer, el de Apple).
+  static bool get hayRespaldo =>
+      !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
+
+  /// Cómo se llama el de respaldo en pantalla: «el de Android» o «el del iPhone».
+  static String get nombreRespaldo => defaultTargetPlatform == TargetPlatform.iOS ? 'el del iPhone' : 'el de Android';
 
   /// Cuánto hacia atrás cuenta un fallo nativo.
   static const ventana = Duration(days: 3);
@@ -82,7 +91,7 @@ class EleccionMotor {
 
   /// Al abrir la app, antes de crear el reproductor. Nunca lanza ni tarda más de ~2 s.
   static Future<void> preparar({required String ajuste, required String version}) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (!hayRespaldo) return;
     try {
       final p = await SharedPreferences.getInstance();
       final fallos = <FalloNativo>[];
@@ -117,7 +126,7 @@ class EleccionMotor {
   }
 
   /// El vigía vio que mpv se come la memoria: lo que queda de sesión y hasta la próxima versión,
-  /// el de Android (solo en automático).
+  /// el de respaldo (solo en automático).
   static Future<void> pasarARespaldo({required String version, required String por}) async {
     actual = MotorSonido.android;
     motivo = por;

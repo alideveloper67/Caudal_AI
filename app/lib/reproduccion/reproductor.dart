@@ -34,6 +34,7 @@ import 'pausa_suave.dart';
 import 'retomar.dart';
 import 'cast.dart';
 import 'salida_audio.dart';
+import 'sesion_ios.dart';
 import 'salida_unica.dart';
 import 'sesion_medios.dart';
 import 'sin_internet.dart';
@@ -384,7 +385,7 @@ class Reproductor extends ChangeNotifier {
   bool _vigiaRendido = false;
 
   void _iniciarVigia() {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (!EleccionMotor.hayRespaldo) return; // Android e iPhone
     _relojVigia = Timer.periodic(const Duration(seconds: 20), (_) => unawaited(_mirarProceso()));
   }
 
@@ -402,7 +403,7 @@ class Reproductor extends ChangeNotifier {
       final automatico = ajustes.texto(EleccionMotor.claveAjuste) != 'caudal';
       if (accion == AccionVigia.respaldo && !motorRespaldo && automatico) {
         await EleccionMotor.pasarARespaldo(version: versionApp, por: 'El motor de Caudal gastaba demasiada memoria');
-        _aviso('El motor de sonido se estaba atascando: sigue con el de Android, sin cortar la música.');
+        _aviso('El motor de sonido se estaba atascando: sigue con ${EleccionMotor.nombreRespaldo}, sin cortar la música.');
         await renovarMotores('respaldo: $por');
       } else if (accion == AccionVigia.respaldo) {
         // ya con el de respaldo (o elegido a mano el de Caudal): renovar de nuevo no arregla nada
@@ -742,15 +743,17 @@ class Reproductor extends ChangeNotifier {
   Timer? _revivir;
 
   /// Apaga un motor. En iPhone, al cerrarse su salida `audiounit` mpv
-  /// desactiva la sesion de audio y eso calla tambien al otro motor: se le
-  /// reabre la salida (ao-reload) en cuanto el apagado termina.
+  /// desactiva la sesion de audio y eso calla tambien al otro motor. El lado
+  /// nativo ignora esa orden mientras suena (sesion_ios.dart), asi que no hay
+  /// hueco; solo si aun asi se apago, se le reabre la salida (ao-reload).
   Future<void> _apagar(_Motor m) async {
     final tenia = await m.detener();
-    if (!_ios || !tenia) return;
+    if (!_ios || !tenia || m.respaldo) return;
     _revivir?.cancel();
-    _revivir = Timer(const Duration(milliseconds: 350), () {
+    _revivir = Timer(const Duration(milliseconds: 350), () async {
       final vivo = _activo;
-      if (vivo.fuente == null || !vivo.player.state.playing) return;
+      if (vivo.fuente == null || vivo.respaldo || !vivo.player.state.playing) return;
+      if (!await SesionIOS.seApago()) return;
       vivo.player.command(['ao-reload']).catchError((_) {});
     });
   }

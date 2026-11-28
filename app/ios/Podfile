@@ -1,6 +1,6 @@
-# iOS 15 cubre todos los plugins de Caudal: ffmpeg_kit_flutter_new pide 14.0,
+# iOS 16: GoogleCast (flutter_chrome_cast) lo exige; ffmpeg_kit_flutter_new pide 14.0,
 # el resto 13.0 o menos. Coincide con IPHONEOS_DEPLOYMENT_TARGET del proyecto.
-platform :ios, '15.0'
+platform :ios, '16.0'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'
@@ -42,7 +42,13 @@ post_install do |installer|
     flutter_additional_ios_build_settings(target)
     target.build_configurations.each do |config|
       # Ningun pod por debajo del minimo de la app (evita avisos y fallos de enlace).
-      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '16.0'
+      # permission_handler solo compila en iOS los permisos que se piden aquí: el de avisos
+      # (despertador con Caudal cerrado, mensajes y versiones nuevas)
+      defs = config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] || ['$(inherited)']
+      defs = [defs] unless defs.is_a?(Array)
+      defs << 'PERMISSION_NOTIFICATIONS=1' unless defs.include?('PERMISSION_NOTIFICATIONS=1')
+      config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = defs
     end
   end
 end

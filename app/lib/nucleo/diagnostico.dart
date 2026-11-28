@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../reproduccion/motor_eleccion.dart' show FalloNativo;
 import 'version.dart';
 
 /// Arranque a prueba de trabas.
@@ -72,11 +73,13 @@ class Diagnostico {
       var seTrabo = mismaVersion && paso.isNotEmpty && paso != 'pintado' && paso != 'aviso';
 
       String? traba;
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        try {
-          traba = await _canal.invokeMethod<String>('traba').timeout(const Duration(seconds: 3));
-        } catch (_) {}
-        // ¿De verdad se trabó? Android sabe cómo terminó la vez anterior.
+      if (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS) {
+        if (defaultTargetPlatform == TargetPlatform.android) {
+          try {
+            traba = await _canal.invokeMethod<String>('traba').timeout(const Duration(seconds: 3));
+          } catch (_) {}
+        }
+        // ¿De verdad se trabó? Android (y CaudalSalidas en iPhone) sabe cómo terminó la vez anterior.
         if (seTrabo) {
           try {
             final s = await const MethodChannel('caudal/salidas')
@@ -183,9 +186,7 @@ TipoArranque clasificarArranque(String motivo, String importancia, String texto)
     case 'fallo_arranque':
       return TipoArranque.traba;
     case 'fallo_nativo':
-      return RegExp(r'libmpv|libav(codec|format|util|filter)|libswresample|CodecLooper|MediaCodec|AudioTrack|Scudo|NO MEMORY',
-                  caseSensitive: false)
-              .hasMatch(texto)
+      return FalloNativo(DateTime(0), texto).delMotor
           ? TipoArranque.cierreMotor
           : TipoArranque.traba;
     case 'paquete_actualizado':

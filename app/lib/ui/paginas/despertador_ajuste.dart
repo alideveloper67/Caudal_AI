@@ -58,13 +58,16 @@ class _AjustesDespertadorState extends State<AjustesDespertador> {
         trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
         onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DespertadorPagina(control: _c))),
       ),
-      if (Plataforma.esAndroid)
+      if (Plataforma.esAndroid || Plataforma.esIOS)
         ValueListenableBuilder<bool>(
           valueListenable: _l.activa,
           builder: (_, si, __) => SwitchListTile.adaptive(
             secondary: const Icon(Icons.lyrics_rounded, color: C.texto2),
             title: const Text('Letra en la pantalla bloqueada'),
-            subtitle: const Text('El verso que suena, visible sin desbloquear. Tócalo para verlo en grande.',
+            subtitle: Text(
+                Plataforma.esIOS
+                    ? 'El verso que suena, visible sin desbloquear: sale bajo el título, en el bloqueo y en el centro de control.'
+                    : 'El verso que suena, visible sin desbloquear. Tócalo para verlo en grande.',
                 style: estiloSecundario),
             value: si,
             onChanged: _l.poner,

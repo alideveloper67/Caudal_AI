@@ -376,8 +376,11 @@ Future<List<VersionAnterior>?> versionesAnteriores({int limite = 6}) async {
 }
 
 /// Lo mismo que [versionesAnteriores] a partir de la lista de releases (para probarlo).
-List<VersionAnterior> anterioresDe(List publicadas, {int limite = 6, String? abi, String? actual}) {
+///
+/// En iPhone ([ios]) el archivo es el .ipa de cada versión (las que no lo tienen no salen).
+List<VersionAnterior> anterioresDe(List publicadas, {int limite = 6, String? abi, String? actual, bool? ios}) {
   final esta = actual ?? versionApp;
+  final iphone = ios ?? Plataforma.esIOS;
   final salida = <VersionAnterior>[];
   for (final r in publicadas.whereType<Map>()) {
     if (r['draft'] == true || r['prerelease'] == true) continue;
@@ -385,7 +388,10 @@ List<VersionAnterior> anterioresDe(List publicadas, {int limite = 6, String? abi
     if (!etiqueta.startsWith(prefijo)) continue;
     final v = etiqueta.substring(prefijo.length);
     if (!hayNovedad(v, esta)) continue;            // solo las MÁS viejas que esta
-    final elegido = elegirApk(r['assets'] as List? ?? const [], abi ?? abiDelTelefono());
+    final adjuntos = r['assets'] as List? ?? const [];
+    final elegido = iphone
+        ? adjuntos.whereType<Map>().where((a) => '${a['name'] ?? ''}'.toLowerCase().endsWith('.ipa')).firstOrNull
+        : elegirApk(adjuntos, abi ?? abiDelTelefono());
     final apk = '${elegido?['browser_download_url'] ?? ''}';
     if (apk.isEmpty) continue;
     final fecha = '${r['published_at'] ?? ''}';

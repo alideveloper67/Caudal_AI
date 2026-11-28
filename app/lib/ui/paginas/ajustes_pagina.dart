@@ -315,8 +315,8 @@ class _AjustesPaginaState extends State<AjustesPagina> {
           ),
         ),
 
-        // el motor de este teléfono: el de Caudal o el de Android (motor_eleccion.dart)
-        if (Plataforma.esAndroid) const MotorSonidoAjuste(),
+        // el motor de este teléfono: el de Caudal o el del sistema (motor_eleccion.dart)
+        if (Plataforma.esAndroid || Plataforma.esIOS) const MotorSonidoAjuste(),
 
         ListTile(
           leading: Icon(Icons.favorite_border_rounded, color: C.acento),
@@ -414,11 +414,12 @@ class _AjustesPaginaState extends State<AjustesPagina> {
         ],
         _seccion('Sonido'),
         const AjustesDespertador(),
-        if (Plataforma.esAndroid)
+        if (Plataforma.esAndroid || Plataforma.esIOS)
           ListTile(
             leading: const Icon(Icons.directions_car_rounded, color: C.texto2),
             title: const Text('Modo coche'),
-            subtitle: const Text('Botones grandes, Android Auto y voz', style: estiloSecundario),
+            subtitle: Text(Plataforma.esIOS ? 'Botones grandes y se abre solo con el coche' : 'Botones grandes, Android Auto y voz',
+                style: estiloSecundario),
             trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModoCocheAjustesPagina())),
           ),
@@ -560,7 +561,7 @@ class _AjustesPaginaState extends State<AjustesPagina> {
               : null,
           onTap: _buscandoVersion || actualizaLaTienda ? null : _buscarVersion,
         ),
-        if (Plataforma.esAndroid && !actualizaLaTienda)
+        if ((Plataforma.esAndroid || Plataforma.esIOS) && !actualizaLaTienda)
           ListTile(
             leading: const Icon(Icons.history_rounded, color: C.texto2),
             title: const Text('Volver a una versión anterior'),

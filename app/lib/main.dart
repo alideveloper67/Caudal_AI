@@ -445,7 +445,8 @@ class _CaudalAppState extends State<CaudalApp> {
   /// notificacion ni el aviso de versiones nuevas. Android lo pregunta como
   /// mucho dos veces; si se dijo que no, no insiste.
   Future<void> _pedirNotificaciones() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    final iphone = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    if (kIsWeb || (defaultTargetPlatform != TargetPlatform.android && !iphone)) return;
     try {
       await Future.delayed(const Duration(seconds: 3));
       final estado = await Permission.notification.status;
@@ -462,11 +463,17 @@ class _CaudalAppState extends State<CaudalApp> {
         context: ctx,
         builder: (c) => AlertDialog(
           title: const Text('Activa las notificaciones'),
-          content: Text(bloqueado
-              ? 'Las notificaciones de Caudal están apagadas. Actívalas en los ajustes del teléfono para '
-                  'enterarte cuando haya una versión nueva y tener los controles de la música en la pantalla bloqueada.'
-              : 'Así te avisamos cuando haya una versión nueva de Caudal, aunque no abras la app, y '
-                  'tienes los controles de la música en la pantalla bloqueada.'),
+          content: Text(iphone
+              ? (bloqueado
+                  ? 'Las notificaciones de Caudal están apagadas. Actívalas en los ajustes del iPhone para recibir '
+                      'tus mensajes, las solicitudes de amistad y el aviso de versiones nuevas.'
+                  : 'Así te llegan tus mensajes, las solicitudes de amistad y el aviso de versiones nuevas, '
+                      'aunque no abras Caudal.')
+              : bloqueado
+                  ? 'Las notificaciones de Caudal están apagadas. Actívalas en los ajustes del teléfono para '
+                      'enterarte cuando haya una versión nueva y tener los controles de la música en la pantalla bloqueada.'
+                  : 'Así te avisamos cuando haya una versión nueva de Caudal, aunque no abras la app, y '
+                      'tienes los controles de la música en la pantalla bloqueada.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Ahora no')),
             FilledButton(onPressed: () => Navigator.pop(c, true),

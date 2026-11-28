@@ -55,8 +55,10 @@ abstract class FuenteBluetooth {
   Stream<EventoBt> get cambios;
 }
 
-/// El Bluetooth de verdad (Android, `CocheBluetooth.kt`). En iPhone y en el
-/// navegador no hay nada: las apps no pueden ver qué Bluetooth se conecta.
+/// El Bluetooth de verdad (Android, `CocheBluetooth.kt`). En iPhone, `CaudalCoche`
+/// (AppDelegate.swift) mira por dónde sale el sonido: iOS no enseña la lista de
+/// emparejados, pero sí cuándo se conecta la radio del coche o un Bluetooth.
+/// En el navegador no hay nada.
 class BluetoothNativo implements FuenteBluetooth {
   const BluetoothNativo();
 
@@ -64,7 +66,7 @@ class BluetoothNativo implements FuenteBluetooth {
   static const _eventos = EventChannel('caudal/coche/eventos');
 
   @override
-  bool get disponible => Plataforma.esAndroid;
+  bool get disponible => Plataforma.esAndroid || Plataforma.esIOS;
 
   @override
   Future<bool> hayPermiso() async {
@@ -80,6 +82,7 @@ class BluetoothNativo implements FuenteBluetooth {
   Future<bool> pedirPermiso() async {
     if (!disponible) return false;
     if (await hayPermiso()) return true;
+    if (Plataforma.esIOS) return hayPermiso(); // en iPhone no hace falta permiso
     try {
       await Permission.bluetoothConnect.request();
     } catch (_) {}

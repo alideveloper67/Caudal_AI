@@ -109,12 +109,13 @@ void main() {
     expect(l.activa.value, isTrue);
   });
 
-  testWidgets('en iPhone no hay interruptor de letra en el bloqueo', (t) async {
+  testWidgets('en iPhone también está el interruptor de letra en el bloqueo (va en la línea del artista)', (t) async {
     Plataforma.forzada = TargetPlatform.iOS;
     final c = ControlDespertador(canal: _Canal(const PermisosDespertador()))..cargadas = true;
     await t.pumpWidget(_app(Scaffold(body: AjustesDespertador(control: c, letra: LetraEnBloqueo(puente: _Puente())))));
     await t.pump();
-    expect(find.text('Letra en la pantalla bloqueada'), findsNothing);
+    expect(find.text('Letra en la pantalla bloqueada'), findsOneWidget);
+    expect(find.textContaining('centro de control'), findsOneWidget);
   });
 
   testWidgets('pantalla de «está sonando»: apagar la cierra', (t) async {

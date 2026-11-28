@@ -16,6 +16,7 @@ import '../reproduccion/sesion_medios.dart';
 import 'archivos_web.dart';
 import 'coleccion.dart';
 import 'despertador.dart';
+import 'despertador_ios.dart';
 import 'despertador_nativo.dart';
 import 'mixes.dart';
 import 'red.dart';
@@ -264,6 +265,16 @@ class ControlDespertador extends ChangeNotifier {
       final id = await _canal.consumirSeguir();
       if (id != null) await seguirEscuchando(id);
     } else {
+      // iPhone: si se abrió Caudal tocando el aviso de una alarma, suena ya su canción entera
+      final tocada = await DespertadorIOS.consumirTocada();
+      if (tocada != null && sonando.value == null) {
+        final a = alarma(tocada.$1);
+        if (a != null && _reloj().difference(tocada.$2) < const Duration(minutes: 30)) {
+          _ultima = _reloj();
+          await sonarEnApp(a);
+          return;
+        }
+      }
       mirar();
     }
   }
@@ -320,7 +331,10 @@ class ControlDespertador extends ChangeNotifier {
   /// todo a Android. Primero se programa con lo que ya hay, para que nunca quede una alarma sin sonar
   /// por estar bajando su canción.
   Future<void> sincronizar() async {
-    if (!_nativo) return;
+    if (!_nativo) {
+      if (DespertadorIOS.disponible) await _sincronizarIOS();
+      return;
+    }
     final gen = ++_gen;
     await _canal.programar(await datosNativos(preparar: false));
     if (gen != _gen) return;
@@ -329,6 +343,55 @@ class ControlDespertador extends ChangeNotifier {
       final datos = await datosNativos(preparar: true);
       if (gen != _gen) return;
       await _canal.programar(datos);
+    } finally {
+      if (gen == _gen) preparando.value = false;
+    }
+  }
+
+  /// iPhone: cada alarma activa en avisos programados con los primeros segundos de su canción
+  /// (despertador_ios.dart). Primero se programan con el sonido del iPhone, para que ninguna quede
+  /// sin aviso mientras se prepara la música.
+  Future<void> _sincronizarIOS() async {
+    final gen = ++_gen;
+    // las que ya sonaron por aviso con Caudal cerrado quedan como tras sonar
+    final sonaron = await DespertadorIOS.yaSonaron(alarmas, _reloj());
+    if (sonaron.isNotEmpty && gen == _gen) {
+      alarmas = [for (final a in alarmas) sonaron.contains(a.id) ? trasSonar(a) : a];
+      _version++;
+      await AlmacenAlarmas.guardar(alarmas);
+      notifyListeners();
+    }
+    if (!alarmas.any((a) => a.activa)) {
+      await DespertadorIOS.programar(const []);
+      return;
+    }
+    if (!await DespertadorIOS.permiso()) return;
+    await DespertadorIOS.programar(DespertadorIOS.avisos(alarmas, _reloj(), const {}), alarmas: alarmas);
+    preparando.value = true;
+    try {
+      final datos = await datosNativos(preparar: true);
+      if (gen != _gen) return;
+      final respaldo = (datos['respaldo'] as List).cast<Map<String, String>>();
+      final sonidos = <String, String>{};
+      for (final j in (datos['alarmas'] as List).cast<Map<String, dynamic>>()) {
+        if (j['activa'] == false) continue;
+        final archivos = (j['archivos'] as List? ?? const []).cast<Map<String, String>>();
+        final esTono = (j['fuente'] as Map?)?['tipo'] == TipoFuente.tono.clave;
+        // el «sonido suave» suena con el aviso del iPhone; lo demás, con su canción o la de respaldo
+        final elegido = esTono
+            ? null
+            : archivos.isNotEmpty
+                ? archivos.first
+                : (respaldo.isNotEmpty ? respaldo.first : null);
+        if (elegido == null) continue;
+        final nombre = await DespertadorIOS.prepararSonido(elegido['archivo'] ?? '');
+        if (nombre.isNotEmpty) sonidos['${j['id']}'] = nombre;
+      }
+      if (gen != _gen) return;
+      await DespertadorIOS.programar(DespertadorIOS.avisos(alarmas, _reloj(), sonidos), alarmas: alarmas);
+      await DespertadorIOS.limpiar(sonidos.values.toSet());
+    } catch (e) {
+      debugPrint('Despertador iPhone: $e');
     } finally {
       if (gen == _gen) preparando.value = false;
     }
@@ -497,6 +560,8 @@ class ControlDespertador extends ChangeNotifier {
       titulo = _titulo(plan.pistas.first);
     }
     sonando.value = SonandoAhora(a, titulo, prueba: prueba, tono: plan.esTono || puerto == null);
+    // iPhone: ya suena aquí, los avisos de esta alarma sobran
+    if (!prueba) unawaited(DespertadorIOS.callar(a.id));
     _subida?.cancel();
     _subida = Timer.periodic(const Duration(milliseconds: 250), (_) => pasoVolumen());
   }

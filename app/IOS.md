@@ -6,6 +6,7 @@ desde un ordenador con Windows, usando tu Apple ID normal (la misma de iCloud,
 
 ## Lo que necesitas
 
+- Un iPhone con **iOS 16 o más nuevo** (iPhone 8 en adelante).
 - Un ordenador con Windows y el cable del iPhone.
 - Tu Apple ID y su contraseña. Mejor una Apple ID secundaria si te preocupa;
   funciona igual.
@@ -28,17 +29,23 @@ desde un ordenador con Windows, usando tu Apple ID normal (la misma de iCloud,
    Te pedirá la contraseña (y quizá un código que llega a tus dispositivos Apple).
 6. Espera a que diga **Done**. Caudal ya aparece en el iPhone.
 
-## Opción B: AltStore (se renueva sola)
+## Opción B: AltStore (se renueva y se actualiza sola) — la recomendada para compartir
 
 1. Descarga **AltServer para Windows** desde **altstore.io** e instálalo.
    Queda un rombo pequeño junto al reloj de Windows.
 2. Conecta el iPhone por cable y pulsa **Confiar** si lo pregunta.
 3. Haz clic en el rombo > **Install AltStore** > elige tu iPhone, y escribe tu
    Apple ID y contraseña. En el iPhone aparecerá la app AltStore.
-4. Pasa el archivo **Caudal-X.Y.Z.ipa** al iPhone (por ejemplo, descárgalo
-   desde Safari en el propio iPhone; queda en la app Archivos).
-5. Abre AltStore en el iPhone > pestaña **My Apps** > botón **+** arriba a la
-   izquierda > elige el `.ipa`. Pide tu Apple ID la primera vez.
+4. En el iPhone abre AltStore > pestaña **Sources** (Fuentes) > **+** y escribe:
+
+   **https://caudal-musica.netlify.app/altstore.json**
+
+   Aparece la fuente «Caudal». Entra, toca **Caudal** > **FREE / Instalar**.
+   Con la fuente puesta, AltStore avisa de cada versión nueva y la instala con
+   un toque (pestaña **My Apps** > **Update**).
+5. (Sin fuente) También vale el archivo: pasa **Caudal-X.Y.Z.ipa** al iPhone
+   (descárgalo desde Safari; queda en Archivos) y en AltStore > **My Apps** >
+   **+** elige el `.ipa`. Pide tu Apple ID la primera vez.
 
 ## La primera vez que abres Caudal
 
@@ -85,6 +92,22 @@ sola sobra.
   tus cosas.
 - Instalar una versión nueva también cuenta como renovación: vuelves a tener
   7 días desde ese momento.
+
+## Lo que cambia en iPhone respecto a Android
+
+Casi todo es igual. Lo que Apple hace distinto:
+
+- **Despertador con Caudal cerrado**: suena un aviso con los primeros segundos
+  de tu canción, que se repite unos minutos; al tocarlo sigue la canción
+  entera. Con el interruptor de silencio o «No molestar» el iPhone lo calla.
+- **Letra en la pantalla bloqueada**: el verso sale bajo el título, en el
+  bloqueo y en el centro de control.
+- **Modo coche**: se abre solo al conectar el coche (por la salida de sonido).
+  CarPlay con pantalla propia no se puede sin la App Store.
+- **Mensajes y solicitudes con la app cerrada**: los revisa iOS cuando él
+  decide (varias veces al día); no llegan si cerraste Caudal deslizándola.
+- **No hay**: widget de inicio, ventanita flotante del video ni «Carpeta de
+  Snaptube» (son cosas de Android o que Apple no deja a apps fuera de la tienda).
 
 ## Si algo falla
 

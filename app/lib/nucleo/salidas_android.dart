@@ -3,6 +3,10 @@
 // con la música sonando. Android 11+ guarda la causa de cada salida; Salidas.kt la lee al volver
 // a abrir y aquí se manda a la nube como un informe de error más (mismo freno y misma limpieza de
 // datos personales que AvisoErrores).
+//
+// En iPhone lo mismo lo cuenta CaudalSalidas (AppDelegate.swift): un fallo nativo (señal o excepción,
+// con su pila) y «cierre_sonando», cuando iOS cerró la app con la música sonando sin avisar (por
+// memoria o por el vigilante del sistema). Llegan con el mismo formato.
 
 import 'dart:async';
 
@@ -57,14 +61,14 @@ class SalidasAndroid {
         'ram=${memoria['total_mb']}MB libre=${memoria['libre_mb']}MB clase=${memoria['clase_mb']}MB'
             '${memoria['ram_baja'] == true ? ' ram_baja' : ''}',
     ];
-    final tipo = 'Cierre Android: $motivo';
+    final tipo = '${Plataforma.esIOS ? 'Cierre iPhone' : 'Cierre Android'}: $motivo';
     final traza = '${s['traza'] ?? ''}';
     final inf = AvisoErrores.informe(_Salida(tipo, partes.join(' · ')), null,
         origen: sonaba ? 'cierre-sonando' : 'cierre', pantallaActual: '');
     inf['tipo'] = tipo;
     inf['traza'] = AvisoErrores.limpiar(traza.length > 8000 ? traza.substring(0, 8000) : traza);
     // mismo motivo y mismo estado = el mismo problema (en los fallos nativos, por la librería que cayó)
-    inf['huella'] = AvisoErrores.huella(tipo, '$importancia|$sonaba|${_libreria(traza)}');
+    inf['huella'] = AvisoErrores.huella(tipo, '$importancia|$sonaba|${libreria(traza)}');
     final cuando = (s['cuando'] as num?)?.toDouble();
     if (cuando != null && cuando > 0) {
       inf['primera_vez'] = cuando / 1000;
@@ -73,16 +77,28 @@ class SalidasAndroid {
     return inf;
   }
 
-  /// La primera librería propia que aparece en la traza de un fallo nativo (libmpv.so, libflutter.so...).
-  static String _libreria(String traza) {
+  /// La primera librería propia que aparece en la traza de un fallo nativo (libmpv.so, libflutter.so...;
+  /// en iPhone el framework: Mpv, Avcodec, Flutter...).
+  @visibleForTesting
+  static String libreria(String traza) {
     final m = RegExp(r'(lib[a-zA-Z0-9_]+\.so)').firstMatch(traza);
-    return m?.group(1) ?? '';
+    if (m != null) return m.group(1)!;
+    // backtrace de iOS: «3   Mpv    0x00000001044f2c10 mpv_command + 40»
+    final ios = RegExp(r'^\s*\d+\s+(\S+)\s+0x[0-9a-fA-F]+', multiLine: true);
+    const delSistema = {'libsystem_kernel.dylib', 'libsystem_c.dylib', 'libsystem_platform.dylib',
+      'libsystem_pthread.dylib', 'libdyld.dylib', 'dyld', 'Runner', 'CoreFoundation', 'libobjc.A.dylib',
+      'libc++abi.dylib', 'libswiftCore.dylib'};
+    for (final x in ios.allMatches(traza)) {
+      final n = x.group(1)!;
+      if (!delSistema.contains(n)) return n;
+    }
+    return '';
   }
 
   /// Lee las salidas nuevas y las informa. Se llama una vez al abrir (con retraso, para no
   /// competir con el arranque). Nunca lanza.
   static Future<void> revisar() async {
-    if (!Plataforma.esAndroid) return;
+    if (!Plataforma.esAndroid && !Plataforma.esIOS) return;
     try {
       final lista = await _canal.invokeMethod<List>('nuevas');
       if (lista == null || lista.isEmpty) return;

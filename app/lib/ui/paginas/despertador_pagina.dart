@@ -118,12 +118,16 @@ class _DespertadorPaginaState extends State<DespertadorPagina> with WidgetsBindi
         ),
         if (Plataforma.esAndroid) _AvisoPermisos(permisos: _permisos, abrir: (c) => _c.abrirAjuste(c)),
         if (!Plataforma.esAndroid)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(Esp.lado, 4, Esp.lado, 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Esp.lado, 4, Esp.lado, 8),
             child: Text(kIsWeb
                 ? 'En el navegador suena con esta página abierta y el equipo encendido. Con el teléfono bloqueado '
                     'puede no sonar: para despertarte, mejor la app de Android.'
-                : 'En este aparato la alarma suena con Caudal abierto.', style: estiloDetalle),
+                : Plataforma.esIOS
+                    ? 'Con Caudal abierto suena tu canción entera. Con Caudal cerrado suena un aviso con los primeros '
+                        'segundos de tu canción, que se repite unos minutos: tócalo y sigue la canción entera. '
+                        'El iPhone calla estos avisos con el interruptor de silencio o «No molestar»: déjalo con sonido.'
+                    : 'En este aparato la alarma suena con Caudal abierto.', style: estiloDetalle),
           ),
         if (alarmas.isEmpty)
           const Padding(

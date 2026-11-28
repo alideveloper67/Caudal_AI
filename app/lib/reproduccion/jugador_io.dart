@@ -10,9 +10,12 @@ import 'motor_eleccion.dart';
 
 bool get esJugadorWeb => false;
 
-/// El motor de este teléfono: mpv, o ExoPlayer si mpv falló aquí (ver motor_eleccion.dart).
+/// El motor de este teléfono: mpv, o el del sistema si mpv falló aquí (ver motor_eleccion.dart):
+/// ExoPlayer en Android y AVPlayer en iPhone, los dos a través de just_audio.
 Jugador crearJugador() =>
-    Platform.isAndroid && EleccionMotor.actual == MotorSonido.android ? JugadorExo() : _JugadorMpv();
+    (Platform.isAndroid || Platform.isIOS) && EleccionMotor.actual == MotorSonido.android
+        ? JugadorExo()
+        : _JugadorMpv();
 
 Jugador crearJugadorAparte() => crearJugador();
 

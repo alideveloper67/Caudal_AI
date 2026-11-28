@@ -1,8 +1,9 @@
-// «Volver a una versión anterior» (Android, versión directa).
+// «Volver a una versión anterior» (Android, versión directa, e iPhone).
 //
 // Android no deja instalar una versión más vieja encima de la nueva: solo se puede
 // desinstalando antes. Por eso la pantalla guía los pasos sin perder nada: primero la copia
 // de seguridad, luego desinstalar, instalar la versión elegida y recuperar la copia.
+// En iPhone el .ipa elegido se instala encima con AltStore o Sideloadly (sin desinstalar).
 
 import 'package:flutter/material.dart';
 
@@ -107,12 +108,20 @@ class _VolverVersionPaginaState extends State<VolverVersionPagina> {
           const SizedBox(height: 16),
           const Text('Cómo hacerlo', style: estiloTituloSeccion),
           const SizedBox(height: 10),
-          _paso(1, 'Guarda tu copia de seguridad (botón de abajo) y déjala en Descargas o en tu Drive.'),
-          _paso(2, 'Baja la versión elegida con «Bajar esta versión».'),
-          _paso(3, 'Android no deja instalar una versión más vieja encima: desinstala Caudal '
-              '(mantén pulsado su icono → Desinstalar).'),
-          _paso(4, 'Abre el archivo que bajaste para instalarlo y, en Ajustes → Copia de seguridad, '
-              'recupera tu copia.'),
+          if (esIOS) ...[
+            _paso(1, 'Guarda tu copia de seguridad (botón de abajo) en Archivos o en tu iCloud.'),
+            _paso(2, 'Baja la versión elegida con «Bajar esta versión»: queda en la app Archivos.'),
+            _paso(3, 'Ábrela en AltStore (Mis apps → +) o pásala a Sideloadly, con la misma Apple ID '
+                'de siempre. Se instala encima, sin borrar Caudal.'),
+            _paso(4, 'Si algo de tus cosas no aparece, en Ajustes → Copia de seguridad recupera tu copia.'),
+          ] else ...[
+            _paso(1, 'Guarda tu copia de seguridad (botón de abajo) y déjala en Descargas o en tu Drive.'),
+            _paso(2, 'Baja la versión elegida con «Bajar esta versión».'),
+            _paso(3, 'Android no deja instalar una versión más vieja encima: desinstala Caudal '
+                '(mantén pulsado su icono → Desinstalar).'),
+            _paso(4, 'Abre el archivo que bajaste para instalarlo y, en Ajustes → Copia de seguridad, '
+                'recupera tu copia.'),
+          ],
           const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: () => Navigator.of(context)

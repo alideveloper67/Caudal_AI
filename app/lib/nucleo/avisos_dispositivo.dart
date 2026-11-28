@@ -8,7 +8,8 @@ import 'nube.dart';
 import 'plataforma.dart';
 
 /// Token de este teléfono para que el servidor pueda avisar con la app cerrada
-/// (mensajes y solicitudes). Solo Android: en otros sistemas no hace nada.
+/// (mensajes y solicitudes). Android (RevisorNovedades.kt) e iPhone (CaudalFondo, AppDelegate.swift);
+/// en otros sistemas no hace nada.
 ///
 /// El token es un UUID v4 que se crea una vez y se guarda en el teléfono; el
 /// servidor guarda solo ese identificador, nunca datos personales.
@@ -31,7 +32,7 @@ class AvisosDispositivo {
   /// Registra el token de este teléfono en el servidor con la sesión de la cuenta.
   /// Errores silenciosos: un fallo aquí no debe afectar a la app.
   static Future<void> registrar(Sesion sesion) async {
-    if (!Plataforma.esAndroid) return;
+    if (!Plataforma.esAndroid && !Plataforma.esIOS) return;
     try {
       final p = await SharedPreferences.getInstance();
       var token = p.getString(_clave);

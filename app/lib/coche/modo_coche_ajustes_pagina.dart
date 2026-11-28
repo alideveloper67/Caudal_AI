@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../nucleo/plataforma.dart';
 import '../ui/tema.dart';
 import 'abrir_modo_coche.dart';
 import 'coche_bluetooth.dart';
@@ -145,7 +146,10 @@ class _ModoCocheAjustesPaginaState extends State<ModoCocheAjustesPagina> {
               onChanged: _alternarSolo,
               secondary: const Icon(Icons.bluetooth_connected_rounded),
               title: const Text('Al conectar el Bluetooth del coche'),
-              subtitle: const Text('Con Caudal abierto sale al momento. Con Caudal cerrado te llega un aviso: tócalo y se abre.',
+              subtitle: Text(
+                  Plataforma.esIOS
+                      ? 'Con Caudal abierto sale al momento; si estaba de fondo, se abre al volver a Caudal.'
+                      : 'Con Caudal abierto sale al momento. Con Caudal cerrado te llega un aviso: tócalo y se abre.',
                   style: estiloSecundario),
             ),
             if (!_permiso)
@@ -160,7 +164,10 @@ class _ModoCocheAjustesPaginaState extends State<ModoCocheAjustesPagina> {
               if (_cargandoAparatos)
                 const Padding(padding: EdgeInsets.all(Esp.l), child: Center(child: CircularProgressIndicator()))
               else if (_aparatos.isEmpty)
-                _parrafo('No hay aparatos emparejados. Empareja el coche desde los ajustes de Bluetooth del teléfono y vuelve aquí.')
+                _parrafo(Plataforma.esIOS
+                    ? 'Aún no se ha visto ninguno. Conecta el iPhone al coche (o pon música por su Bluetooth) y vuelve aquí: '
+                        'el iPhone solo deja ver los aparatos por los que ya sonó algo.'
+                    : 'No hay aparatos emparejados. Empareja el coche desde los ajustes de Bluetooth del teléfono y vuelve aquí.')
               else
                 for (final d in _aparatos)
                   CheckboxListTile(
@@ -178,6 +185,17 @@ class _ModoCocheAjustesPaginaState extends State<ModoCocheAjustesPagina> {
                 _parrafo('Aún no elegiste ninguno: mientras tanto no se abrirá solo.'),
             ],
           ],
+          if (Plataforma.esIOS) ...[
+            _seccion('En la pantalla del coche'),
+            _parrafo('En el coche, Caudal sale como la música que suena: la carátula, el título y los botones de pausa, '
+                'anterior y siguiente en la pantalla del coche y en el volante. Con la letra activada, el verso que suena '
+                'aparece en la línea del artista.'),
+            _parrafo('Apple solo deja que una app tenga su propia pantalla en CarPlay si la publica en la App Store con un '
+                'permiso especial: con Caudal instalado por AltStore eso no se puede.'),
+            _seccion('Siri'),
+            _parrafo('Di «Oye Siri, abre Caudal». Los controles de la música (pausa, siguiente) también funcionan con Siri '
+                'mientras suena Caudal.'),
+          ] else ...[
           _seccion('En la pantalla del coche'),
           _parrafo('Con Android Auto, Caudal sale entre las apps de música del coche: tus me gusta, tus listas, '
               'lo reciente y lo descargado, con la carátula y los botones de pausa, siguiente, me gusta y aleatorio. '
@@ -188,6 +206,7 @@ class _ModoCocheAjustesPaginaState extends State<ModoCocheAjustesPagina> {
           _parrafo('Mantén pulsado el icono de Caudal para ir directo a: Me gusta en aleatorio, Buscar, Descargas o Mi mix.'),
           _parrafo('Con el asistente de Google: «Ok Google, abre mi mix en Caudal», «abre mis descargas en Caudal» '
               'o «pon Bad Bunny en Caudal».'),
+          ],
         ],
       ),
     );

@@ -1,6 +1,7 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import '../reproduccion/motor_eleccion.dart';
 import 'motor_local.dart';
 import 'sonoridad.dart';
 
@@ -19,6 +20,11 @@ class Streams {
   /// Alto de la pantalla en pixeles fisicos (lo fija la app al arrancar).
   static int altoPantalla = 1080;
 
+  /// ¿Solo sirve AAC? El respaldo del iPhone (AVPlayer) no abre Opus/WebM, que es lo que YouTube
+  /// sirve más alto: con él se pide la pista m4a (ExoPlayer y mpv abren las dos).
+  static bool get soloAac =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && EleccionMotor.actual == MotorSonido.android;
+
   /// Olvida los enlaces guardados de un video (p. ej. porque no se pudieron abrir).
   void olvidar(String videoId) => _cache.removeWhere((k, _) => k.startsWith('$videoId|'));
 
@@ -26,14 +32,15 @@ class Streams {
       {required bool video, String calidad = 'maxima', String codec = 'auto', int intento = 0}) async {
     // en la web suena el reproductor oficial de YouTube: basta con el id
     if (kIsWeb) return Fuente(url: 'yt:$videoId', audioCodec: 'YouTube');
-    final clave = '$videoId|$video|$calidad|$codec';
+    final aac = soloAac;
+    final clave = '$videoId|$video|$calidad|$codec${aac ? '|aac' : ''}';
     final guardado = _cache[clave];
     if (intento == 0 && guardado != null &&
         DateTime.now().difference(guardado.$1) < const Duration(minutes: 210)) {
       return guardado.$2;
     }
     final m = await motor.manifiesto(videoId, empezarEn: intento);
-    final audio = elegirAudio(m.audioOnly.toList(), calidad: video ? 'maxima' : calidad);
+    final audio = elegirAudio(m.audioOnly.toList(), calidad: video ? 'maxima' : calidad, soloAac: aac);
     final alturas = <int>{
       for (final v in m.videoOnly) v.videoResolution.height,
       for (final v in m.muxed) v.videoResolution.height,
@@ -106,7 +113,7 @@ class Streams {
   /// Lo que hay en cache (para fundir o cambiar de pantalla sin esperar).
   Fuente? enCache(String videoId,
       {required bool video, String calidad = 'maxima', String codec = 'auto'}) {
-    final g = _cache['$videoId|$video|$calidad|$codec'];
+    final g = _cache['$videoId|$video|$calidad|$codec${soloAac ? '|aac' : ''}'];
     if (g == null || DateTime.now().difference(g.$1) >= const Duration(minutes: 210)) return null;
     return g.$2;
   }
@@ -116,7 +123,12 @@ class Streams {
   /// A igual tasa, Opus suena mejor que AAC (y es lo que YouTube sirve más alto, hasta 160 kb/s;
   /// el AAC normal se queda en 128): por eso cuenta un 15 % más al comparar. «normal» y «ahorro»
   /// ponen un tope de tasa para gastar menos datos.
-  static AudioOnlyStreamInfo? elegirAudio(List<AudioOnlyStreamInfo> audios, {String calidad = 'maxima'}) {
+  ///
+  /// [soloAac]: solo las pistas AAC (mp4a); si no hay ninguna, null (y se usa la mezclada, que
+  /// también es AAC).
+  static AudioOnlyStreamInfo? elegirAudio(List<AudioOnlyStreamInfo> audios,
+      {String calidad = 'maxima', bool soloAac = false}) {
+    if (soloAac) audios = audios.where((a) => a.audioCodec.toLowerCase().startsWith('mp4a')).toList();
     if (audios.isEmpty) return null;
     double puntos(AudioOnlyStreamInfo a) {
       final c = a.audioCodec.toLowerCase();

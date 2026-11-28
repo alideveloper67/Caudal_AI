@@ -1,8 +1,10 @@
-// Ajustes › Motor de sonido (solo Android): automático, el de Caudal o el de Android.
+// Ajustes › Motor de sonido (Android e iPhone): automático, el de Caudal o el del sistema
+// (ExoPlayer en Android, AVPlayer en iPhone).
 // Ver reproduccion/motor_eleccion.dart.
 
 import 'package:flutter/material.dart';
 
+import '../../nucleo/plataforma.dart';
 import '../../nucleo/version.dart' show versionApp;
 import '../../reproduccion/motor_eleccion.dart';
 import '../servicios.dart';
@@ -11,14 +13,20 @@ import '../tema.dart';
 class MotorSonidoAjuste extends StatelessWidget {
   const MotorSonidoAjuste({super.key});
 
-  static const opciones = [
-    ('automatico', 'Automático', 'El de Caudal; si en tu teléfono se cierra, pasa solo al de Android.'),
-    ('caudal', 'Caudal', 'Con ecualizador, transiciones DJ, video y volumen máximo.'),
-    ('android', 'Android', 'El reproductor del teléfono: el más estable, solo música (sin ecualizador ni video).'),
-  ];
+  static bool get _iphone => Plataforma.esIOS;
+
+  static List<(String, String, String)> get opciones => [
+        ('automatico', 'Automático',
+            'El de Caudal; si en tu teléfono se cierra, pasa solo a ${EleccionMotor.nombreRespaldo}.'),
+        ('caudal', 'Caudal', 'Con ecualizador, transiciones DJ, video y volumen máximo.'),
+        ('android', _iphone ? 'iPhone' : 'Android',
+            'El reproductor del teléfono: el más estable, solo música (sin ecualizador ni video).'),
+      ];
 
   static String resumen(String ajuste) {
-    final ahora = EleccionMotor.actual == MotorSonido.android ? 'suena con el de Android' : 'suena con el de Caudal';
+    final ahora = EleccionMotor.actual == MotorSonido.android
+        ? 'suena con ${EleccionMotor.nombreRespaldo}'
+        : 'suena con el de Caudal';
     final nombre = opciones.firstWhere((o) => o.$1 == ajuste, orElse: () => opciones.first).$2;
     final por = EleccionMotor.motivo.isEmpty || ajuste != 'automatico' ? '' : ' · ${EleccionMotor.motivo}';
     return '$nombre · $ahora$por';
