@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#061A2B">
+<title>Caudal en el iPhone</title>
+<link rel="icon" href="favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="estilos.css">
+<style>
+  .fuente { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0 4px; }
+  .fuente code { padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.08); word-break: break-all; font-size: 15px; }
+  ol li { margin-bottom: 10px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<header class="barra">
+  <div class="contenedor">
+    <a class="marca" href="index.html"><img src="icono.png" alt="">Caudal</a>
+    <nav>
+      <a href="index.html#descargar">Descargar</a>
+    </nav>
+  </div>
+</header>
+<main class="contenedor">
+  <div class="documento">
+    <h1>Caudal en el iPhone</h1>
+    <p>Caudal no está en el App Store: se instala gratis con <strong>AltStore</strong> y tu Apple ID de siempre.
+      Necesitas un iPhone con <strong>iOS 16 o superior</strong> (iPhone 8 en adelante) y, la primera vez, una computadora.</p>
+
+    <h2>1. Instala AltStore (una sola vez)</h2>
+    <ol>
+      <li>En tu computadora instala <strong>iTunes</strong> e <strong>iCloud</strong> desde la web de Apple
+        (en Windows, no los de la Microsoft Store) y luego <strong>AltServer</strong> desde
+        <a href="https://altstore.io">altstore.io</a>.</li>
+      <li>Conecta el iPhone con el cable y toca <strong>Confiar</strong>.</li>
+      <li>En AltServer elige <strong>Install AltStore</strong>, tu iPhone y tu Apple ID.</li>
+      <li>En el iPhone: <strong>Ajustes › General › VPN y gestión de dispositivos</strong> › tu Apple ID › <strong>Confiar</strong>.
+        Y en <strong>Ajustes › Privacidad y seguridad › Modo de desarrollador</strong>, actívalo.</li>
+    </ol>
+
+    <h2>2. Añade la fuente de Caudal</h2>
+    <p>En AltStore abre <strong>Sources</strong> (Fuentes), toca <strong>+</strong> y pega:</p>
+    <div class="fuente">
+      <code id="fuente">https://caudal-musica.netlify.app/altstore.json</code>
+      <button class="boton" type="button" id="copiar">Copiar</button>
+    </div>
+    <p>Entra en la fuente <strong>Caudal</strong> y toca <strong>Instalar</strong>. Cuando salga una versión nueva,
+      AltStore te avisa y la pones con un toque (<strong>My Apps › Update</strong>).</p>
+
+    <h2>3. Cada 7 días</h2>
+    <p>Con una Apple ID gratis, Apple da permiso por 7 días. Si tu computadora tiene AltServer abierto y está en la misma
+      wifi que el iPhone, AltStore lo renueva solo. Si no, abre AltStore › <strong>My Apps › Refresh All</strong>.
+      Tus cosas no se pierden.</p>
+
+    <p style="margin-top:24px">¿Prefieres el archivo? Está en la
+      <a id="ipa" href="https://github.com/alideveloper67/Caudal_AI/releases?q=movil&expanded=true">página de versiones</a>
+      (el <strong>.ipa</strong>); se abre con AltStore (My Apps › +) o con Sideloadly.</p>
+  </div>
+</main>
+<footer class="pie">
+  <div class="contenedor">
+    <span>© 2026 Caudal</span>
+    <nav>
+      <a href="index.html">Inicio</a>
+      <a href="terminos.html">Términos y condiciones</a>
+      <a href="privacidad.html">Política de privacidad</a>
+    </nav>
+  </div>
+</footer>
+<script>
+(function () {
+  const bt = document.getElementById('copiar');
+  const texto = document.getElementById('fuente').textContent;
+  bt.addEventListener('click', () => {
+    (navigator.clipboard ? navigator.clipboard.writeText(texto) : Promise.reject())
+      .then(() => { bt.textContent = 'Copiada'; }, () => { bt.textContent = 'Mantén pulsado el texto para copiar'; });
+  });
+  // el .ipa de la última versión que lo tenga
+  fetch('https://api.github.com/repos/alideveloper67/Caudal_AI/releases?per_page=20',
+        { headers: { Accept: 'application/vnd.github+json' } })
+    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(lista => {
+      for (const r of lista) {
+        if (r.draft || r.prerelease || !r.tag_name.startsWith('movil-v')) continue;
+        const ipa = r.assets.find(a => /\.ipa$/i.test(a.name));
+        if (ipa) { document.getElementById('ipa').href = ipa.browser_download_url; return; }
+      }
+    })
+    .catch(() => {});
+})();
+</script>
+</body>
+</html>
