@@ -78,6 +78,8 @@ DEFECTOS = {
     # 2.8.3: presentación «Somos 100», imagen o GIF propios de la escena, pregunta del muro y diagnóstico
     "presentacion_100_vista": False,
     "presentacion_donadores_vista": False,
+    # 02/12/2026: el año cuyo anuncio «Tu año en Caudal» ya se mostró al abrir (0 = ninguno)
+    "anuncio_anio_visto": 0,
     "escena_imagen_propia": "",
     "pared_preguntado": False,
     "diagnostico_trabones": True,
@@ -129,6 +131,10 @@ DEFECTOS = {
     "calidad_adaptable": True,       # bajar un escalon si el equipo pierde cuadros
     "crossfade": 0,                  # segundos de fundido entre canciones (0 = sin fundido)
     "traducir_letra": True,          # la traduccion bajo cada linea de la letra
+    "letra_ver_original": True,      # la letra tal cual (se puede dejar solo la pronunciacion o la traduccion)
+    "letra_pronunciacion": False,    # la letra en letras latinas bajo cada linea (romaji, coreano, pinyin...)
+    "letra_aprender": False,         # modo aprender: tocar una palabra muestra su significado (ui/letra_idiomas.py)
+    "letra_palabra_a_palabra": True,  # Caudal escucha la cancion para resaltar la letra palabra a palabra
     "acento": "cian",                # color de la app (estilos.ACENTOS)
     "fondo": "oscuro",               # fondo de la app (estilos.FONDOS)
     "tamano_personaje": 124,         # alto del personaje del fondo con personaje (se cambia con el ratón)
@@ -201,6 +207,7 @@ DEFECTOS = {
     "mezcla_dj": False,              # enlazar las canciones como un DJ (entra antes del final)
     "mezcla_dj_seg": 8,              # segundos de mezcla, de 4 a 16
     "mezcla_dj_graves": True,        # cambio de graves: los graves de una cancion ceden a los de la otra
+    "dj_en_vivo": False,             # «DJ en vivo»: la cola suena mezclada a golpe, como una sesion (dj_vivo.py)
     "version_novedades_vista": "",   # ultima version cuyo aviso de novedades grande ya se vio
     "presentacion_mascotas_vista": "",   # la presentacion de la 2.4.2 (mascotitas y fondos) ya se vio
     "cumple_celebrado": "",          # el dia (aaaa-mm-dd) en que ya salio la pantalla de «Feliz cumpleaños»

@@ -720,6 +720,18 @@ class PaginaResumen(Pagina):
         textos.addWidget(self.et_rango)
         cab.addLayout(textos)
         cab.addStretch(1)
+        # «Tu año en Caudal»: la historia del año (en diciembre y la primera quincena de enero, con «nuevo»)
+        from datetime import datetime as _dt
+
+        from ... import resumen_anual as _ra
+        self.bt_anio = QPushButton("  Tu año en Caudal" + ("  · nuevo" if _ra.es_temporada(_dt.now()) else ""))
+        self.bt_anio.setObjectName("contorno")
+        self.bt_anio.setIcon(iconos.icono("estrella", 16, C["acento"]))
+        self.bt_anio.setCursor(Qt.PointingHandCursor)
+        self.bt_anio.setToolTip("Tu año contado como una historia, capítulo a capítulo")
+        self.bt_anio.clicked.connect(self._abrir_anio)
+        cab.addWidget(self.bt_anio, 0, Qt.AlignBottom)
+        cab.addSpacing(8)
         self.chips = {}
         for clave, (_d, etiqueta, _n, _r) in mx.PERIODOS.items():
             c = Chip(etiqueta)
@@ -837,6 +849,10 @@ class PaginaResumen(Pagina):
             self.ctx.avisar(f"Imagen guardada: {os.path.basename(ruta)}")
         else:
             self.ctx.avisar("No se pudo guardar la imagen")
+
+    def _abrir_anio(self):
+        from ..anio_caudal import abrir_anio
+        abrir_anio(self.ctx, self.window())
 
     def _escuchar_top(self):
         r = self.r

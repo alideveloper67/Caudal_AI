@@ -276,8 +276,29 @@ def escuchar(fuente, desde, largo, idioma=None):
     return salida
 
 
+def escuchar_palabras(fuente, desde, largo, idioma=None, seguir=None):
+    """[(segundo en que empieza, segundo en que acaba, palabra)] de lo que se canta en el tramo, o None si no
+    se pudo (palabra a palabra: palabras_letra.py). `seguir`: función que dice si vale la pena continuar
+    (se mira entre frase y frase: pasar de canción corta el trabajo)."""
+    audio = _leer_audio(fuente, desde, largo)
+    if audio is None:
+        return None
+    modelo = _cargar_modelo()
+    segmentos, _info = modelo.transcribe(audio, language=idioma, word_timestamps=True, vad_filter=False,
+                                         beam_size=1, condition_on_previous_text=False)
+    salida = []
+    for s in segmentos:
+        if seguir is not None and not seguir():
+            return None
+        for w in s.words or []:
+            if (w.word or "").strip():
+                salida.append((desde + float(w.start), desde + float(w.end), w.word.strip()))
+    return salida
+
+
 def escuchar_segmentos(fuente, desde, largo):
-    """Lo oído por frases, con lo seguro que está el reconocedor de cada una (para transcribir), o None."""
+    """Lo oído por frases, con lo seguro que está el reconocedor de cada una (para transcribir), o None.
+    Cada palabra con su principio y su fin (para la letra palabra a palabra)."""
     audio = _leer_audio(fuente, desde, largo)
     if audio is None:
         return None
@@ -286,7 +307,8 @@ def escuchar_segmentos(fuente, desde, largo):
                                         condition_on_previous_text=False)
     salida = [{"desde": desde + float(s.start), "texto": s.text or "", "logprob": float(s.avg_logprob),
                "sin_voz": float(s.no_speech_prob), "compresion": float(s.compression_ratio),
-               "palabras": [(desde + float(w.start), w.word) for w in s.words or [] if (w.word or "").strip()]}
+               "palabras": [(desde + float(w.start), desde + float(w.end), w.word) for w in s.words or []
+                            if (w.word or "").strip()]}
               for s in segmentos]
     return {"segmentos": salida, "idioma": info.language, "idioma_prob": float(info.language_probability)}
 

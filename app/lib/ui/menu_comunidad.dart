@@ -5,6 +5,7 @@ import 'paginas/directorio_pagina.dart';
 import 'paginas/mezclador_pagina.dart';
 import 'paginas/perfil_comun.dart';
 import 'paginas/perfil_pagina.dart';
+import 'paginas/platos_pagina.dart';
 import 'paginas/revision_pagina.dart';
 import 'paginas/subir_musica_comunidad.dart';
 import 'paginas/subir_musica_pagina.dart';
@@ -28,9 +29,11 @@ class MenuComunidad {
         (_) => const SubirMusicaPagina()),
     _Opcion(Icons.album_rounded, 'Mezclador', 'Un DJ automático y tu propia mesa',
         (_) => const MezcladorPagina()),
+    _Opcion(Icons.album_outlined, 'Platos', 'Mezcla a mano con dos platos y graba tu set',
+        (_) => const PlatosPagina()),
   ];
 
-  /// Abre una de las pantallas por su posición (0 = Mi perfil ... 5 = Mezclador).
+  /// Abre una de las pantallas por su posición (0 = Mi perfil ... 5 = Mezclador, 6 = Platos).
   static Widget pantalla(int i, BuildContext context) => _opciones[i].crear(context);
 
   static Future<void> abrir(BuildContext context) {

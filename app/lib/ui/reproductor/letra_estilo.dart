@@ -5,6 +5,7 @@
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import '../../nucleo/palabras_letra.dart' show finConPalabras, progresoConPalabras;
 import '../../reproduccion/reproductor.dart';
 import 'letra_aspecto.dart';
 import 'linea_karaoke.dart' show rellenoPorFila;
@@ -211,6 +212,7 @@ class LineaActivaKaraoke extends StatefulWidget {
     this.acento,
     this.adelanto = 250,
     this.alinear = TextAlign.start,
+    this.palabras,
   });
 
   final String texto;
@@ -220,6 +222,11 @@ class LineaActivaKaraoke extends StatefulWidget {
   final int inicio, fin;
   final Reproductor r;
   final Color? acento;
+
+  /// El tiempo de cada palabra (ms de la canción), si la letra lo trae: se resalta palabra a palabra.
+  final List<(int, int)>? palabras;
+
+  int get _fin => finConPalabras(fin, palabras);
 
   /// Lo mismo que adelanta la letra al cambiar de línea.
   final int adelanto;
@@ -245,7 +252,8 @@ class _LineaActivaKaraokeState extends State<LineaActivaKaraoke> with SingleTick
   @override
   void didUpdateWidget(covariant LineaActivaKaraoke old) {
     super.didUpdateWidget(old);
-    if (old.inicio != widget.inicio || old.fin != widget.fin || old.adelanto != widget.adelanto) {
+    if (old.inicio != widget.inicio || old.fin != widget.fin || old.adelanto != widget.adelanto ||
+        old.palabras != widget.palabras) {
       _c.stop();
       _c.value = 0;
       _sincronizar();
@@ -262,7 +270,7 @@ class _LineaActivaKaraokeState extends State<LineaActivaKaraoke> with SingleTick
 
   void _sincronizar() {
     if (!mounted) return;
-    final largo = (widget.fin - widget.inicio).clamp(1, 1 << 30);
+    final largo = (widget._fin - widget.inicio).clamp(1, 1 << 30);
     final ms = widget.r.posicion.value.inMilliseconds + widget.adelanto;
     final f = ((ms - widget.inicio) / largo).clamp(0.0, 1.0);
     final sonando = widget.r.estado == EstadoRepro.sonando;
@@ -288,7 +296,7 @@ class _LineaActivaKaraokeState extends State<LineaActivaKaraoke> with SingleTick
             estilo: widget.estilo,
             activo: true,
             acento: widget.acento,
-            progreso: _c.value,
+            progreso: progresoConPalabras(widget.texto, widget.palabras, widget.inicio, widget._fin, _c.value),
             alinear: widget.alinear,
           ),
         ),

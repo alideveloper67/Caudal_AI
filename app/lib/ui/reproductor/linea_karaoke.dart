@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 
+import '../../nucleo/palabras_letra.dart';
 import '../../reproduccion/reproductor.dart';
 
 class LineaKaraoke extends StatefulWidget {
@@ -22,6 +23,7 @@ class LineaKaraoke extends StatefulWidget {
     required this.falta,
     this.adelanto = 250,
     this.alineacion = TextAlign.start,
+    this.palabras,
   });
 
   final String texto;
@@ -39,6 +41,11 @@ class LineaKaraoke extends StatefulWidget {
 
   /// Alineación del texto dentro de su bloque (el karaoke a pantalla completa va centrado).
   final TextAlign alineacion;
+
+  /// El tiempo de cada palabra (ms de la canción), si la letra lo trae: se llena palabra a palabra.
+  final List<(int, int)>? palabras;
+
+  int get _fin => finConPalabras(fin, palabras);
 
   @override
   State<LineaKaraoke> createState() => _LineaKaraokeState();
@@ -60,7 +67,8 @@ class _LineaKaraokeState extends State<LineaKaraoke> with SingleTickerProviderSt
   @override
   void didUpdateWidget(covariant LineaKaraoke old) {
     super.didUpdateWidget(old);
-    if (old.inicio != widget.inicio || old.fin != widget.fin || old.adelanto != widget.adelanto) {
+    if (old.inicio != widget.inicio || old.fin != widget.fin || old.adelanto != widget.adelanto ||
+        old.palabras != widget.palabras) {
       _c.stop();
       _c.value = 0;
       _sincronizar();
@@ -77,7 +85,7 @@ class _LineaKaraokeState extends State<LineaKaraoke> with SingleTickerProviderSt
 
   void _sincronizar() {
     if (!mounted) return;
-    final largo = (widget.fin - widget.inicio).clamp(1, 1 << 30);
+    final largo = (widget._fin - widget.inicio).clamp(1, 1 << 30);
     final ms = widget.r.posicion.value.inMilliseconds + widget.adelanto;
     final f = ((ms - widget.inicio) / largo).clamp(0.0, 1.0);
     final sonando = widget.r.estado == EstadoRepro.sonando;
@@ -119,12 +127,16 @@ class _LineaKaraokeState extends State<LineaKaraoke> with SingleTickerProviderSt
               excludeSemantics: true,
               child: CustomPaint(
                 size: Size(resto.width, resto.height),
-                painter: PintorKaraoke(_c, resto, cantada, filas),
+                painter: PintorKaraoke(_c, resto, cantada, filas, mapa: _mapa),
               ),
             );
           },
         ),
       );
+
+  /// Del avance por tiempo al avance por palabras (si la letra trae el tiempo de cada una).
+  double _mapa(double f) =>
+      progresoConPalabras(widget.texto, widget.palabras, widget.inicio, widget._fin, f);
 
   /// El barrido de una sola pieza (solo si no hay ancho para medir las filas).
   Widget _barridoSimple() => AnimatedBuilder(
@@ -132,7 +144,7 @@ class _LineaKaraokeState extends State<LineaKaraoke> with SingleTickerProviderSt
         child: Text(widget.texto, style: widget.estilo.copyWith(color: Colors.white), textAlign: widget.alineacion,
             textWidthBasis: TextWidthBasis.longestLine),
         builder: (_, hijo) {
-          final f = _c.value;
+          final f = _mapa(_c.value);
           final a = (f * 1.06 - 0.03).clamp(0.0, 1.0);
           final b = (a + 0.06).clamp(0.0, 1.0);
           return ShaderMask(
@@ -168,17 +180,20 @@ List<double> rellenoPorFila(List<double> anchos, double f) {
 
 @visibleForTesting
 class PintorKaraoke extends CustomPainter {
-  PintorKaraoke(this.reloj, this.resto, this.cantada, this.filas) : super(repaint: reloj);
+  PintorKaraoke(this.reloj, this.resto, this.cantada, this.filas, {this.mapa}) : super(repaint: reloj);
 
   final Animation<double> reloj;
   final TextPainter resto;
   final TextPainter cantada;
   final List<ui.LineMetrics> filas;
 
+  /// Pasa el avance del reloj (por tiempo) a lo cantado (por palabras); null = igual.
+  final double Function(double)? mapa;
+
   @override
   void paint(Canvas canvas, Size size) {
     resto.paint(canvas, Offset.zero);
-    final f = reloj.value;
+    final f = mapa == null ? reloj.value : mapa!(reloj.value);
     if (f <= 0) return;
     final relleno = rellenoPorFila([for (final m in filas) m.width], f);
     for (var i = 0; i < filas.length; i++) {

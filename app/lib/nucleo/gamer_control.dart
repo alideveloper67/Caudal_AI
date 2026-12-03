@@ -43,6 +43,7 @@ class ModoGamerControl extends ChangeNotifier {
       unawaited(ajustes.poner('dispositivo_id', id, avisar: false));
     }
     _dispositivo = id;
+    _leerOtros();
     _publicarMascotas();
     // sin cuenta no hay nada que sincronizar: no se arma ningún reloj
     if (sesion != null) {
@@ -60,23 +61,85 @@ class ModoGamerControl extends ChangeNotifier {
   late final String _dispositivo;
   String get dispositivoId => _dispositivo;
 
-  /// Lo que aportan los OTROS equipos de la cuenta (se rellena al sincronizar).
-  int _nubeXp = 0;
-  int _nubeMinutos = 0;
-  final Set<String> _nubeDias = {};
-  int get nubeXp => _nubeXp;
-  int get nubeMinutos => _nubeMinutos;
-  Set<String> get nubeDias => Set.unmodifiable(_nubeDias);
+  /// Lo último que se supo de los OTROS equipos de la cuenta ({dispositivo: (xp, minutos, días)}). Se guarda
+  /// en los ajustes de ESTE teléfono (no viaja en la copia: no tiene valor por defecto) para que al abrir la
+  /// app, o sin red, el nivel no «baje» a solo lo de aquí hasta que llegue la nube.
+  static const claveOtros = 'gamer_nube';
+  final Map<String, ({int xp, int minutos, List<String> dias})> _otros = {};
+  int get nubeXp => _otros.values.fold(0, (a, o) => a + o.xp);
+  int get nubeMinutos => _otros.values.fold(0, (a, o) => a + o.minutos);
+  Set<String> get nubeDias => {for (final o in _otros.values) ...o.dias};
+
+  void _leerOtros() {
+    if (!ajustes.tiene(claveOtros)) return;
+    try {
+      final j = jsonDecode(ajustes.texto(claveOtros));
+      if (j is! Map) return;
+      for (final e in j.entries) {
+        final v = e.value;
+        if (v is! Map || v['xp'] is! num) continue;
+        _otros['${e.key}'] = (
+          xp: math.max(0, (v['xp'] as num).toInt()),
+          minutos: v['minutos'] is num ? math.max(0, (v['minutos'] as num).toInt()) : 0,
+          dias: [for (final d in (v['dias'] is List ? v['dias'] as List : const [])) if (d is String) d],
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _guardarOtros() => ajustes.poner(
+      claveOtros,
+      jsonEncode({
+        for (final e in _otros.entries) e.key: {'xp': e.value.xp, 'minutos': e.value.minutos, 'dias': e.value.dias},
+      }),
+      avisar: false);
+
+  /// Junta las filas de la nube con lo que ya se sabía. Nunca baja nada: la XP de un equipo solo sube, así
+  /// que de cada uno se queda con lo mayor (una respuesta vacía o a medias no quita nivel). Si la fila de
+  /// ESTE equipo trae más que lo guardado aquí, se recupera. Devuelve si algo cambió.
+  @visibleForTesting
+  bool aplicarFilas(List filas) {
+    var cambio = false;
+    for (final f in filas) {
+      if (f is! Map) continue;
+      final d = f['dispositivo'];
+      final x = f['xp'], m = f['minutos'];
+      if (d is! String || x is! num || m is! num) continue;
+      final ds = [for (final e in (f['dias'] is List ? f['dias'] as List : const [])) if (e is String) e];
+      if (d == _dispositivo) {
+        if (x.toInt() > _progreso.xp || m.toInt() * 60 > _progreso.segTotales) {
+          _progreso = _progreso.conMinimo(xp: x.toInt(), minutos: m.toInt());
+          unawaited(ajustes.poner('gamer_progreso', _progreso.aTexto(), avisar: false));
+          cambio = true;
+        }
+        continue;
+      }
+      final previo = _otros[d];
+      final dias = {...?previo?.dias, ...ds}.toList()..sort();
+      final nuevo = (
+        xp: math.max(previo?.xp ?? 0, x.toInt()),
+        minutos: math.max(previo?.minutos ?? 0, m.toInt()),
+        dias: dias.length > maxDiasGuardados ? dias.sublist(dias.length - maxDiasGuardados) : dias,
+      );
+      if (previo == null || previo.xp != nuevo.xp || previo.minutos != nuevo.minutos ||
+          previo.dias.length != nuevo.dias.length) {
+        _otros[d] = nuevo;
+        cambio = true;
+      }
+    }
+    if (cambio) unawaited(_guardarOtros());
+    return cambio;
+  }
 
   /// XP de la cuenta: la de este equipo más la de los demás.
-  int get xpTotal => progreso.xp + _nubeXp;
+  int get xpTotal => progreso.xp + nubeXp;
 
   /// Nivel de la cuenta (calculado sobre [xpTotal]).
   int get nivelTotal => nivelDeXp(xpTotal);
 
   /// Días seguidos hasta hoy (o hasta ayer) con actividad en cualquier equipo.
   int get rachaTotal {
-    final dias = {...progreso.dias, ..._nubeDias};
+    final dias = {...progreso.dias, ...nubeDias};
     if (dias.isEmpty) return 0;
     var d = _reloj();
     // si hoy aún no hay escucha, la racha sigue viva desde ayer
@@ -135,7 +198,7 @@ class ModoGamerControl extends ChangeNotifier {
       final p = perfil;
       if (p != null) await _aplicarPerfil(p);
     } else {
-      _pararEscucha();
+      _volcar(); // la XP sigue contando con el modo apagado (igual que en la PC)
       await _devolverAhorro();
       await _devolverSonido();
     }
@@ -259,10 +322,11 @@ class ModoGamerControl extends ChangeNotifier {
   static const _topeVuelco = 120;
   static const _segParaContarCancion = 20;
 
-  /// Lo llama la app cada vez que el reproductor cambia. Con el modo apagado no hace nada;
-  /// con él encendido solo mira dos cosas (suena / qué canción) y un reloj de 30 s mientras suena.
+  /// Lo llama la app cada vez que el reproductor cambia. Solo mira dos cosas (suena / qué canción) y un
+  /// reloj de 30 s mientras suena. La XP cuenta siempre, con el modo encendido o no, igual que en la PC:
+  /// antes el teléfono solo sumaba con el «Modo gamer» activo y el nivel de la cuenta no cuadraba.
   void alReproductor(bool suena, Map<String, dynamic>? pista) {
-    if (_cerrado || !_activo) return;
+    if (_cerrado) return;
     if (!suena || pista == null) {
       if (_desde != null) {
         _volcar();
@@ -348,29 +412,7 @@ class ModoGamerControl extends ChangeNotifier {
           cabeceras: {'Prefer': 'resolution=merge-duplicates,return=minimal'});
       final filas = await s.pedir('GET', 'gamer_aportes?select=dispositivo,xp,minutos,dias&user_id=eq.$yo');
       if (filas is! List || _cerrado) return;
-      var xp = 0, minutos = 0;
-      final dias = <String>{};
-      for (final f in filas) {
-        if (f is! Map) continue;
-        final d = f['dispositivo'];
-        final x = f['xp'], m = f['minutos'];
-        // se ignora lo propio y las filas rotas
-        if (d is! String || d == _dispositivo || x is! num || m is! num) continue;
-        xp += x.toInt();
-        minutos += m.toInt();
-        final ds = f['dias'];
-        if (ds is List) {
-          for (final e in ds) {
-            if (e is String) dias.add(e);
-          }
-        }
-      }
-      _nubeXp = xp;
-      _nubeMinutos = minutos;
-      _nubeDias
-        ..clear()
-        ..addAll(dias);
-      notifyListeners();
+      if (aplicarFilas(filas)) notifyListeners();
     } catch (_) {
       // sin red o sin tabla: se sigue con lo local
     } finally {

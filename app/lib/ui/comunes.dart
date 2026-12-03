@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import '../nucleo/musica_libre.dart';
 import '../nucleo/coleccion.dart';
+import '../nucleo/seleccion.dart';
 import '../reproduccion/reproductor.dart';
 import 'plataforma.dart';
 import 'servicios.dart';
@@ -145,7 +146,8 @@ Future<Color> colorDominante(String url, {Color defecto = const Color(0xFF2A3240
 
 class FilaPista extends StatelessWidget {
   const FilaPista({super.key, required this.pista, required this.alPulsar, this.numero,
-      this.mostrarPortada = true, this.extraMenu = const [], this.alMantener});
+      this.mostrarPortada = true, this.extraMenu = const [], this.alMantener,
+      this.seleccionable = true, this.listaSel});
 
   final Json pista;
   final VoidCallback alPulsar;
@@ -153,6 +155,12 @@ class FilaPista extends StatelessWidget {
   final bool mostrarPortada;
   final List<Widget> extraMenu;
   final VoidCallback? alMantener;
+
+  /// Mantenerla pulsada empieza el modo selección (en la cola y los paneles se apaga).
+  final bool seleccionable;
+
+  /// La pantalla de donde sale la fila: da «Todas» y las acciones propias a la barra de selección.
+  final ListaSeleccionable? listaSel;
 
   bool _esActual(Reproductor r) {
     final a = r.actual;
@@ -168,19 +176,39 @@ class FilaPista extends StatelessWidget {
     final s = Caudal.of(context);
     // la escala al pulsar va por fuera: lo que cambia en la coleccion no la reinicia
     return Pulsable(escala: 0.985, child: ListenableBuilder(
-      listenable: Listenable.merge([s.reproductor, s.coleccion]),
+      listenable: Listenable.merge([s.reproductor, s.coleccion, s.seleccion]),
       builder: (context, _) {
         final actual = _esActual(s.reproductor);
         final sonando = actual && s.reproductor.estado == EstadoRepro.sonando;
         final descargada = s.coleccion.estaDescargada(pista);
         final gusta = s.coleccion.meGusta('${pista['clave']}');
+        final eligiendo = seleccionable && s.seleccion.activa;
+        final marcada = eligiendo && s.seleccion.esta(pista);
         return InkWell(
-          onTap: alPulsar,
-          onLongPress: alMantener ?? () => s.hojaPista(context, pista, extra: extraMenu),
-          child: Padding(
+          onTap: eligiendo ? () => s.seleccion.alternar(pista) : alPulsar,
+          onLongPress: eligiendo
+              ? () => s.seleccion.alternar(pista)
+              : alMantener ?? (seleccionable
+                  ? () {
+                      Haptico.toque();
+                      s.seleccion.entrar(pista, lista: listaSel);
+                    }
+                  : () => s.hojaPista(context, pista, extra: extraMenu)),
+          child: Container(
+            color: marcada ? C.acento.withValues(alpha: 0.14) : null,
             padding: const EdgeInsets.fromLTRB(Esp.lado, 7, 4, 7),
             child: Row(children: [
-              if (numero != null)
+              if (eligiendo)
+                Semantics(
+                  checked: marcada,
+                  label: marcada ? 'Seleccionada' : 'No seleccionada',
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: Icon(marcada ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                        color: marcada ? C.acento : C.texto3, size: 24),
+                  ),
+                ),
+              if (numero != null && !eligiendo)
                 SizedBox(
                   width: 30,
                   child: actual
@@ -232,11 +260,14 @@ class FilaPista extends StatelessWidget {
                 padding: EdgeInsets.only(left: 6),
                 child: Icon(Icons.favorite_rounded, color: C.acento, size: 18),
               ),
-              IconButton(
-                icon: const Icon(Icons.more_vert_rounded, color: C.texto2),
-                tooltip: 'Opciones',
-                onPressed: () => s.hojaPista(context, pista, extra: extraMenu),
-              ),
+              if (eligiendo)
+                const SizedBox(width: 12)
+              else
+                IconButton(
+                  icon: const Icon(Icons.more_vert_rounded, color: C.texto2),
+                  tooltip: 'Opciones',
+                  onPressed: () => s.hojaPista(context, pista, extra: extraMenu),
+                ),
             ]),
           ),
         );

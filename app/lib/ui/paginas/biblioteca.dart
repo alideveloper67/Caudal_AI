@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 
 import '../../nucleo/coleccion.dart';
 import '../../nucleo/listas_compartidas.dart';
+import '../../nucleo/listas_inteligentes.dart' show ListasInteligentes, describir;
 import '../../nucleo/vida_app.dart';
 import '../comunes.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'ajustes_pagina.dart';
+import 'biblioteca_ordenar.dart';
 import 'importar_archivos_hoja.dart';
 import 'inicio.dart';
 import 'lista_compartida_pagina.dart';
@@ -121,6 +123,11 @@ class _BibliotecaPaginaState extends State<BibliotecaPagina> with AutomaticKeepA
           'mosaico': await col.portadasDeLista(Servicios.idLista(l['id']) ?? -1),
           'fijada': l['fijada'] == 1});
       }
+      // listas inteligentes (reglas que se actualizan solas; viven en este teléfono)
+      for (final d in await ListasInteligentes(col).todas()) {
+        salida.add({'tipo': 'lista_inteligente', 'id': d['id'], 'titulo': d['nombre'],
+          'subtitulo': 'Lista inteligente • ${describir(d)}'});
+      }
       salida.addAll((await col.guardados('lista')).map((g) => {...g, 'subtitulo': g['subtitulo'] ?? 'Lista'}));
       if (_compartidas.isNotEmpty) {
         salida.add({'tipo': 'cabecera', 'titulo': 'Listas compartidas'});
@@ -135,6 +142,18 @@ class _BibliotecaPaginaState extends State<BibliotecaPagina> with AutomaticKeepA
     }
     if (f == null || f == 'artistas') {
       salida.addAll((await col.guardados('artista')).map((g) => {...g, 'subtitulo': 'Artista'}));
+    }
+    if (f == null) {
+      // herramientas para ordenar tu música
+      salida.add({'tipo': 'cabecera', 'titulo': 'Ordenar tu música'});
+      salida.add({'tipo': 'herramienta', 'id': 'nueva_inteligente', 'titulo': 'Nueva lista inteligente',
+        'subtitulo': 'Reglas que se actualizan solas'});
+      salida.add({'tipo': 'herramienta', 'id': 'duplicados', 'titulo': 'Repetidas por su sonido',
+        'subtitulo': 'Encuentra la misma canción guardada dos veces'});
+      if (!kIsWeb) {
+        salida.add({'tipo': 'herramienta', 'id': 'etiquetas', 'titulo': 'Arreglar etiquetas',
+          'subtitulo': 'Título, álbum y carátula con MusicBrainz'});
+      }
     }
     if (mounted && vuelta == _vuelta) {
       setState(() {
@@ -271,6 +290,7 @@ class _Item extends StatelessWidget {
       );
     }
     final compartida = tipo == 'lista_compartida';
+    if (tipo == 'lista_inteligente' || tipo == 'herramienta') return ItemOrdenar(el: el);
     Widget portada;
     if (compartida) {
       portada = Container(

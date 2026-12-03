@@ -632,8 +632,8 @@ class PaginaAjustes(Pagina):
                    bt_codigo)
             bt_anio = QPushButton("Ver mi año")
             bt_anio.clicked.connect(lambda: abrir_anio(ctx, self))
-            s.fila("Tu año en Caudal", "Un resumen en imagen de lo que escuchaste este año, para tus estados "
-                                       "(donadores).", bt_anio)
+            s.fila("Tu año en Caudal", "Tu año en música, capítulo a capítulo, para compartir en tus estados. "
+                                       "Los donadores ven capítulos extra y lo guardan en video.", bt_anio)
             from ..tarjeta_semanal import abrir_semana
             from ..dialogo_que_cancion import abrir_que_cancion
             bt_semana = QPushButton("Ver mi semana")

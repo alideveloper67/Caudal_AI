@@ -32,10 +32,10 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QKeySeq
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
                                QWidget)
 
-from .. import catalogo, traductor
+from .. import catalogo, palabras_letra, traductor
 from ..hilos import en_segundo_plano
 from ..memoria import DiccionarioLimitado
-from . import estilo_letra, iconos, imagenes, tipografia_letra
+from . import estilo_letra, iconos, imagenes, letra_idiomas, tipografia_letra
 from .componentes import a_la_vista
 from .vista_grande import _Elidida as Elidida
 from .sincronia_auto import clave_pista as sincronia_clave, en_duda, sin_tiempos, sincronia_de
@@ -153,14 +153,18 @@ def desenfocar(img):
 
 def preparar_lineas(datos):
     """De catalogo.letras a una lista de lineas con su momento de inicio y fin
-    estimado del canto, y los silencios largos convertidos en "interludios"."""
+    estimado del canto, y los silencios largos convertidos en "interludios".
+    Si la letra trae el tiempo de cada palabra (palabras_letra.py), cada linea lleva "palabras":
+    [(desde_ms, hasta_ms)] de la cancion, una por palabra de su texto, y su canto acaba en la ultima."""
     if datos.get("sincronizada") and datos.get("lineas"):
-        crudas = [(int(ms), (texto or "").strip()) for ms, texto in datos["lineas"]]
+        pal = palabras_letra.de_datos(datos)
+        crudas = [(int(ms), (texto or "").strip(), pal[i] if pal else None)
+                  for i, (ms, texto) in enumerate(datos["lineas"])]
         crudas.sort(key=lambda x: x[0])
         lineas = []
         if crudas and crudas[0][0] > 4500:
             lineas.append({"ms": 0, "texto": "", "pausa": True, "hasta": crudas[0][0]})
-        for i, (ms, texto) in enumerate(crudas):
+        for i, (ms, texto, rel) in enumerate(crudas):
             siguiente = crudas[i + 1][0] if i + 1 < len(crudas) else ms + 6000
             hueco = max(300, siguiente - ms)
             vacia = not texto or texto in ("♪", "♫", "...", "…")
@@ -173,7 +177,13 @@ def preparar_lineas(datos):
             n = len(texto)
             canto = min(hueco - 150, max(1100, n * 85, min(hueco * 0.6, n * 160)))
             canto = max(300, canto)
-            lineas.append({"ms": ms, "texto": texto, "pausa": False, "canto": canto})
+            linea = {"ms": ms, "texto": texto, "pausa": False, "canto": canto}
+            if rel and len(rel) == len(texto.split()):
+                # con el tiempo de cada palabra, se sabe de verdad cuando acaba
+                linea["palabras"] = palabras_letra.absolutas(ms, rel)
+                canto = max(300, min(hueco, linea["palabras"][-1][1] - ms))
+                linea["canto"] = canto
+            lineas.append(linea)
             if hueco - canto > 5500:
                 lineas.append({"ms": ms + canto + 700, "texto": "", "pausa": True,
                                "hasta": siguiente})
@@ -248,6 +258,9 @@ class LienzoLetra(QWidget):
         self.lineas = []
         self.sincronizada = False
         self.traducciones = []
+        self.pronunciaciones = []    # la letra en letras latinas, por linea ('' si no hace falta)
+        self._palabra_encima = None  # modo aprender: (linea, fila, x0, x1) de la palabra bajo el raton
+        self._en_duda = None
         self.mensaje = "Pon algo a sonar para ver su letra."
         self.esperando = False
         self.paleta = paleta_de(None)
@@ -286,6 +299,7 @@ class LienzoLetra(QWidget):
             r.modo_cambio.connect(self._al_modo)
         tipografia_letra.suscribir(self)      # el tipo de letra elegido en Ajustes cambia en vivo
         estilo_letra.suscribir(self)          # y el estilo con que se pinta
+        letra_idiomas.suscribir(self)         # y lo que va debajo (pronunciacion, traduccion) y el modo aprender
 
         # Ctrl+→ / Ctrl+← mueven la letra 250 ms; Ctrl+0 la vuelve a tiempo. Hace falta haber
         # pinchado la letra (ClickFocus) para que el atajo le llegue.
@@ -371,6 +385,8 @@ class LienzoLetra(QWidget):
             self._pista(p)
         elif not p and self.clave is not None:
             self._pista(None)
+        else:
+            self._pedir_palabras()           # la letra ya estaba (panel lateral): ahora se ve en grande
         self._ritmo()
 
     def hideEvent(self, e):
@@ -389,6 +405,7 @@ class LienzoLetra(QWidget):
         self.clave = clave
         self.pista = p
         self.traducciones = []
+        self.pronunciaciones = []
         url = p.get("miniatura") or ""
         if url:
             imagenes.imagen(url, lambda img, c=clave: self.clave == c and self._portada(img))
@@ -432,22 +449,50 @@ class LienzoLetra(QWidget):
             sincronia_de(self.ctx).pedir(self.pista, self._en_duda or datos)
         elif not sinc and not self._en_duda:
             sincronia_de(self.ctx).pedir_tiempos(self.pista, datos)     # solo texto: se le ponen tiempos
+        self._pedir_palabras()
+
+    def _pedir_palabras(self):
+        """Con la letra en grande (no en el panel lateral), si sus versos tienen tiempo pero sus palabras no,
+        Caudal la escucha entera para resaltar palabra a palabra (una vez por canción: queda guardado)."""
+        if self.compacto or not self.isVisible() or not self.datos or not self.pista or self._en_duda is not None:
+            return
+        try:
+            sincronia_de(self.ctx).pedir_palabras(self.pista, self.datos)
+        except Exception:  # noqa: BLE001 - es un extra: la letra sigue igual sin él
+            pass
+
+    def al_cambiar_idiomas(self):
+        """Se encendió o apagó una capa (original, pronunciación, traducción) o el modo aprender."""
+        self._palabra_encima = None
+        self.pedir_traduccion()
 
     def pedir_traduccion(self):
+        """Pide lo que va debajo de cada verso según las capas elegidas: la traducción y la pronunciación."""
         self.traducciones = []
+        self.pronunciaciones = []
         self._ancho_hecho = -1
         self.update()
-        if not self.ctx.ajustes["traducir_letra"] or not self.lineas:
+        if not self.lineas:
             return
+        _o, pron, trad = letra_idiomas.capas(self.ctx.ajustes)
         clave = self.clave
         textos = [ln["texto"] for ln in self.lineas]
 
         def llego(t, c=clave):
-            if c == self.clave and isinstance(t, list):
+            if c == self.clave and isinstance(t, list) and len(t) == len(self.lineas):
                 self.traducciones = t
                 self._ancho_hecho = -1
                 self.update()
-        en_segundo_plano(traductor.traducir, clave, textos, ok=llego, dueno=self)
+
+        def llego_pron(t, c=clave):
+            if c == self.clave and isinstance(t, list) and len(t) == len(self.lineas):
+                self.pronunciaciones = t
+                self._ancho_hecho = -1
+                self.update()
+        if trad:
+            en_segundo_plano(traductor.traducir, clave, textos, ok=llego, dueno=self)
+        if pron:
+            en_segundo_plano(traductor.pronunciar, f"{clave}|{len(textos)}", textos, ok=llego_pron, dueno=self)
 
     def _poner_lineas(self, lineas, sincronizada, mensaje, esperando=False):
         self.lineas = lineas
@@ -482,6 +527,15 @@ class LienzoLetra(QWidget):
         ft.setWeight(QFont.DemiBold)
         return f, ft
 
+    @staticmethod
+    def _fuente_pron(ft):
+        """La de la pronunciación: como la de la traducción, en cursiva (se distinguen de un vistazo)."""
+        fp = QFont(ft)
+        fp.setItalic(True)
+        fp.setWeight(QFont.Medium)
+        fp.setLetterSpacing(QFont.PercentageSpacing, 102)
+        return fp
+
     def _margen_x(self):
         return 22 if self.compacto else max(40, self.width() * 0.09)
 
@@ -490,6 +544,7 @@ class LienzoLetra(QWidget):
             return
         f, ft = self._fuentes()
         fm, fmt = QFontMetricsF(f), QFontMetricsF(ft)
+        fmp = QFontMetricsF(self._fuente_pron(ft))
         ancho = max(120, self.width() - 2 * self._margen_x())
         subida, bajada = tipografia_letra.subida_bajada(f)
         alto_fila = max(fm.height(), subida + bajada) * 1.04
@@ -500,16 +555,23 @@ class LienzoLetra(QWidget):
         for i, ln in enumerate(self.lineas):
             if ln["pausa"]:
                 alto = self._tam() * 1.1
-                self._items.append({"y": y, "alto": alto, "filas": [], "anchos": [], "tr": []})
+                self._items.append({"y": y, "alto": alto, "filas": [], "anchos": [], "tr": [], "pr": [],
+                                    "principal": ""})
                 y += alto + hueco
                 continue
-            filas = partir(ln["texto"], fm, ancho)
-            tr_texto = self.traducciones[i] if i < len(self.traducciones) else ""
+            # lo grande es el original (o, si se apagó, su pronunciación o su traducción); debajo, lo demás
+            principal, debajo = letra_idiomas.elegir_capas(
+                ln["texto"], self.pronunciaciones[i] if i < len(self.pronunciaciones) else "",
+                self.traducciones[i] if i < len(self.traducciones) else "", self.ctx.ajustes)
+            filas = partir(principal, fm, ancho)
+            pr_texto = next((t for k, t in debajo if k == "pron"), "")
+            tr_texto = next((t for k, t in debajo if k == "trad"), "")
+            pr = partir(pr_texto, fmp, ancho) if pr_texto else []
             tr = partir(tr_texto, fmt, ancho) if tr_texto else []
-            alto = len(filas) * alto_fila + (len(tr) * alto_tr + 6 if tr else 0)
+            alto = len(filas) * alto_fila + (len(pr) * alto_tr + 6 if pr else 0) + (len(tr) * alto_tr + 6 if tr else 0)
             self._items.append({"y": y, "alto": alto, "filas": filas,
                                 "anchos": [fm.horizontalAdvance(x) for x in filas],
-                                "tr": tr, "yv": None, "foco": 0.0})
+                                "tr": tr, "pr": pr, "principal": principal, "yv": None, "foco": 0.0})
             y += alto + hueco
         for it in self._items:
             it.setdefault("yv", None)
@@ -539,8 +601,8 @@ class LienzoLetra(QWidget):
         return ADELANTO_MS + (propio if propio else self._auto_ms())
 
     def _auto_ms(self):
-        if not self.sincronizada or not self.datos:
-            return 0
+        if not self.sincronizada or not self.datos or self.datos.get("escuchada"):
+            return 0                         # tiempos sacados de escuchar ESTA grabación: no hay que correrlos
         try:
             return sincronia_de(self.ctx).desfase(self.pista, self.datos.get("lineas"))
         except Exception:  # noqa: BLE001
@@ -560,6 +622,10 @@ class LienzoLetra(QWidget):
         duda = getattr(self, "_en_duda", None)
         if accion == "letra":
             self._llegaron(self.clave, res["datos"])
+            return
+        if accion == "palabras_nada":         # se escuchó y no cuadra palabra a palabra: queda por verso
+            self.datos = dict(self.datos, palabras_nada=True)
+            self.update()
             return
         if accion == "sin_letra":
             if not self.lineas:
@@ -846,16 +912,38 @@ class LienzoLetra(QWidget):
                     yy = n * self._alto_fila + self._ascenso
                     p.setPen(self._pluma(n, it, progreso, k))
                     p.drawText(QPointF(0, yy), fila)
+            if self._palabra_encima is not None and self._palabra_encima[0] == k:
+                self._pintar_subrayado(p)
+            yy = len(it["filas"]) * self._alto_fila + 6 + self._ascenso_tr
+            if it.get("pr"):
+                # la pronunciación: cursiva y de un tono cálido, para no confundirla con la traducción
+                p.setFont(self._fuente_pron(ft))
+                p.setPen(QColor(255, 228, 178, 215 if k == self._actual else 160))
+                for fila in it["pr"]:
+                    p.drawText(QPointF(0, yy), fila)
+                    yy += self._alto_tr
+                yy += 6
             if it["tr"]:
                 p.setFont(ft)
                 p.setPen(QColor(255, 255, 255, 190 if k == self._actual else 150))
-                yy = len(it["filas"]) * self._alto_fila + 6 + self._ascenso_tr
                 for fila in it["tr"]:
                     p.drawText(QPointF(0, yy), fila)
                     yy += self._alto_tr
             p.restore()
         self._pintar_fuente(p)
         p.end()
+
+    def _pintar_subrayado(self, p):
+        """Modo aprender: una rayita bajo la palabra que se puede tocar."""
+        _k, n, x0, x1 = self._palabra_encima
+        r = letra_idiomas.rect_subrayado(x0, x1, n * self._alto_fila + self._ascenso + self._tam() * 0.12,
+                                         self._tam())
+        p.save()
+        p.setOpacity(1.0)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 200))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.restore()
 
     def _progreso(self, k, ms):
         """Cuanto de la linea k ya se canto (0..1)."""
@@ -866,6 +954,11 @@ class LienzoLetra(QWidget):
         if k > self._actual:
             return 0.0
         ln = self.lineas[k]
+        if ln.get("palabras"):
+            # palabra a palabra: se llena justo cuando se canta cada una (y entre palabras se espera)
+            av = palabras_letra.avance(ln["texto"], ln["palabras"], ms + self._adelanto())
+            if av is not None:
+                return av
         canto = ln.get("canto") or 1500
         return max(0.0, min(1.0, (ms + self._adelanto() - ln["ms"]) / canto))
 
@@ -954,19 +1047,37 @@ class LienzoLetra(QWidget):
         p.drawText(caja, Qt.AlignCenter | Qt.TextWordWrap, texto)
 
     def _pintar_fuente(self, p):
-        if not self.datos or not self.datos.get("fuente"):
+        trabajo = self._trabajo()
+        if not self.datos or not (self.datos.get("fuente") or trabajo):
             return
         p.setOpacity(0.5)
         f = QFont("Segoe UI")
         f.setPixelSize(11)
         p.setFont(f)
         p.setPen(QColor(255, 255, 255))
-        texto = f"Letra de {str(self.datos['fuente']).replace('Source:', '').strip()}"
+        fuente = str(self.datos.get("fuente") or "").replace("Source:", "").strip()
+        texto = fuente if self.datos.get("generada") else (f"Letra de {fuente}" if fuente else "")
         if not self.sincronizada:
             texto = "Letra sin sincronizar · " + texto
+        elif self.datos.get("palabras") and palabras_letra.tiene_palabras(self.datos):
+            texto = "Palabra a palabra · " + texto
+        if trabajo:
+            # lo que Caudal está haciendo con la letra, sin tapar nada (la música sigue igual)
+            puntos = "." * (1 + int((time.monotonic() - self._t0) * 2) % 3)
+            texto = trabajo.rstrip("…") + puntos + ("   ·   " + texto if texto else "")
+            p.setOpacity(0.72)
         p.drawText(QRectF(0, self.height() - 22, self.width() - 14, 18),
                    Qt.AlignRight | Qt.AlignVCenter, texto)
         p.setOpacity(1.0)
+
+    def _trabajo(self):
+        """«Sincronizando palabra a palabra…» mientras Caudal escucha esta canción (o "")."""
+        if not self.pista:
+            return ""
+        try:
+            return sincronia_de(self.ctx).trabajo(self.pista)
+        except Exception:  # noqa: BLE001
+            return ""
 
     # ----------------------------------------------------------- raton
     def _item_en(self, y):
@@ -976,7 +1087,51 @@ class LienzoLetra(QWidget):
                 return k
         return -1
 
+    def palabra_en(self, pos):
+        """Modo aprender: (línea, fila, índice, palabra, x0, x1) bajo el punto `pos` del lienzo, o None. Solo
+        cuenta lo grande (la línea en sí), no la traducción de debajo."""
+        k = self._item_en(pos.y())
+        if k < 0 or k >= len(self._items) or self.lineas[k]["pausa"]:
+            return None
+        it = self._items[k]
+        yv = it["yv"] if it["yv"] is not None else it["y"] - self._scroll
+        foco = it["foco"] if self.sincronizada else 1.0
+        escala = 0.955 + 0.045 * foco + 0.018 * self._pulso * (1 if k == self._actual else 0)
+        # deshace lo que hace el pintado: trasladar a (x0, y + medio alto de fila) y escalar
+        ly = (pos.y() - yv - self._alto_fila / 2) / escala + self._alto_fila / 2
+        lx = (pos.x() - self._margen_x()) / escala
+        n = int(ly // self._alto_fila) if ly >= 0 else -1
+        if not 0 <= n < len(it["filas"]):
+            return None
+        f, _ft = self._fuentes()
+        fm = QFontMetricsF(f)
+        r = letra_idiomas.palabra_en(it["filas"][n], fm.horizontalAdvance, lx)
+        if r is None:
+            return None
+        i, palabra, x0, x1 = r
+        return k, n, i, palabra, x0, x1
+
+    def _aprendiendo(self):
+        try:
+            return letra_idiomas.aprendiendo(self.ctx.ajustes)
+        except Exception:  # noqa: BLE001
+            return False
+
     def mouseMoveEvent(self, e):
+        if self._aprendiendo() and self._items:
+            w = self.palabra_en(e.position())
+            nueva = None if w is None else (w[0], w[1], w[4], w[5])
+            if nueva != self._palabra_encima:
+                self._palabra_encima = nueva
+                self.update()
+            if w is not None:
+                self.setCursor(Qt.PointingHandCursor)
+                self.setToolTip("Toca la palabra para ver qué significa")
+                return
+            self.setToolTip("")
+        elif self._palabra_encima is not None:
+            self._palabra_encima = None
+            self.update()
         k = self._item_en(e.position().y())
         ok = k >= 0 and self.sincronizada and not self.lineas[k]["pausa"]
         nuevo = k if ok else -1
@@ -987,9 +1142,25 @@ class LienzoLetra(QWidget):
 
     def leaveEvent(self, e):
         self._encima = -1
+        if self._palabra_encima is not None:
+            self._palabra_encima = None
+            self.update()
         super().leaveEvent(e)
 
+    def abrir_palabra(self, w, punto_global):
+        """Modo aprender: la tarjeta de la palabra (con su pronunciación, si la línea la tiene)."""
+        k, _n, _i, palabra, _x0, _x1 = w
+        from .. import pronunciacion
+        pron = pronunciacion.romanizar_local(palabra) if pronunciacion.local_exacta(palabra) else ""
+        self._tarjeta = letra_idiomas.mostrar_tarjeta(self.ctx, self, palabra, punto_global, "", pron)
+        return self._tarjeta
+
     def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self._aprendiendo() and self._items:
+            w = self.palabra_en(e.position())
+            if w is not None:
+                self.abrir_palabra(w, e.globalPosition())
+                return
         if e.button() != Qt.LeftButton or not self.sincronizada:
             return super().mousePressEvent(e)
         k = self._item_en(e.position().y())
@@ -1277,11 +1448,8 @@ class PaginaLetra(QWidget):
         textos.addWidget(self.et_artista)
         textos.addStretch(1)
         h.addLayout(textos, 1)
-        self.bt_traducir = QPushButton("Traducir")
-        self.bt_traducir.setCheckable(True)
-        self.bt_traducir.setChecked(bool(ctx.ajustes["traducir_letra"]))
-        self.bt_traducir.setToolTip("Mostrar la traducción bajo cada línea")
-        self.bt_traducir.toggled.connect(self._traducir)
+        # «Traducir» (un clic) y, en su flechita, la pronunciación, el modo aprender y «Mis palabras»
+        self.bt_traducir = letra_idiomas.BotonIdiomas(ctx, padre=self)
         self.bt_imagen = QPushButton("Guardar imagen")
         self.bt_imagen.setToolTip("Una tarjeta vertical con la portada y estas líneas, "
                                   "lista para tus historias (también queda copiada)")
@@ -1310,7 +1478,8 @@ class PaginaLetra(QWidget):
         self._cabecera_minima = False
         for b in self.botones_cabecera:
             b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet(_BOTON)
+            if b is not self.bt_traducir:         # el de idiomas trae su estilo (es un botón con flechita)
+                b.setStyleSheet(_BOTON)
             h.addWidget(b, 0, Qt.AlignVCenter)
         r = ctx.reproductor
         r.pista_cambio.connect(self._cabecera)
@@ -1359,6 +1528,10 @@ class PaginaLetra(QWidget):
             if minimo != self._cabecera_minima:
                 self._cabecera_minima = minimo
                 for b in self.botones_cabecera:
+                    if b is self.bt_traducir:
+                        e = letra_idiomas.ESTILO_BOTON
+                        b.setStyleSheet(e.replace("6px 26px 6px 14px", "6px 24px 6px 8px") if minimo else e)
+                        continue
                     b.setStyleSheet(_BOTON.replace("6px 14px", "6px 8px") if minimo else _BOTON)
             m = h.contentsMargins()
             self.portada.setVisible(nivel < 3)
@@ -1409,9 +1582,7 @@ class PaginaLetra(QWidget):
             self.portada.setPixmap(pm)
 
     def _traducir(self, on):
-        self.ctx.ajustes["traducir_letra"] = bool(on)
-        self.ctx.ajustes.guardar()
-        self.lienzo.pedir_traduccion()
+        letra_idiomas.poner(self.ctx, letra_idiomas.AJ_TRADUCCION, on)     # el lienzo se entera solo
 
     def _es_premium(self):
         g = getattr(self.ctx, "premium", None)

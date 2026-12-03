@@ -285,6 +285,13 @@ class ProgresoGamer {
         vistas: vistas ?? this.vistas,
       );
 
+  /// Lo que la nube sabe de ESTE equipo trae más que lo guardado aquí (se borraron los datos de la app):
+  /// se recupera, sin bajar nunca nada.
+  ProgresoGamer conMinimo({int xp = 0, int minutos = 0}) => _copiar(
+        xp: math.max(this.xp, xp),
+        segTotales: math.max(segTotales, minutos * 60),
+      );
+
   /// Lo que este equipo aporta a la cuenta: su XP, sus minutos totales y sus días activos.
   /// Cada equipo escribe solo su fila; el total de la cuenta es la suma de todas.
   Map<String, Object> aporte() => {

@@ -15,8 +15,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../nucleo/coleccion.dart';
 import '../nucleo/cuentas.dart';
 import '../nucleo/descargas.dart';
+import '../nucleo/mezcla_dj.dart' show PerfilMezcla;
 import '../nucleo/modelos.dart';
 import '../nucleo/recomendador.dart';
+import '../nucleo/seleccion.dart';
 import '../nucleo/sincronizacion.dart';
 import '../nucleo/sonidos_interfaz.dart';
 import '../nucleo/streams.dart';
@@ -27,6 +29,7 @@ import 'paginas/artista.dart';
 import 'paginas/coleccion_pagina.dart';
 import 'paginas/genero.dart';
 import 'paginas/mensajes_pagina.dart';
+import 'paginas/mezclador_pagina.dart';
 import 'paginas/reproductor_pagina.dart';
 import 'plataforma.dart';
 import 'tema.dart';
@@ -55,6 +58,9 @@ class Servicios {
 
   /// Para avisos desde cualquier sitio (la app pasa la suya, que no cambia).
   final GlobalKey<ScaffoldMessengerState> mensajero;
+
+  /// El modo selección: mantener pulsada una canción para marcar varias y actuar de una vez.
+  final SeleccionPistas seleccion = SeleccionPistas();
 
   /// Cambiar de pestana desde cualquier pantalla (la pone el armazon).
   void Function(int)? irAPestana;
@@ -240,14 +246,14 @@ class Servicios {
 
   /// «Añadir a una lista»: la hoja abre al instante (las listas viven en
   /// memoria), se pueden elegir varias a la vez y se avisa con «Deshacer».
-  Future<void> anadirALista(BuildContext context, List<Json> pistas) async {
+  Future<bool> anadirALista(BuildContext context, List<Json> pistas) async {
     final eleccion = await showModalBottomSheet<EleccionLista>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
       builder: (ctx) => HojaAnadirALista(coleccion: coleccion, proveedorExtra: destinosExtraLista),
     );
-    if (eleccion == null || eleccion.vacia) return;
+    if (eleccion == null || eleccion.vacia) return false;
 
     final creadas = <int>[];
     final destinos = <_DestinoElegido>[];
@@ -268,7 +274,7 @@ class Servicios {
     for (final d in eleccion.extras) {
       destinos.add(_DestinoElegido(d.nombre, extra: d));
     }
-    if (destinos.isEmpty) return;
+    if (destinos.isEmpty) return false;
 
     for (final d in destinos) {
       d.entraron = d.extra != null
@@ -281,6 +287,7 @@ class Servicios {
     final texto = textoAvisoAnadido([for (final d in destinos) (d.nombre, d.entraron.length)]);
     final algo = destinos.any((d) => d.entraron.isNotEmpty || d.nueva);
     avisar(texto, deshacer: algo ? () => _deshacerAnadir(destinos) : null);
+    return true;
   }
 
   Future<void> _deshacerAnadir(List<_DestinoElegido> destinos) async {
@@ -302,6 +309,103 @@ class Servicios {
       await coleccion.agregarALista(listaId, [pista]);
       await coleccion.moverEnLista(listaId, antes);
     });
+  }
+
+  // ------------------------------------------------------------ selección múltiple
+
+  String _n(int n, String uno, String varios) => '$n ${n == 1 ? uno : varios}';
+
+  /// Descarga lo elegido (pide el formato una vez). `true` si se encoló.
+  Future<bool> descargarSeleccion(BuildContext context, List<Json> elegidas) async {
+    final pistas = [for (final p in elegidas) if ('${p['video_id'] ?? ''}'.isNotEmpty) p];
+    if (pistas.isEmpty) {
+      avisar('Nada de lo elegido se puede descargar');
+      return false;
+    }
+    final o = await elegirFormato(context, titulo: 'Descargar ${_n(pistas.length, 'canción', 'canciones')}');
+    if (o == null) return false;
+    descargar(pistas, o);
+    return true;
+  }
+
+  /// Guarda en Tus me gusta lo elegido que aún no estaba, con un solo «Deshacer».
+  Future<bool> guardarSeleccionMeGusta(List<Json> elegidas) async {
+    final nuevas = [for (final p in elegidas) if (!coleccion.meGusta('${p['clave']}')) p];
+    if (nuevas.isEmpty) {
+      avisar('Ya estaban todas en Tus me gusta');
+      return false;
+    }
+    for (final p in nuevas) {
+      await coleccion.alternarMeGusta(p);
+    }
+    Haptico.toque();
+    avisar('${_n(nuevas.length, 'canción guardada', 'canciones guardadas')} en Tus me gusta', deshacer: () async {
+      for (final p in nuevas) {
+        if (coleccion.meGusta('${p['clave']}')) await coleccion.alternarMeGusta(p);
+      }
+    });
+    return true;
+  }
+
+  Future<bool> quitarSeleccionDeMeGusta(List<Json> elegidas) async {
+    final quitadas = [for (final p in elegidas) if (coleccion.meGusta('${p['clave']}')) p];
+    if (quitadas.isEmpty) return false;
+    for (final p in quitadas) {
+      await coleccion.alternarMeGusta(p);
+    }
+    avisar('${_n(quitadas.length, 'canción quitada', 'canciones quitadas')} de Tus me gusta', deshacer: () async {
+      for (final p in quitadas) {
+        if (!coleccion.meGusta('${p['clave']}')) await coleccion.alternarMeGusta(p);
+      }
+    });
+    return true;
+  }
+
+  /// Quita lo elegido de una lista mía, con un solo «Deshacer» que devuelve el orden.
+  Future<bool> quitarSeleccionDeLista(int listaId, List<Json> elegidas) async {
+    final antes = (await coleccion.pistasDeLista(listaId)).map((p) => '${p['clave']}').toList();
+    final quitar = [for (final p in elegidas) if (antes.contains('${p['clave']}')) p];
+    if (quitar.isEmpty) return false;
+    await coleccion.quitarVariasDeLista(listaId, [for (final p in quitar) '${p['clave']}']);
+    avisar('${_n(quitar.length, 'canción quitada', 'canciones quitadas')} de la lista', deshacer: () async {
+      await coleccion.agregarALista(listaId, quitar);
+      await coleccion.moverEnLista(listaId, antes);
+    });
+    return true;
+  }
+
+  /// Borra del teléfono lo elegido que esté descargado (una sola confirmación).
+  Future<bool> borrarSeleccionDeDescargas(BuildContext context, List<Json> elegidas) async {
+    const donde = kIsWeb ? 'de este navegador' : 'del teléfono';
+    final propias = [for (final p in elegidas) if (idLista(p['descarga_id']) != null) p];
+    if (propias.isEmpty) {
+      avisar('Nada de lo elegido está descargado');
+      return false;
+    }
+    final ok = await confirmar(context, 'Borrar $donde',
+        'Se borrarán ${_n(propias.length, 'archivo', 'archivos')} $donde. No se puede deshacer.');
+    if (!ok) return false;
+    final actual = reproductor.actual?['archivo'];
+    for (final p in propias) {
+      if (actual != null && actual == p['archivo']) await reproductor.detener();
+      await coleccion.borrarDescarga(idLista(p['descarga_id'])!);
+    }
+    avisar('${_n(propias.length, 'archivo borrado', 'archivos borrados')} $donde');
+    return true;
+  }
+
+  /// Lleva lo elegido al Mezclador. Con [perfil], el DJ de Caudal las ordena por tempo y energía y
+  /// deja cada cambio listo; sin él, solo las pone en la mesa para armar la mezcla a mano.
+  bool mezclarSeleccion(List<Json> elegidas, {PerfilMezcla? perfil}) {
+    final pistas = [for (final p in elegidas) if ('${p['clave'] ?? ''}'.isNotEmpty) p];
+    if (pistas.length < (perfil == null ? 1 : 2)) {
+      avisar('Elige al menos dos canciones para mezclarlas');
+      return false;
+    }
+    final abrir = abrirEnPestana;
+    if (abrir == null) return false;
+    abrir(MezcladorPagina(inicial: pistas, perfilAuto: perfil));
+    return true;
   }
 
   Future<void> alternarGuardado(Json el) async {

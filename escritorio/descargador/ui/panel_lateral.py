@@ -201,6 +201,7 @@ class PanelLateral(QWidget):
     NAV_MAS = [("directorio", "Perfiles de Caudal", "usuario"),
                ("comunidad", "Música de la comunidad", "musica"),
                ("mezclador", "Mezclador", "ecualizador"),
+               ("platos", "Platos de DJ", "disco"),
                ("estudio", "Modo estudio", "graduado"),
                ("gamer", "Modo gamer", "mando")]
 
@@ -241,7 +242,7 @@ class PanelLateral(QWidget):
         self.bt_mas.setCheckable(True)
         self.bt_mas.setMinimumHeight(38)
         self.bt_mas.setIcon(iconos.icono_estados("cuadricula", 20, C["texto2"], C["texto"]))
-        self.bt_mas.setToolTip("Perfiles, comunidad, mezclador, modo estudio y modo gamer")
+        self.bt_mas.setToolTip("Perfiles, comunidad, mezclador, platos de DJ, modo estudio y modo gamer")
         self.bt_mas.clicked.connect(self._abrir_mas)
         vn.addWidget(self.bt_mas)
         self.panel_mas = PanelMas(self, "Más de Caudal", "derecha")

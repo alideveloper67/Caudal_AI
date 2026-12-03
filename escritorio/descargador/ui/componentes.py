@@ -470,6 +470,7 @@ class FilaPista(QWidget):
     me_gusta = Signal(int)
     ir_artista = Signal(dict)
     ir_album = Signal(dict)
+    marcar = Signal(int, bool)             # (indice, con Mayús: marcar todo el tramo)
 
     def __init__(self, ctx, pista, indice, numero=None, mostrar_album=True,
                  mostrar_portada=True, mostrar_numero=True, arrastrable=True, padre=None,
@@ -492,8 +493,17 @@ class FilaPista(QWidget):
         self._rects_artistas = []
         self._pm = None
         self._pulsado_en = None
+        self.modo_sel = False              # modo selección: cada clic marca o desmarca
+        self.marcada = False
+        self.nota = ""                     # texto en el sitio del álbum (sin tocar la pista)
         if mostrar_portada:
             self._pedir_portada()
+
+    def poner_seleccion(self, modo, marcada):
+        if (modo, marcada) != (self.modo_sel, self.marcada):
+            self.modo_sel, self.marcada = modo, marcada
+            self.unsetCursor()
+            self.update()
 
     def _pedir_portada(self):
         url = self.pista.get("miniatura") or ""
@@ -546,7 +556,7 @@ class FilaPista(QWidget):
             else:
                 self.unsetCursor()
             self.update()
-        if (self.arrastrable and self._pulsado_en is not None
+        if (self.arrastrable and not self.modo_sel and self._pulsado_en is not None
                 and (pos - self._pulsado_en).manhattanLength() > 12):
             self._pulsado_en = None
             self._arrastrar()
@@ -583,7 +593,16 @@ class FilaPista(QWidget):
             return
         if e.button() != Qt.LeftButton:
             return
-        self._pulsado_en = pos
+        mods = e.modifiers()
+        if zona not in ("corazon", "puntos"):
+            if mods & Qt.ControlModifier or (self.modo_sel and not mods & Qt.ShiftModifier):
+                self.marcar.emit(self.indice, False)        # Ctrl+clic entra al modo selección
+                return
+            if mods & Qt.ShiftModifier and self.modo_sel:
+                self.marcar.emit(self.indice, True)
+                return
+        if not self.modo_sel:
+            self._pulsado_en = pos
         if zona == "corazon":
             self.me_gusta.emit(self.indice)
         elif zona == "puntos":
@@ -611,6 +630,8 @@ class FilaPista(QWidget):
         self._pulsado_en = None
 
     def mouseDoubleClickEvent(self, e):
+        if self.modo_sel:
+            return
         if e.button() == Qt.LeftButton and self._zona_en(e.position().toPoint()) not in (
                 "corazon", "puntos", "artista", "album"):
             self.reproducir.emit(self.indice)
@@ -622,14 +643,28 @@ class FilaPista(QWidget):
         w, h = self.width(), self.height()
         actual = self.es_actual()
         sonando = actual and self.ctx.reproductor.estado in ("sonando", "cargando")
-        if self._encima:
+        if self.marcada:
+            p.setPen(Qt.NoPen)
+            fondo = QColor(C["acento"])
+            fondo.setAlpha(46)
+            p.setBrush(fondo)
+            p.drawRoundedRect(QRectF(0, 0, w, h), 6, 6)
+        elif self._encima:
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(255, 255, 255, 18))
             p.drawRoundedRect(QRectF(0, 0, w, h), 6, 6)
         self._rects = {}
         x = 12
+        if self.modo_sel:
+            # en el modo selección la casilla ocupa el sitio del número; sin número, se suma delante
+            r_cas = QRect(x + (5 if self.mostrar_numero else 0), (h - 20) // 2, 20, 20)
+            self._pintar_casilla(p, r_cas)
+            if not self.mostrar_numero:
+                x += 30
         # numero / play / ecualizador
-        if self.mostrar_numero:
+        if self.mostrar_numero and self.modo_sel:
+            x += 40
+        elif self.mostrar_numero:
             r_num = QRect(x, 0, 28, h)
             self._rects["numero"] = r_num
             if self._encima:
@@ -654,7 +689,7 @@ class FilaPista(QWidget):
                 p.drawPixmap(r_por.x() + 12, r_por.y() + 12,
                              iconos.pixmap("video" if self.pista.get("es_video") else "musica",
                                            16, C["texto3"]))
-            if not self.mostrar_numero and self._encima:
+            if not self.mostrar_numero and self._encima and not self.modo_sel:
                 p.fillRect(r_por, QColor(0, 0, 0, 120))
                 p.drawPixmap(r_por.center().x() - 8, r_por.center().y() - 8,
                              iconos.pixmap("pausa" if (actual and sonando) else "reproducir",
@@ -705,12 +740,12 @@ class FilaPista(QWidget):
         if self.mostrar_album and w > 640:
             ancho_album = int(ancho_texto * 0.38)
             ancho_texto -= ancho_album + 16
-            alb = (self.pista.get("album") or {}).get("nombre") or ""
+            alb = self.nota or (self.pista.get("album") or {}).get("nombre") or ""
             if alb:
                 fm = QFontMetrics(fuente(13))
                 t = fm.elidedText(alb, Qt.ElideRight, ancho_album)
                 r_alb = QRect(x + ancho_texto + 16, 0, fm.horizontalAdvance(t), h)
-                hay_id = bool((self.pista.get("album") or {}).get("id"))
+                hay_id = not self.nota and bool((self.pista.get("album") or {}).get("id"))
                 if hay_id:
                     self._rects["album"] = r_alb.adjusted(0, h // 2 - 10, 0, -(h // 2 - 10))
                 f = fuente(13)
@@ -784,18 +819,51 @@ class FilaPista(QWidget):
             p.drawText(QRect(xa, 31, max(0, restante), 20), Qt.AlignVCenter | Qt.AlignLeft,
                        fm_a.elidedText(sub, Qt.ElideRight, max(0, restante)))
 
+    def _pintar_casilla(self, p, r):
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing, True)
+        if self.marcada:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(C["acento"]))
+            p.drawRoundedRect(QRectF(r), 5, 5)
+            pluma = QPen(QColor(C["acento_texto"]), 2.2)
+            pluma.setCapStyle(Qt.RoundCap)
+            pluma.setJoinStyle(Qt.RoundJoin)
+            p.setPen(pluma)
+            p.setBrush(Qt.NoBrush)
+            p.drawPolyline([QPointF(r.x() + 5, r.y() + 10.5), QPointF(r.x() + 8.6, r.y() + 14),
+                            QPointF(r.x() + 15, r.y() + 6.5)])
+        else:
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(C["texto2"]), 1.8))
+            p.drawRoundedRect(QRectF(r).adjusted(1, 1, -1, -1), 5, 5)
+        p.restore()
+
     def _x_raton_en(self, r):
         pos = self.mapFromGlobal(QCursor.pos())
         return r.left() <= pos.x() <= r.right() and 28 <= pos.y() <= 52
 
 
+def _id_pista(p):
+    """Con qué se reconoce una canción marcada aunque la lista se reordene o se filtre."""
+    return p.get("clave") or p.get("video_id") or ("obj", id(p))
+
+
 class ListaPistas(QWidget):
-    """Lista de canciones con cabecera de columnas."""
+    """Lista de canciones con cabecera de columnas. Admite el modo selección: Ctrl+clic en una
+    fila, «Seleccionar…» en su menú o `entrar_seleccion()` marcan canciones, y la barra flotante
+    (ver `seleccion.py`) actúa sobre `elegidas()`."""
+
+    seleccion_cambio = Signal(int)
 
     def __init__(self, ctx, mostrar_album=True, mostrar_cabecera=True, mostrar_numero=True,
                  padre=None):
         super().__init__(padre)
         self.ctx = ctx
+        self.modo_sel = False
+        self.marcadas = set()
+        self._ancla = None
+        self.acciones_sel = None           # funcion() -> [(icono, texto, funcion(pistas))] extra de la barra
         self.mostrar_album = mostrar_album
         self.mostrar_numero = mostrar_numero
         self.pistas = []
@@ -803,6 +871,9 @@ class ListaPistas(QWidget):
         self.filas = []
         self.al_reproducir = None          # funcion(indice) opcional
         self.al_menu_extra = None          # funcion(menu, indice) para anadir opciones
+        self.notas = {}                    # {id de pista: texto} en la columna del álbum
+        self.al_reordenar = None           # funcion(pistas_antes, pistas_ahora) tras «Ordenar» en la selección
+        self.fechas_agregada = None        # funcion() -> {clave: fecha en que entró a ESTA lista}
         self.v = QVBoxLayout(self)
         self.v.setContentsMargins(0, 0, 0, 0)
         self.v.setSpacing(0)
@@ -858,6 +929,11 @@ class ListaPistas(QWidget):
         for f in self.filas:
             f.deleteLater()
         self.filas = []
+        if self.marcadas:
+            vigentes = {_id_pista(p) for p in self.pistas}
+            self.marcadas &= vigentes
+            self._ancla = None
+            self.seleccion_cambio.emit(len(self.marcadas))
         if self.cabecera is not None:
             self.cabecera.setVisible(bool(pistas))
         # en tandas, para que una lista grande no congele la ventana
@@ -888,6 +964,10 @@ class ListaPistas(QWidget):
             fila.reproducir.connect(self._reproducir)
             fila.menu.connect(self._menu)
             fila.me_gusta.connect(self._me_gusta)
+            fila.marcar.connect(self._marcar)
+            fila.nota = self.notas.get(_id_pista(p), "")
+            if self.modo_sel:
+                fila.poner_seleccion(True, _id_pista(p) in self.marcadas)
             fila.ir_artista.connect(lambda a: self.ctx.navegar({"pagina": "artista", "id": a["id"]}))
             fila.ir_album.connect(lambda a: self.ctx.navegar({"pagina": "album", "id": a["id"]}))
             self.caja.addWidget(fila)
@@ -903,8 +983,98 @@ class ListaPistas(QWidget):
 
     def _menu(self, i, pos):
         if 0 <= i < len(self.pistas):
-            self.ctx.menu_pista(self.pistas[i], pos, extra=(
-                (lambda m: self.al_menu_extra(m, i)) if self.al_menu_extra else None))
+            def extra(m):
+                m.addAction(iconos.icono("listo", 16, C["texto2"]),
+                            "Seleccionar varias…" if not self.modo_sel else "Marcar o desmarcar",
+                            lambda: self._marcar(i, False))
+                if self.al_menu_extra:
+                    self.al_menu_extra(m, i)
+            self.ctx.menu_pista(self.pistas[i], pos, extra=extra)
+
+    # ------------------------------------------------------------ selección
+
+    def n_elegidas(self):
+        return len(self.marcadas)
+
+    def elegidas(self):
+        """Las canciones marcadas, en el orden en que están en la lista."""
+        return [p for p in self.pistas if _id_pista(p) in self.marcadas]
+
+    def _pintar_seleccion(self):
+        for f in self.filas:
+            f.poner_seleccion(self.modo_sel, _id_pista(f.pista) in self.marcadas)
+
+    def entrar_seleccion(self):
+        if self.modo_sel:
+            return
+        self.modo_sel = True
+        self._pintar_seleccion()
+        self.ctx.barra_seleccion().mostrar(self)
+
+    def salir_seleccion(self, avisar_barra=True):
+        if not self.modo_sel and not self.marcadas:
+            return
+        self.modo_sel = False
+        self.marcadas.clear()
+        self._ancla = None
+        self._pintar_seleccion()
+        self.seleccion_cambio.emit(0)
+        if avisar_barra:
+            self.ctx.barra_seleccion().ocultar()
+
+    def alternar_seleccion(self):
+        if self.modo_sel:
+            self.salir_seleccion()
+        else:
+            self.entrar_seleccion()
+
+    def seleccionar_todo(self, si=True):
+        self.entrar_seleccion()
+        self.marcadas = {_id_pista(p) for p in self.pistas} if si else set()
+        self._ancla = None
+        self._pintar_seleccion()
+        self.seleccion_cambio.emit(len(self.marcadas))
+
+    def _marcar(self, i, tramo=False):
+        """Clic en una fila del modo selección. Con Mayús se marca todo el tramo desde la última."""
+        if not (0 <= i < len(self.pistas)):
+            return
+        self.entrar_seleccion()
+        ident = _id_pista(self.pistas[i])
+        if tramo and self._ancla is not None and 0 <= self._ancla < len(self.pistas):
+            a, b = sorted((self._ancla, i))
+            self.marcadas |= {_id_pista(p) for p in self.pistas[a:b + 1]}
+        elif ident in self.marcadas:
+            self.marcadas.discard(ident)
+            self._ancla = i
+        else:
+            self.marcadas.add(ident)
+            self._ancla = i
+        self._pintar_seleccion()
+        self.seleccion_cambio.emit(len(self.marcadas))
+
+    def ordenar_seleccion(self, campo):
+        """«Ordenar» de la barra de selección: lo marcado se ordena por `campo` dentro de los huecos
+        que ocupaba (con «Todas», la lista entera). Quien muestra la lista decide si se guarda
+        (`al_reordenar`); si no, es solo esta vista."""
+        from .. import orden_pistas
+        elegidas = self.elegidas()
+        if len(elegidas) < 2:
+            return False
+        antes = list(self.pistas)
+        fechas = None
+        if self.fechas_agregada is not None:
+            try:
+                fechas = self.fechas_agregada()
+            except Exception:  # noqa: BLE001
+                fechas = None
+        nuevas = orden_pistas.ordenar_seleccion(self.ctx.coleccion, antes, elegidas, campo, _id_pista, fechas)
+        if [_id_pista(p) for p in nuevas] == [_id_pista(p) for p in antes]:
+            return True
+        self.set_pistas(nuevas, self.contexto)
+        if self.al_reordenar is not None:
+            self.al_reordenar(antes, nuevas)
+        return True
 
     def _me_gusta(self, i):
         if 0 <= i < len(self.pistas):
@@ -1067,16 +1237,17 @@ class Tarjeta(QWidget):
             p.drawText(r_img.adjusted(14, 12, -(r_img.width() * 0.32), -10),
                        Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, self.el.get("titulo") or "")
             return
-        if self.el.get("tipo") == "me_gusta":
+        if self.el.get("tipo") in ("me_gusta", "lista_inteligente"):
+            inteligente = self.el.get("tipo") == "lista_inteligente"
             ruta = QPainterPath()
             ruta.addRoundedRect(r_img, 6, 6)
             grad = QLinearGradient(r_img.topLeft(), r_img.bottomRight())
-            grad.setColorAt(0, QColor("#5B3DF5"))
+            grad.setColorAt(0, QColor("#7C5CFF" if inteligente else "#5B3DF5"))
             grad.setColorAt(1, QColor("#22D3EE"))
             p.fillPath(ruta, grad)
             lado = int(self.alto_img * 0.34)
             p.drawPixmap(int(r_img.center().x() - lado / 2), int(r_img.center().y() - lado / 2),
-                         iconos.pixmap("corazon_lleno", lado, "#FFFFFF"))
+                         iconos.pixmap("estrella" if inteligente else "corazon_lleno", lado, "#FFFFFF"))
         elif self._pm is not None:
             p.drawPixmap(r_img.topLeft(), self._pm)
         else:

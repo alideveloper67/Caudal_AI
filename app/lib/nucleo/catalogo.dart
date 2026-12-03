@@ -32,6 +32,7 @@ import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'elegir_letra.dart';
 import 'json_aparte.dart';
+import 'palabras_letra.dart' show palabrasDeLrc;
 
 /// Error del catalogo, con un texto en espanol listo para ensenar al usuario.
 class CatalogoError implements Exception {
@@ -2287,8 +2288,11 @@ class Catalogo {
       List<(int, String)> pares(List<List<dynamic>> l) => [for (final x in l) (x[0] as int, '${x[1]}')];
       final c = of == null ? null : ElegirLetra.corrimiento(pares(lineas), pares(of.lineas));
       if (lineas.isNotEmpty && (of == null || (c != null && c.abs() > 1))) {
+        // LRC «mejorado»: también el tiempo de cada palabra (palabras_letra.dart)
+        final palabras = palabrasDeLrc(_cadena(con['syncedLyrics']));
         return {
           'sincronizada': true, 'lineas': lineas, 'texto': _cadena(con['plainLyrics']), 'fuente': 'LRCLIB', ...ref,
+          if (palabras != null && palabras.length == lineas.length) 'palabras': palabras,
         };
       }
     }
@@ -2355,6 +2359,8 @@ class Catalogo {
             'lineas': ElegirLetra.tieneTiempos(c) ? lrcALineas(_cadena(c['syncedLyrics'])) : <List<dynamic>>[],
             'texto': ElegirLetra.textoDe(c).trim(),
             'fuente': 'LRCLIB',
+            if (ElegirLetra.tieneTiempos(c) && palabrasDeLrc(_cadena(c['syncedLyrics'])) != null)
+              'palabras': palabrasDeLrc(_cadena(c['syncedLyrics'])),
           }
     ].take(limite).toList();
   }

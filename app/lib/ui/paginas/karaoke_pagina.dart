@@ -9,18 +9,21 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../nucleo/coleccion.dart' show Json;
+import '../../nucleo/palabras_letra.dart' show absolutas, palabrasDeLetra;
 import '../../nucleo/ritmo.dart';
 import '../../nucleo/ritmo_fondo.dart';
+import '../../nucleo/traductor.dart';
 import '../../reproduccion/frenos.dart';
 import '../../reproduccion/reproductor.dart';
 import '../reproductor/fondo_ambiente.dart';
 import '../reproductor/letra_aspecto.dart';
+import '../reproductor/letra_idiomas.dart';
 import '../reproductor/mascota_vida.dart';
 import '../reproductor/paleta_portada.dart';
 import '../premium/letra_escena.dart';
 import '../servicios.dart';
 import '../tema.dart';
-import 'reproductor_pagina.dart' show BotonDisenoLetra, BotonSincronia, avisoDesfaseLetra, desfaseDeLetra, letraCambiada, letraDeCancion, lineasDeLetra, momentoDeVerso;
+import 'reproductor_pagina.dart' show BotonDisenoLetra, BotonSincronia, BotonTraducir, avisoDesfaseLetra, desfaseDeLetra, letraCambiada, letraDeCancion, lineasDeLetra, momentoDeVerso;
 
 class KaraokePagina extends StatefulWidget {
   const KaraokePagina({super.key, required this.pista, this.letra});
@@ -58,6 +61,12 @@ class _KaraokePaginaState extends State<KaraokePagina> {
   PaletaPortada _paleta = PaletaPortada.neutra;
   String _urlPaleta = '';
 
+  /// Lo que va bajo el verso (traducción y pronunciación) y el tiempo de cada palabra, si la letra lo trae.
+  List<String> _trad = const [];
+  List<String> _pron = const [];
+  String _pedidaTrad = '', _pedidaPron = '';
+  List<List<(int, int)>?>? _pal;
+
   @override
   void initState() {
     super.initState();
@@ -74,6 +83,8 @@ class _KaraokePaginaState extends State<KaraokePagina> {
         ..addListener(_alCambiarCancion)
         ..posicion.addListener(_alAvanzar);
       avisoDesfaseLetra.addListener(_alCorregir);
+      _s!.ajustes.addListener(_alCambiarAjustes);
+      _idiomas();
     }
   }
 
@@ -83,6 +94,7 @@ class _KaraokePaginaState extends State<KaraokePagina> {
     r?.removeListener(_alCambiarCancion);
     r?.posicion.removeListener(_alAvanzar);
     avisoDesfaseLetra.removeListener(_alCorregir);
+    _s?.ajustes.removeListener(_alCambiarAjustes);
     // la voz vuelve sola al salir: nadie quiere sorpresas en la siguiente canción
     if (r != null) {
       try {
@@ -98,6 +110,41 @@ class _KaraokePaginaState extends State<KaraokePagina> {
     _ls = l == null ? const [] : lineasDeLetra(l);
     _llaves = List.generate(_ls.length, (_) => GlobalKey());
     _actual = -1;
+    _pal = palabrasDeLetra(l);
+    _trad = const [];
+    _pron = const [];
+    _pedidaTrad = '';
+    _pedidaPron = '';
+    if (_s != null) _idiomas();
+  }
+
+  /// Pide la traducción y la pronunciación según las capas elegidas (como en la letra del reproductor).
+  void _idiomas() {
+    final a = _s?.ajustes;
+    if (a == null || !mounted) return;
+    final textos = [for (final l in _ls) l.$2];
+    final clave = '${_pista['clave']}|${_ls.length}|${'${_letra?['texto'] ?? ''}'.length}';
+    if (textos.isNotEmpty && a.sino(ajTraduccion) && _pedidaTrad != clave) {
+      _pedidaTrad = clave;
+      Traductor.traducir(clave, textos).then((t) {
+        if (mounted && _pedidaTrad == clave) setState(() => _trad = t == null || t.mismoIdioma ? const [] : t.lineas);
+      });
+    }
+    if (textos.isNotEmpty && a.sino(ajPronunciacion) && _pedidaPron != clave) {
+      _pedidaPron = clave;
+      Traductor.pronunciar(clave, textos).then((p) {
+        if (mounted && _pedidaPron == clave) setState(() => _pron = p);
+      });
+    }
+    if (!a.sino(ajTraduccion)) _pedidaTrad = '';
+    if (!a.sino(ajPronunciacion)) _pedidaPron = '';
+  }
+
+  /// Cambió una capa o el modo aprender: se pide lo que falte y se repinta.
+  void _alCambiarAjustes() {
+    if (!mounted) return;
+    _idiomas();
+    setState(() {});
   }
 
   void _cargarLetra(Json p) {
@@ -242,9 +289,10 @@ class _KaraokePaginaState extends State<KaraokePagina> {
   }
 
   /// Corregir la letra y elegir su diseño, sin salir.
-  Widget _herramientas() => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+  /// En pantallas angostas (320 px) los tres botones pasan a dos filas en vez de desbordar.
+  Widget _herramientas() => Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 6, children: [
         BotonSincronia(pista: _pista, letra: _letra, compacto: true),
-        const SizedBox(width: 8),
+        const BotonTraducir(compacto: true),
         const BotonDisenoLetra(compacto: true),
       ]);
 
@@ -290,7 +338,12 @@ class _KaraokePaginaState extends State<KaraokePagina> {
           itemBuilder: (_, i) {
             final d = _actual < 0 ? i + 1 : (i - _actual);
             final esta = d == 0;
-            final texto = _ls[i].$2.trim().isEmpty ? '♪' : _ls[i].$2;
+            final original = _ls[i].$2.trim().isEmpty ? '♪' : _ls[i].$2;
+            // lo grande: el verso (o su pronunciación o traducción si se apagó el original); debajo, lo demás
+            final (texto, debajo) = original == '♪'
+                ? (original, const <(String, String)>[])
+                : elegirCapas(original, i < _pron.length ? _pron[i] : '', i < _trad.length ? _trad[i] : '',
+                    _s!.ajustes);
             final estilo = TextStyle(
               fontSize: esta ? grande : grande * 0.72,
               fontWeight: FontWeight.w900,
@@ -304,12 +357,27 @@ class _KaraokePaginaState extends State<KaraokePagina> {
               final inicio = _ls[i].$1;
               final siguiente = i + 1 < _ls.length ? _ls[i + 1].$1 : inicio + 5000;
               final fin = inicio + (siguiente - inicio).clamp(600, 1500 + texto.length * 85);
+              // palabra a palabra si la letra trae el tiempo de cada una (y se ve el original)
+              final rel = texto == original && _pal != null && i < _pal!.length ? _pal![i] : null;
               linea = LineaLetraActiva(
                   aspecto: aspecto, texto: texto, estilo: estilo, inicio: inicio, fin: fin, r: r, acento: pal.acento,
                   hecho: Color.lerp(Colors.white, pal.acento, 0.55)!, porVenir: const Color(0x99FFFFFF),
-                  adelanto: 250 + desfaseDeLetra('${_pista['clave']}'), alinear: TextAlign.center);
+                  adelanto: 250 + desfaseDeLetra('${_pista['clave']}'), alinear: TextAlign.center,
+                  palabras: rel == null ? null : absolutas(inicio, rel));
             } else {
               linea = LineaLetra(aspecto: aspecto, texto: texto, estilo: estilo, alinear: TextAlign.center);
+            }
+            if (texto != '♪') {
+              // modo aprender: tocar una palabra enseña qué significa (y no salta la canción)
+              linea = ToqueDePalabra(
+                  texto: texto, estilo: aspecto.conFuente(estilo), alinear: TextAlign.center, child: linea);
+            }
+            if (esta && debajo.isNotEmpty) {
+              linea = Column(mainAxisSize: MainAxisSize.min, children: [
+                linea,
+                const SizedBox(height: 6),
+                DebajoDelVerso(capas: debajo, color: Colors.white, tamano: grande * 0.5, alinear: TextAlign.center),
+              ]);
             }
             return GestureDetector(
               key: _llaves[i],

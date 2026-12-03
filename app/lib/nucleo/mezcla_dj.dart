@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
+import 'armonia.dart' as armonia;
 import 'coleccion.dart';
 import 'ritmo.dart';
 
@@ -390,10 +392,307 @@ PasoMezcla pasoParaPerfil(PerfilMezcla perfil, Map<String, dynamic> pista,
   }
 }
 
-/// Reordena el set para que el paso entre canciones sea suave: empieza por la
-/// mas tranquila y va a la que tiene el tempo mas parecido (y la energia mas
-/// cercana, subiendo mas que bajando). Lo que no tiene ritmo analizado va al
-/// final, en su orden. [ritmo] da el analisis de cada pista por su clave.
+// ------------------------------------------------------------ compatibilidad: tempo y tonalidad
+
+/// Como encajan dos canciones, por tempo y por tonalidad (Camelot).
+class Compatibilidad {
+  const Compatibilidad({
+    required this.encaje,
+    required this.tempo,
+    required this.dif,
+    required this.tono,
+    required this.camelotSale,
+    required this.camelotEntra,
+  });
+
+  /// Lo que se pinta: el peor de tempo y tonalidad (sin tempo, desconocido; sin
+  /// tonalidad fiable, manda el tempo).
+  final Encaje encaje;
+
+  /// Solo por tempo (lo que decide si se estira).
+  final Encaje tempo;
+
+  /// Diferencia relativa de tempo (NaN si no se sabe).
+  final double dif;
+
+  /// Relacion Camelot: misma | relativa | adyacente | impulso | diagonal | choca | desconocido.
+  final String tono;
+
+  /// Codigos Camelot fiables de las dos ('' si no se sabe).
+  final String camelotSale, camelotEntra;
+
+  /// Encaje solo por la tonalidad.
+  Encaje get encajeTono => switch (tono) {
+        'misma' || 'relativa' || 'adyacente' => Encaje.bueno,
+        'impulso' || 'diagonal' => Encaje.regular,
+        'choca' => Encaje.choca,
+        _ => Encaje.desconocido,
+      };
+}
+
+/// Compatibilidad de pasar de [a] a [b] (null = sin analizar).
+Compatibilidad compatibilidadDe(AnalisisRitmo? a, AnalisisRitmo? b) {
+  final bpmA = a != null && a.valido ? a.bpm : null, bpmB = b != null && b.valido ? b.bpm : null;
+  final tempo = encajeDe(bpmA, bpmB);
+  final tono = armonia.compatibilidadTono(a?.camelot ?? '', a?.tonoConf ?? 0, b?.camelot ?? '', b?.tonoConf ?? 0);
+  final c = Compatibilidad(
+    encaje: tempo,
+    tempo: tempo,
+    dif: bpmA == null || bpmB == null ? double.nan : diferenciaDeTempo(bpmA, bpmB),
+    tono: tono.relacion,
+    camelotSale: a?.camelotFiable ?? '',
+    camelotEntra: b?.camelotFiable ?? '',
+  );
+  if (tempo == Encaje.desconocido || c.encajeTono == Encaje.desconocido) return c;
+  return Compatibilidad(
+    encaje: c.encajeTono.index > tempo.index ? c.encajeTono : tempo,
+    tempo: tempo, dif: c.dif, tono: c.tono, camelotSale: c.camelotSale, camelotEntra: c.camelotEntra,
+  );
+}
+
+/// La compatibilidad de cada paso con el siguiente (uno menos que canciones).
+List<Compatibilidad> compatibilidadesDelSet(List<PasoMezcla> pasos, Map<String, AnalisisRitmo> ritmo) {
+  AnalisisRitmo? de(PasoMezcla p) => ritmo['${p.pista['clave']}'];
+  return [for (var i = 0; i + 1 < pasos.length; i++) compatibilidadDe(de(pasos[i]), de(pasos[i + 1]))];
+}
+
+/// Que tal encaja cada paso con el siguiente (uno menos que canciones), por tempo y tonalidad.
+List<Encaje> encajesDelSet(List<PasoMezcla> pasos, Map<String, AnalisisRitmo> ritmo) =>
+    [for (final c in compatibilidadesDelSet(pasos, ritmo)) c.encaje];
+
+// ------------------------------------------------------------ el orden de un set
+//
+// Igual que `ordenar_set` en escritorio/descargador/mezcla_dj.py (mismas formulas, mismo
+// orden de operaciones y mismos desempates: las dos plataformas dan el mismo orden).
+//
+// Costo de un orden = suma del costo de cada union + suma del costo de que cada cancion
+// este en su sitio del arco de energia del set:
+// * union a->b: tempo (0 si son iguales; 4 al 8 %, el tope de lo que se estira; de 4 a 12
+//   si chocan) + tonalidad (3*(1 - puntos de la relacion Camelot)*confianza) + salto de
+//   energia ((de/0,2)^2, hasta 4);
+// * arco: 2,5*((energia - objetivo)/0,15)^2, hasta 10. El objetivo sale de las energias
+//   del propio set: calentamiento, subida hasta el pico al 70 %, pico hasta el 85 % y
+//   bajada al final (al cuantil 0,6). Un set de 6 o menos solo sube.
+// Se busca con un haz (beam search) y se pule con 2-opt y recolocar una cancion.
+
+const int anchoHaz = 48;
+const int ventanaPulido = 24;
+const double _maxAjusteTempo = 0.08;
+
+/// Diferencia relativa de dos tempos plegando dobles y mitades (null si falta alguno).
+double? distanciaTempo(double bpmA, double bpmB) {
+  if (bpmA <= 0 || bpmB <= 0) return null;
+  var r = max(bpmA, bpmB) / min(bpmA, bpmB);
+  while (r >= 2.0) {
+    r = r / 2.0;
+  }
+  return min(r - 1.0, 2.0 / r - 1.0);
+}
+
+double _energiaDe(AnalisisRitmo a) => a.energia.clamp(0.0, 1.0);
+
+/// Lo que cuesta pasar de [a] a [b] (0 = perfecto).
+double costoUnion(AnalisisRitmo a, AnalisisRitmo b) {
+  final d = distanciaTempo(a.bpm, b.bpm);
+  double ct;
+  if (d == null) {
+    ct = 12.0;
+  } else if (d <= _maxAjusteTempo) {
+    final x = d / _maxAjusteTempo;
+    ct = 4.0 * x * x;
+  } else {
+    ct = 4.0 + 8.0 * min(1.0, (d - _maxAjusteTempo) / 0.12);
+  }
+  final tono = armonia.compatibilidadTono(a.camelot, a.tonoConf, b.camelot, b.tonoConf);
+  final ck = tono.puntos == null ? 0.0 : 3.0 * (1.0 - tono.puntos!) * tono.peso;
+  final de = (_energiaDe(b) - _energiaDe(a)) / 0.2;
+  final ce = min(4.0, de * de);
+  return ct + ck + ce;
+}
+
+double _forma(double u, int n) {
+  if (n <= 6) return u;
+  if (u <= 0.7) return u / 0.7;
+  if (u <= 0.85) return 1.0;
+  return 1.0 - 0.4 * (u - 0.85) / 0.15;
+}
+
+/// La energia objetivo de cada posicion de un set con esas energias.
+List<double> arcoDeEnergia(List<double> energias) {
+  final n = energias.length;
+  final v = List.of(energias)..sort();
+  return [
+    for (var i = 0; i < n; i++)
+      () {
+        final u = n > 1 ? i / (n - 1) : 0.0;
+        final pos = _forma(u, n) * (n - 1);
+        final k = pos.floor();
+        final f = pos - k;
+        return k + 1 >= n ? v[k] : v[k] * (1.0 - f) + v[k + 1] * f;
+      }()
+  ];
+}
+
+double costoArco(double energia, double objetivo) {
+  final x = (energia - objetivo) / 0.15;
+  return 2.5 * min(4.0, x * x);
+}
+
+/// Costo total de un orden (para pruebas y para comparar).
+double costoOrden(List<int> orden, List<List<double>> t, List<List<double>> a) {
+  var total = 0.0;
+  for (var p = 0; p < orden.length; p++) {
+    total += a[orden[p]][p];
+    if (p > 0) total += t[orden[p - 1]][orden[p]];
+  }
+  return total;
+}
+
+(List<List<double>>, List<List<double>>) matricesDeOrden(List<AnalisisRitmo> ans) {
+  final n = ans.length;
+  final t = [for (var i = 0; i < n; i++) [for (var j = 0; j < n; j++) i == j ? 0.0 : costoUnion(ans[i], ans[j])]];
+  final ener = [for (final x in ans) _energiaDe(x)];
+  final obj = arcoDeEnergia(ener);
+  final a = [for (var j = 0; j < n; j++) [for (var p = 0; p < n; p++) costoArco(ener[j], obj[p])]];
+  return (t, a);
+}
+
+(List<int>, List<int>) _zobrist(int n) {
+  var s = 20240611;
+  final a = <int>[], b = <int>[];
+  for (var i = 0; i < n; i++) {
+    s = (s * 48271) % 2147483647;
+    a.add(s & 0x3FFFFFFF);
+    s = (s * 48271) % 2147483647;
+    b.add(s & 0x3FFFFFFF);
+  }
+  return (a, b);
+}
+
+class _Estado {
+  _Estado(this.costo, this.ultima, this.ha, this.hb, this.usadas, this.padre);
+  final double costo;
+  final int ultima, ha, hb, padre;
+  final Uint8List usadas;
+}
+
+int _compararEstados(_Estado x, _Estado y) {
+  final c = x.costo.compareTo(y.costo);
+  if (c != 0) return c;
+  final u = x.ultima.compareTo(y.ultima);
+  return u != 0 ? u : x.padre.compareTo(y.padre);
+}
+
+List<int> _haz(List<List<double>> t, List<List<double>> a) {
+  final n = t.length;
+  final ancho = max(2, min(anchoHaz, 600000 ~/ (n * n)));
+  final (za, zb) = _zobrist(n);
+  var nivel = [
+    for (var j = 0; j < n; j++) _Estado(a[j][0], j, za[j], zb[j], Uint8List(n)..[j] = 1, -1),
+  ]..sort(_compararEstados);
+  if (nivel.length > ancho) nivel = nivel.sublist(0, ancho);
+  final historia = <List<_Estado>>[nivel];
+  for (var pos = 1; pos < n; pos++) {
+    final mejores = <String, (double, int, int, int, int)>{}; // clave -> (costo, j, ha, hb, padre)
+    for (var pi = 0; pi < nivel.length; pi++) {
+      final e = nivel[pi];
+      final fila = t[e.ultima];
+      for (var j = 0; j < n; j++) {
+        if (e.usadas[j] == 1) continue;
+        final nc = e.costo + fila[j] + a[j][pos];
+        final ha = e.ha ^ za[j], hb = e.hb ^ zb[j];
+        final clave = '$ha,$hb,$j';
+        final previo = mejores[clave];
+        if (previo == null || nc < previo.$1) mejores[clave] = (nc, j, ha, hb, pi);
+      }
+    }
+    final candidatos = [for (final m in mejores.values) _Estado(m.$1, m.$2, m.$3, m.$4, Uint8List(0), m.$5)]
+      ..sort(_compararEstados);
+    final siguiente = <_Estado>[];
+    for (final c in candidatos.take(ancho)) {
+      final usadas = Uint8List.fromList(nivel[c.padre].usadas)..[c.ultima] = 1;
+      siguiente.add(_Estado(c.costo, c.ultima, c.ha, c.hb, usadas, c.padre));
+    }
+    nivel = siguiente;
+    historia.add(nivel);
+  }
+  final orden = <int>[];
+  var i = 0;
+  for (var pos = n - 1; pos >= 0; pos--) {
+    final e = historia[pos][i];
+    orden.add(e.ultima);
+    i = e.padre;
+  }
+  return orden.reversed.toList();
+}
+
+double _costoTramo(List<int> orden, int lo, int hi, List<int> medio, List<List<double>> t, List<List<double>> a) {
+  final n = orden.length;
+  var total = 0.0;
+  var previo = lo > 0 ? orden[lo - 1] : -1;
+  for (var k = 0; k < medio.length; k++) {
+    final j = medio[k];
+    total += a[j][lo + k];
+    if (previo >= 0) total += t[previo][j];
+    previo = j;
+  }
+  if (hi + 1 < n) total += t[previo][orden[hi + 1]];
+  return total;
+}
+
+List<int> _pulir(List<int> inicial, List<List<double>> t, List<List<double>> a) {
+  final n = inicial.length;
+  final orden = List.of(inicial);
+  final v = min(n, ventanaPulido);
+  final rondas = n <= 60 ? 50 : 6;
+  for (var ronda = 0; ronda < rondas; ronda++) {
+    var mejoro = false;
+    for (var i = 0; i < n - 1; i++) {
+      for (var k = i + 1; k < min(n, i + v + 1); k++) {
+        final viejo = orden.sublist(i, k + 1);
+        final nuevo = viejo.reversed.toList();
+        if (_costoTramo(orden, i, k, nuevo, t, a) < _costoTramo(orden, i, k, viejo, t, a) - 1e-9) {
+          orden.setRange(i, k + 1, nuevo);
+          mejoro = true;
+        }
+      }
+    }
+    for (var i = 0; i < n; i++) {
+      for (var j = max(0, i - v); j < min(n, i + v + 1); j++) {
+        if (j == i) continue;
+        int lo, hi;
+        List<int> nuevo;
+        if (j > i) {
+          lo = i;
+          hi = j;
+          nuevo = [...orden.sublist(i + 1, j + 1), orden[i]];
+        } else {
+          lo = j;
+          hi = i;
+          nuevo = [orden[i], ...orden.sublist(j, i)];
+        }
+        final viejo = orden.sublist(lo, hi + 1);
+        if (_costoTramo(orden, lo, hi, nuevo, t, a) < _costoTramo(orden, lo, hi, viejo, t, a) - 1e-9) {
+          orden.setRange(lo, hi + 1, nuevo);
+          mejoro = true;
+        }
+      }
+    }
+    if (!mejoro) break;
+  }
+  return orden;
+}
+
+/// Indices de [ans] (analisis con tempo) en el orden del set.
+List<int> ordenOptimo(List<AnalisisRitmo> ans) {
+  if (ans.length < 2) return [for (var i = 0; i < ans.length; i++) i];
+  final (t, a) = matricesDeOrden(ans);
+  return _pulir(_haz(t, a), t, a);
+}
+
+/// Reordena el set como un DJ: uniones suaves en tempo, tonalidad compatible (Camelot)
+/// y energia con forma (calentamiento, subida, pico y bajada). Lo que no tiene ritmo
+/// analizado va al final, en su orden. [ritmo] da el analisis de cada pista por su clave.
 List<PasoMezcla> ordenarComoDj(List<PasoMezcla> pasos, Map<String, AnalisisRitmo> ritmo) {
   AnalisisRitmo? de(PasoMezcla p) {
     final r = ritmo['${p.pista['clave']}'];
@@ -403,36 +702,7 @@ List<PasoMezcla> ordenarComoDj(List<PasoMezcla> pasos, Map<String, AnalisisRitmo
   final con = [for (final p in pasos) if (de(p) != null) p];
   final sin = [for (final p in pasos) if (de(p) == null) p];
   if (con.length < 2) return List.of(pasos);
-  final resto = List.of(con);
-  resto.sort((a, b) => de(a)!.energia.compareTo(de(b)!.energia));
-  final salida = <PasoMezcla>[resto.removeAt(0)];
-  while (resto.isNotEmpty) {
-    final a = de(salida.last)!;
-    var mejor = 0;
-    var mejorC = double.infinity;
-    for (var i = 0; i < resto.length; i++) {
-      final b = de(resto[i])!;
-      final dt = diferenciaDeTempo(a.bpm, b.bpm);
-      final dE = b.energia - a.energia;
-      final c = dt * 10 + (dE >= 0 ? dE * 0.5 : -dE * 0.9);
-      if (c < mejorC) {
-        mejorC = c;
-        mejor = i;
-      }
-    }
-    salida.add(resto.removeAt(mejor));
-  }
-  return [...salida, ...sin];
-}
-
-/// Que tal encaja cada paso con el siguiente (uno menos que canciones).
-List<Encaje> encajesDelSet(List<PasoMezcla> pasos, Map<String, AnalisisRitmo> ritmo) {
-  double? bpm(PasoMezcla p) {
-    final r = ritmo['${p.pista['clave']}'];
-    return r != null && r.valido ? r.bpm : null;
-  }
-
-  return [for (var i = 0; i + 1 < pasos.length; i++) encajeDe(bpm(pasos[i]), bpm(pasos[i + 1]))];
+  return [for (final i in ordenOptimo([for (final p in con) de(p)!])) con[i], ...sin];
 }
 
 /// «Mezclar esta lista como un DJ»: la ordena y pone a cada paso lo del perfil.

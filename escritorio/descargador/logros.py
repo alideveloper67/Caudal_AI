@@ -4,8 +4,10 @@ amigos... (igual que app/lib/nucleo/logros.dart: mismas claves, mismas metas, mi
 
 Todo se cuenta en el equipo (logros.json en la carpeta de la cuenta) y se junta con la nube
 (supabase/logros.sql) para que el teléfono y la computadora tengan los mismos. Al juntar nunca se
-pierde nada: cada contador se queda con el mayor, los días se suman y cada logro conserva la fecha
-más antigua en que se consiguió.
+pierde nada: lo que se SUMA entre equipos (horas, canciones de noche o de madrugada, salas) viaja como
+el aporte de este equipo (`propios`, con su `equipo`) y la nube suma el de todos; lo compartido (listas,
+me gusta, descargas, canciones distintas) se queda con el mayor; los días se juntan y cada logro conserva
+la fecha más antigua en que se consiguió.
 
 Quien cuenta (ui/logros_ui.py, VigiaLogros) avisa de lo que pasa:
     anotar_segundos(seg)                  tiempo con música sonando
@@ -19,6 +21,7 @@ import json
 import os
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -90,8 +93,10 @@ POR_ID = {l.id: l for l in CATALOGO}
 # contadores que se guardan (y viajan a la nube); el resto se calcula
 CONTADORES = ("segundos", "canciones", "artistas", "listas", "me_gusta", "juntos", "anfitrion", "noche",
               "manana", "descargas", "dia_max", "racha_max")
-ESCRITORIO = {"windows", "macos", "linux"}
-MOVIL = {"android", "ios"}
+ESCRITORIO = {"windows", "macos", "linux", "web_pc"}
+MOVIL = {"android", "ios", "web_movil"}
+# lo que se suma entre equipos (cada uno manda lo suyo); el resto se comparte y vale el mayor
+ADITIVOS = ("segundos", "noche", "manana", "juntos", "anfitrion")
 
 
 def hoy_texto(cuando=None):
@@ -161,7 +166,12 @@ class Logros:
         self.al_cambiar = []            # funciones sin argumentos (la pantalla se repinta)
         self._vaciar()
         self.cargar()
-        self.plataformas.add(plataforma)
+        if plataforma not in self.plataformas:
+            # que la nube sepa cuanto antes que la cuenta también se usa aquí («Dos mundos»)
+            self.plataformas.add(plataforma)
+            self.pendiente_nube = True
+        if not self.equipo:
+            self.equipo = str(uuid.uuid4())
 
     def _vaciar(self):
         self.contadores = {k: 0 for k in CONTADORES}
@@ -175,6 +185,9 @@ class Logros:
         self.vitrina = []
         self.importado = False
         self.pendiente_nube = False
+        self.equipo = ""                # identificador de este equipo para su aporte en la nube
+        self.propios = {k: 0 for k in ADITIVOS}     # lo sumable contado en ESTE equipo
+        self.propios_dias = {}          # {"aaaa-mm-dd": segundos} con música en este equipo
 
     # ------------------------------------------------------------ disco
     def cargar(self):
@@ -202,6 +215,13 @@ class Logros:
             self.vitrina = [x for x in d.get("vitrina") or [] if x in self.desbloqueados][:VITRINA_MAX]
             self.importado = bool(d.get("importado"))
             self.pendiente_nube = bool(d.get("pendiente_nube"))
+            eq = str(d.get("equipo") or "")
+            self.equipo = eq if 8 <= len(eq) <= 64 else ""
+            pr = d.get("propios") or {}
+            self.propios = {k: _entero(pr.get(k)) for k in ADITIVOS} if isinstance(pr, dict) else self.propios
+            pd = d.get("propios_dias") or {}
+            self.propios_dias = ({str(k): min(86400, _entero(v)) for k, v in pd.items() if _fecha(k)}
+                                 if isinstance(pd, dict) else {})
 
     def datos(self):
         with self._cerrojo:
@@ -218,6 +238,9 @@ class Logros:
                 "vitrina": list(self.vitrina),
                 "importado": self.importado,
                 "pendiente_nube": self.pendiente_nube,
+                "equipo": self.equipo,
+                "propios": dict(self.propios),
+                "propios_dias": dict(sorted(self.propios_dias.items())[-DIAS_GUARDADOS:]),
             }
 
     def guardar(self):
@@ -244,6 +267,11 @@ class Logros:
         fecha = hoy_texto(cuando)
         with self._cerrojo:
             self.contadores["segundos"] += segundos
+            self.propios["segundos"] += segundos
+            self.propios_dias[fecha] = min(86400, self.propios_dias.get(fecha, 0) + segundos)
+            if len(self.propios_dias) > DIAS_GUARDADOS:
+                for viejo in sorted(self.propios_dias)[:-DIAS_GUARDADOS]:
+                    del self.propios_dias[viejo]
             if self.hoy["fecha"] != fecha:
                 self.hoy = {"fecha": fecha, "segundos": 0}
             self.hoy["segundos"] += segundos
@@ -269,8 +297,10 @@ class Logros:
                     self.contadores["artistas"] += 1
             if hora < 5:
                 self.contadores["noche"] += 1
+                self.propios["noche"] += 1
             elif hora < 8:
                 self.contadores["manana"] += 1
+                self.propios["manana"] += 1
             self.pendiente_nube = True
 
     def anotar_pista(self, pista, cuando=None):
@@ -303,8 +333,10 @@ class Logros:
                 return
             self.salas = (self.salas + [ident])[-50:]
             self.contadores["juntos"] += 1
+            self.propios["juntos"] += 1
             if soy_anfitrion:
                 self.contadores["anfitrion"] += 1
+                self.propios["anfitrion"] += 1
             self.pendiente_nube = True
 
     def importar(self, reproducciones):
@@ -407,16 +439,26 @@ class Logros:
                 "p_plataformas": sorted(self.plataformas),
                 "p_desbloqueados": {k: int(v) for k, v in self.desbloqueados.items()},
                 "p_vitrina": list(self.vitrina),
+                "p_equipo": self.equipo,
+                "p_aporte": {"c": {k: int(v) for k, v in self.propios.items()},
+                             "d": dict(sorted(self.propios_dias.items())[-DIAS_GUARDADOS:])},
             }
 
-    def mezclar(self, remoto):
-        """Junta lo que devolvió la nube (logros_guardar / logros_mios). Nunca baja nada."""
+    def mezclar(self, remoto, enviado=None):
+        """Junta lo que devolvió la nube (logros_guardar / logros_mios). Nunca baja nada.
+
+        `enviado`: el aporte («c») que se mandó en esa llamada. Lo sumable de la nube ya lo incluye; lo que
+        este equipo contó mientras tanto (propios - enviado) se suma encima para no perderlo de vista."""
         if not isinstance(remoto, dict):
             return
+        enviado = enviado if isinstance(enviado, dict) else None
         with self._cerrojo:
             for k, v in (remoto.get("contadores") or {}).items():
                 if k in self.contadores:
-                    self.contadores[k] = max(self.contadores[k], _entero(v))
+                    v = _entero(v)
+                    if enviado is not None and remoto.get("aportes") and k in ADITIVOS:
+                        v += max(0, self.propios.get(k, 0) - _entero(enviado.get(k)))
+                    self.contadores[k] = max(self.contadores[k], v)
             self.dias |= {d for d in remoto.get("dias") or [] if _fecha(d)}
             self.plataformas |= {str(p) for p in remoto.get("plataformas") or []}
             for k, v in (remoto.get("desbloqueados") or {}).items():
@@ -439,19 +481,26 @@ def subir(datos, sesion):
         return None
     try:
         r = sesion.rpc("logros_guardar", **datos)
-    except Exception:  # noqa: BLE001 - sin red o sin la migración: se intenta más tarde
-        return None
+    except Exception:  # noqa: BLE001 - sin red, o la nube aún no conoce los aportes por equipo
+        viejos = {k: v for k, v in datos.items() if k not in ("p_equipo", "p_aporte")}
+        if len(viejos) == len(datos):
+            return None
+        try:
+            r = sesion.rpc("logros_guardar", **viejos)
+        except Exception:  # noqa: BLE001 - sin red: se intenta más tarde
+            return None
     return r if isinstance(r, dict) else None
 
 
 def sincronizar(logros, sesion):
     """Sube y junta de una vez (todo en el mismo hilo). True si se pudo."""
-    r = subir(logros.para_nube(), sesion)
+    datos = logros.para_nube()
+    r = subir(datos, sesion)
     if r is None:
         return False
     with logros._cerrojo:
         logros.pendiente_nube = False
-    logros.mezclar(r)
+    logros.mezclar(r, (datos.get("p_aporte") or {}).get("c"))
     return True
 
 

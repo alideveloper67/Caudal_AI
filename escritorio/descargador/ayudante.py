@@ -25,10 +25,16 @@ _cerrojo = threading.Lock()   # un pedido a la vez (es lo que se quiere: un solo
 _proc = None
 _fallos = 0
 _activo = False
+_tarea = None                 # la que se está haciendo ahora (nombre)
+_cancelada = False
 
 
 class ErrorAyudante(RuntimeError):
     pass
+
+
+class Cancelada(ErrorAyudante):
+    """La tarea se cortó a propósito (pasaste de canción): no es un fallo."""
 
 
 # ------------------------------------------------------------------ lado de la app
@@ -83,40 +89,70 @@ def _matar():
 def pedir(nombre, datos, segundos=ESPERA_S):
     """Le pide una tarea (sincronia_tareas.tarea) y devuelve su resultado. Lanza ErrorAyudante si no pudo.
     Si el proceso ya había muerto (o se cerró por falta de trabajo), se abre otro."""
-    global _proc, _fallos
+    global _tarea, _cancelada
     mensaje = (json.dumps({"tarea": nombre, "datos": datos}, ensure_ascii=True) + "\n").encode("ascii")
     with _cerrojo:
-        for _intento in range(2):
-            if _proc is None or _proc.poll() is not None:
-                try:
-                    _proc = _abrir()
-                except OSError as e:
-                    _fallos += 1
-                    raise ErrorAyudante(f"no se pudo abrir el ayudante: {e}") from e
+        _tarea, _cancelada = nombre, False
+        try:
+            return _pedir(mensaje, segundos)
+        finally:
+            _tarea = None
+
+
+def _pedir(mensaje, segundos):
+    """Un pedido al proceso (con el cerrojo ya tomado)."""
+    global _proc, _fallos, _cancelada
+    for _intento in range(2):
+        if _proc is None or _proc.poll() is not None:
             try:
-                _proc.stdin.write(mensaje)
-                _proc.stdin.flush()
-            except (OSError, ValueError):
-                _matar()
+                _proc = _abrir()
+            except OSError as e:
+                _fallos += 1
+                raise ErrorAyudante(f"no se pudo abrir el ayudante: {e}") from e
+        try:
+            _proc.stdin.write(mensaje)
+            _proc.stdin.flush()
+        except (OSError, ValueError):
+            _matar()
+            continue
+        linea = _leer_respuesta(_proc, segundos)
+        if linea is None:
+            murio = _proc is None or _proc.poll() is not None
+            _matar()
+            if _cancelada:
+                _cancelada = False
+                raise Cancelada("cancelada")
+            if murio:
                 continue
-            linea = _leer_respuesta(_proc, segundos)
-            if linea is None:
-                murio = _proc.poll() is not None
-                _matar()
-                if murio:
-                    continue
-                raise ErrorAyudante("el ayudante tardó demasiado")
-            try:
-                r = json.loads(linea)
-            except ValueError as e:
-                _matar()
-                raise ErrorAyudante("respuesta ilegible del ayudante") from e
-            _fallos = 0
-            if r.get("error"):
-                raise ErrorAyudante(r["error"])
-            return r.get("resultado")
-        _fallos += 1
-        raise ErrorAyudante("el ayudante se cerró solo")
+            raise ErrorAyudante("el ayudante tardó demasiado")
+        try:
+            r = json.loads(linea)
+        except ValueError as e:
+            _matar()
+            raise ErrorAyudante("respuesta ilegible del ayudante") from e
+        _fallos = 0
+        if r.get("error"):
+            raise ErrorAyudante(r["error"])
+        return r.get("resultado")
+    _fallos += 1
+    raise ErrorAyudante("el ayudante se cerró solo")
+
+
+
+
+def cancelar(nombre):
+    """Corta la tarea `nombre` si es la que se está haciendo (el proceso se cierra y se vuelve a abrir en el
+    próximo pedido). True si había algo que cortar."""
+    global _cancelada
+    p = _proc
+    if _tarea != nombre or p is None:
+        return False
+    _cancelada = True
+    try:
+        p.kill()
+    except OSError:
+        pass
+    return True
 
 
 def activar():

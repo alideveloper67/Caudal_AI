@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 from .. import karaoke_audio, mascotas
 from ..paleta_caratula import colores_de
 from .componentes import a_la_vista
+from .letra_idiomas import AJ_TRADUCCION, BotonIdiomas, poner as poner_idioma
 from .letra_viva import FPS_DORMIDO, LienzoLetra, paleta_de
 from .vista_grande import BOTON, VistaGrande, ahorrando
 
@@ -210,14 +211,8 @@ class PaginaKaraoke(VistaGrande):
         self.lienzo.setMouseTracking(True)
         self.lienzo.lower()
         self.mascota = MascotaCantante(ctx, self.lienzo, self)
-        self.bt_traducir = QPushButton("Traducir")
-        self.bt_traducir.setCheckable(True)
-        self.bt_traducir.setChecked(bool(ctx.ajustes["traducir_letra"]))
-        self.bt_traducir.setToolTip("Mostrar la traducción bajo cada línea")
-        self.bt_traducir.setCursor(Qt.PointingHandCursor)
-        self.bt_traducir.setStyleSheet(BOTON)
-        self.bt_traducir.setFocusPolicy(Qt.NoFocus)
-        self.bt_traducir.toggled.connect(self._traducir)
+        # «Traducir» con su flechita: pronunciación, modo aprender y «Mis palabras» (letra_idiomas.py)
+        self.bt_traducir = BotonIdiomas(ctx, padre=self)
         self.fila_cab.insertWidget(1, self.bt_traducir, 0, Qt.AlignVCenter)
         # la misma letra, solo el verso que suena y con efectos (letra_escena.py)
         self.bt_efectos = QPushButton("Con efectos")
@@ -455,9 +450,4 @@ class PaginaKaraoke(VistaGrande):
             v.abrir_escena()
 
     def _traducir(self, on):
-        self.ctx.ajustes["traducir_letra"] = bool(on)
-        try:
-            self.ctx.ajustes.guardar()
-        except Exception:  # noqa: BLE001
-            pass
-        self.lienzo.pedir_traduccion()
+        poner_idioma(self.ctx, AJ_TRADUCCION, on)          # el lienzo se entera solo (letra_idiomas.suscribir)

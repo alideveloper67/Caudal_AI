@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'pronunciacion.dart';
+
 /// Traduce la letra de una canción línea a línea (como la traducción de letras
 /// de YouTube Music Premium).
 ///
@@ -121,6 +123,167 @@ class Traductor {
     return (b.toString(), idioma);
   }
 
+  // ------------------------------------------------------------ pronunciación (romanización)
+
+  static final Map<String, Future<List<String>>> _cachePron = {};
+
+  /// Para pruebas: lo que contesta Google con la pronunciación (texto → (traducción, pronunciación, idioma)).
+  static Future<(String, String, String)> Function(String texto, String destino) googleRm = _googleRm;
+
+  /// La pronunciación de cada línea en letras latinas ('' si la línea no la necesita).
+  ///
+  /// El coreano y el cirílico se hacen aquí, exactos y sin internet (pronunciacion.dart). El japonés con kanji
+  /// y el chino los lee el traductor público de Google (sabe que 君 es «kimi»); sin red, el kana se hace por
+  /// tabla y el kanji se queda sin pronunciación (y no se guarda: se reintenta luego).
+  static Future<List<String>> pronunciar(String clave, List<String> lineas) {
+    final hecha = _cachePron[clave];
+    if (hecha != null) return hecha;
+    final f = _pronunciar(clave, lineas);
+    // si ya terminó sin red (y se quitó a sí misma), no se guarda
+    if (!_sinGuardar.remove(clave)) _cachePron[clave] = f;
+    return f;
+  }
+
+  static final Set<String> _sinGuardar = {};
+
+  static Future<List<String>> _pronunciar(String clave, List<String> lineas) async {
+    final salida = List<String>.filled(lineas.length, '');
+    final remotas = <int>[];
+    for (var i = 0; i < lineas.length; i++) {
+      final l = lineas[i];
+      if (!necesitaPronunciacion(l)) continue;
+      if (pronunciacionLocalExacta(l)) {
+        salida[i] = romanizarLocal(l);
+      } else {
+        remotas.add(i);
+      }
+    }
+    var ok = true;
+    if (remotas.isNotEmpty) {
+      List<String>? rom;
+      try {
+        rom = await _pronunciarRemoto([for (final i in remotas) lineas[i]]);
+      } catch (_) {
+        rom = null;
+      }
+      if (rom == null) {
+        ok = false;
+        for (final i in remotas) {
+          if (!alfabetos(lineas[i]).contains('han')) salida[i] = romanizarLocal(lineas[i]);
+        }
+      } else {
+        for (var k = 0; k < remotas.length && k < rom.length; k++) {
+          salida[remotas[k]] = rom[k];
+        }
+      }
+    }
+    for (var i = 0; i < salida.length; i++) {
+      if (_igual(salida[i], lineas[i])) salida[i] = '';
+    }
+    if (!ok) {
+      // sin red: no se guarda, se reintenta la próxima vez
+      if (_cachePron.remove(clave) == null) _sinGuardar.add(clave);
+    }
+    return salida;
+  }
+
+  static Future<List<String>> _pronunciarRemoto(List<String> lineas, {int maximo = 1400}) async {
+    final trozos = <List<String>>[];
+    var trozo = <String>[];
+    var largo = 0;
+    for (final l in lineas) {
+      if (trozo.isNotEmpty && largo + l.length + 1 > maximo) {
+        trozos.add(trozo);
+        trozo = [];
+        largo = 0;
+      }
+      trozo.add(l.trim());
+      largo += l.length + 1;
+    }
+    if (trozo.isNotEmpty) trozos.add(trozo);
+    final salida = <String>[];
+    for (final t in trozos) {
+      final (_, rom, _) = await googleRm(t.join('\n'), 'es');
+      final partes = rom.split('\n');
+      if (partes.length == t.length) {
+        salida.addAll(partes.map((p) => p.trim()));
+      } else {
+        // juntó o partió líneas: una por una
+        for (final l in t) {
+          salida.add((await googleRm(l, 'es')).$2.replaceAll('\n', ' ').trim());
+        }
+      }
+    }
+    return salida;
+  }
+
+  static Future<(String, String, String)> _googleRm(String texto, String destino) async {
+    final r = await http.post(
+      Uri.parse('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$destino&dt=t&dt=rm'),
+      headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
+      body: {'q': texto},
+    ).timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw Exception('google ${r.statusCode}');
+    final cuerpo = utf8.decode(r.bodyBytes);
+    final (traducido, idioma) = leerGoogle(cuerpo);
+    return (traducido, leerRomanizacion(cuerpo), idioma);
+  }
+
+  /// La pronunciación del texto original que trae Google con `dt=rm`: el segmento `[null, null, …, "rom"]`.
+  static String leerRomanizacion(String cuerpo) {
+    final d = jsonDecode(cuerpo);
+    if (d is! List || d.isEmpty || d[0] is! List) return '';
+    for (final seg in (d[0] as List).reversed) {
+      if (seg is List && seg.length >= 4 && seg[0] == null && seg[3] is String) return seg[3] as String;
+    }
+    return '';
+  }
+
+  // ------------------------------------------------------------ una palabra suelta (modo aprender)
+
+  static final Map<String, PalabraTraducida> _cachePalabras = {};
+
+  /// La palabra sin signos alrededor: «¡corazón,» → «corazón».
+  static String limpiarPalabra(String palabra) =>
+      palabra.replaceAll(RegExp(r'^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$', unicode: true), '');
+
+  /// Qué significa y cómo se pronuncia una palabra de la letra, o null sin red.
+  static Future<PalabraTraducida?> traducirPalabra(String palabra, {String destino = 'es'}) async {
+    final p = limpiarPalabra(palabra);
+    if (p.isEmpty) return null;
+    final k = '${p.toLowerCase()}|$destino';
+    final hecha = _cachePalabras[k];
+    if (hecha != null) return hecha;
+    String significado;
+    String rom;
+    String idioma;
+    try {
+      (significado, rom, idioma) = await googleRm(p, destino);
+    } catch (_) {
+      try {
+        final (t, i) = await _myMemory(p, destino, 380);
+        (significado, rom, idioma) = (t, '', i);
+      } catch (_) {
+        return null;
+      }
+    }
+    significado = significado.trim();
+    if (_igual(significado, p)) significado = ''; // un nombre o algo que no se traduce
+    // el coreano y el cirílico, con la norma (Google escribe «salang» en vez de «sarang»)
+    final pron = pronunciacionLocalExacta(p) ? romanizarLocal(p) : (_igual(rom, p) ? '' : rom.trim());
+    final r = PalabraTraducida(palabra: p, pronunciacion: pron, significado: significado, idioma: idioma.split('-').first);
+    if (_cachePalabras.length > 2000) _cachePalabras.remove(_cachePalabras.keys.first);
+    _cachePalabras[k] = r;
+    return r;
+  }
+
+  /// Para pruebas: olvida lo guardado.
+  static void olvidar() {
+    _cache.clear();
+    _cachePron.clear();
+    _cachePalabras.clear();
+  }
+
   /// MyMemory: gratis, hasta ~5000 caracteres al día por teléfono.
   static Future<(String, String)> _myMemory(String texto, String destino, int _) async {
     final r = await http.get(Uri.https('api.mymemory.translated.net', '/get',
@@ -154,3 +317,14 @@ class Traduccion {
 }
 
 class _MismoIdioma implements Exception {}
+
+/// Lo que se enseña de una palabra en el modo aprender.
+class PalabraTraducida {
+  const PalabraTraducida({required this.palabra, this.pronunciacion = '', this.significado = '', this.idioma = ''});
+  final String palabra;
+  final String pronunciacion;
+  final String significado;
+
+  /// Código del idioma de la palabra («ko», «ja»…), si el traductor lo supo.
+  final String idioma;
+}

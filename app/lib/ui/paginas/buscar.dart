@@ -6,10 +6,13 @@ import 'package:flutter/material.dart';
 import '../../coche/ejecutar_atajo.dart';
 import '../../nucleo/musica_libre.dart';
 import '../../nucleo/catalogo.dart';
+import '../../nucleo/busqueda_animo.dart' show ejemplosAnimo;
 import '../../nucleo/coleccion.dart';
+import '../../nucleo/seleccion.dart';
 import '../comunes.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import 'busqueda_animo_vista.dart';
 import 'inicio.dart';
 import 'que_suena_pagina.dart';
 
@@ -43,6 +46,17 @@ class _BuscarPaginaState extends State<BuscarPagina> with AutomaticKeepAliveClie
   static Map<String, dynamic>? _explorar;
   final Map<String, Object> _cache = {};
 
+  /// Las canciones de los resultados, para el modo selección (botón «Seleccionar» y «Todas»).
+  List<Json> _pistasTodo = const [];
+  SeleccionPistas? _sel;
+  late final ListaSeleccionable _listaSel = ListaSeleccionable(
+    visibles: () => _filtro == 'todo' ? _pistasTodo : (_lista ?? const []),
+    // en los resultados solo cambia lo que se ve
+    reordenar: (nueva) async {
+      if (mounted && _filtro != 'todo') setState(() => _lista = nueva);
+    },
+  );
+
   @override
   bool get wantKeepAlive => true;
 
@@ -51,6 +65,7 @@ class _BuscarPaginaState extends State<BuscarPagina> with AutomaticKeepAliveClie
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      _sel = Caudal.leer(context).seleccion;
       final recientes = await Caudal.leer(context).coleccion.busquedasRecientes();
       if (!mounted) return;
       setState(() => _recientes = recientes);
@@ -100,6 +115,8 @@ class _BuscarPaginaState extends State<BuscarPagina> with AutomaticKeepAliveClie
     BuscarPagina._enfocar.removeListener(_alPedirFoco);
     consultaDeAtajo.removeListener(_alAtajo);
     _foco.removeListener(_alCambiarFoco);
+    final sel = _sel;
+    if (sel != null) Future.microtask(() => sel.salirSiEs(_listaSel));
     _campo.dispose();
     _foco.dispose();
     super.dispose();
@@ -159,6 +176,14 @@ class _BuscarPaginaState extends State<BuscarPagina> with AutomaticKeepAliveClie
     final filtro = _filtro;
     final clave = '$consulta|$filtro';
     final numero = ++_peticion;
+    if (filtro == 'animo') {
+      // por ánimo se busca en tu biblioteca, sin internet: lo hace su propia vista
+      setState(() {
+        _buscando = false;
+        _error = null;
+      });
+      return;
+    }
     final hecho = _cache[clave];
     if (hecho != null) {
       setState(() {
@@ -278,7 +303,8 @@ class _BuscarPaginaState extends State<BuscarPagina> with AutomaticKeepAliveClie
                         key: const PageStorageKey('buscar|filtros'),
                         scrollDirection: Axis.horizontal,
                         child: Row(children: [
-                          for (final (clave, texto) in const [('todo', 'Todo'), ('canciones', 'Canciones'),
+                          for (final (clave, texto) in const [('todo', 'Todo'), ('animo', 'Por ánimo'),
+                            ('canciones', 'Canciones'),
                             ('videos', 'Videos'), ('albumes', 'Álbumes'), ('artistas', 'Artistas'), ('listas', 'Listas'),
                             if (kIsWeb) ('libre', 'Suena bloqueado')])
                             Pildora(texto: texto, activa: _filtro == clave, alPulsar: () => _elegirFiltro(clave)),
@@ -356,6 +382,9 @@ class _BuscarPaginaState extends State<BuscarPagina> with AutomaticKeepAliveClie
       return Vacio(icono: Icons.wifi_off_rounded, titulo: 'No se pudo buscar', texto: explicarError(_error),
           error: true, alAccion: _cargarFiltro);
     }
+    if (_filtro == 'animo') {
+      return BusquedaAnimoVista(key: ValueKey('animo|$_consulta'), frase: _consulta, alElegirFrase: _buscar);
+    }
     if (_buscando) return const Esqueleto(filas: true);
     if (_filtro == 'todo') {
       final t = _todo;
@@ -375,6 +404,7 @@ class _BuscarPaginaState extends State<BuscarPagina> with AutomaticKeepAliveClie
         for (final e in (canciones?['elementos'] is List ? canciones!['elementos'] as List : const []))
           if (e is Map) Map<String, dynamic>.from(e)
       ];
+      _pistasTodo = pistas.take(5).toList();
       var turno = 0;
       return Escalonado(
         clave: _estado(),
@@ -385,7 +415,8 @@ class _BuscarPaginaState extends State<BuscarPagina> with AutomaticKeepAliveClie
             const SizedBox(height: 22),
             Entrada(indice: turno, child: TituloSeccion('Canciones', alPulsarMas: () => _elegirFiltro('canciones'))),
             for (var i = 0; i < pistas.length && i < 5; i++)
-              Entrada(indice: turno + i, child: FilaPista(pista: pistas[i], alPulsar: () => s.reproducirPista(context, pistas[i]))),
+              Entrada(indice: turno + i, child: FilaPista(pista: pistas[i], listaSel: _listaSel,
+                  alPulsar: () => s.reproducirPista(context, pistas[i]))),
           ],
           if (kIsWeb) _LibreEnBusqueda(key: ValueKey('libre|$_consulta'), consulta: _consulta, alVerMas: () => _elegirFiltro('libre')),
           const SizedBox(height: Esp.xl),
@@ -410,13 +441,31 @@ class _BuscarPaginaState extends State<BuscarPagina> with AutomaticKeepAliveClie
         child: ListView.builder(
           key: clave,
           padding: const EdgeInsets.only(top: 4, bottom: espacioInferior),
-          itemCount: lista.length,
-          itemBuilder: (_, i) => Entrada(indice: i,
-              child: FilaPista(pista: lista[i], alPulsar: () => _filtro == 'libre'
+          itemCount: lista.length + 1,
+          itemBuilder: (_, j) {
+            if (j == 0) {
+              // «Seleccionar» a la vista: elegir varias sin tener que mantener pulsado
+              return Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: Esp.s),
+                  child: TextButton.icon(
+                    onPressed: () => s.seleccion.entrar(lista.first, lista: _listaSel),
+                    icon: const Icon(Icons.checklist_rounded, size: 20),
+                    label: const Text('Seleccionar'),
+                    style: TextButton.styleFrom(foregroundColor: C.texto2),
+                  ),
+                ),
+              );
+            }
+            final i = j - 1;
+            return Entrada(indice: i,
+              child: FilaPista(pista: lista[i], listaSel: _listaSel, alPulsar: () => _filtro == 'libre'
                   // toda la lista a la cola: sigue sola con el celular bloqueado
                   ? s.reproductor.reproducirLista(lista, inicio: i, modo: 'audio',
                       contexto: {'tipo': 'seleccion', 'id': 'musica_libre', 'titulo': _consulta})
-                  : s.reproducirPista(context, lista[i]))),
+                  : s.reproducirPista(context, lista[i])));
+          },
         ),
       );
     }
@@ -529,6 +578,34 @@ class _BuscarPaginaState extends State<BuscarPagina> with AutomaticKeepAliveClie
           ),
           const SizedBox(height: Esp.xl),
         ],
+        // buscar en tu música por cómo te sientes («noche lluviosa, triste pero no lenta»)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Esp.lado, 0, Esp.lado, Esp.xs),
+          child: Row(children: [
+            Icon(Icons.mood_rounded, color: C.acento, size: 22),
+            const SizedBox(width: Esp.s),
+            const Expanded(child: Text('Buscar por ánimo', style: estiloTituloSeccion)),
+          ]),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(Esp.lado, 0, Esp.lado, Esp.s),
+          child: Text('Escribe cómo te sientes o qué estás haciendo y te ordeno tu música.',
+              style: estiloSecundario),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Esp.lado),
+          child: Wrap(spacing: Esp.s, runSpacing: Esp.s, children: [
+            for (final frase in ejemplosAnimo)
+              ActionChip(
+                label: Text(frase),
+                onPressed: () {
+                  setState(() => _filtro = 'animo');
+                  _buscar(frase);
+                },
+              ),
+          ]),
+        ),
+        const SizedBox(height: Esp.xl),
         if (generos.isNotEmpty)
           Entrada(child: RejillaTarjetas(titulo: 'Explorar todo', elementos: generos))
         else if (_explorarFallo)

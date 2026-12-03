@@ -227,7 +227,8 @@ def test_para_nube_y_mezclar_nunca_baja(tmp_path):
     lg.anotar_segundos(7200, _t("2026-11-10 12:00"))
     lg.revisar()
     d = lg.para_nube()
-    assert set(d) == {"p_contadores", "p_dias", "p_plataformas", "p_desbloqueados", "p_vitrina"}
+    assert set(d) == {"p_contadores", "p_dias", "p_plataformas", "p_desbloqueados", "p_vitrina",
+                      "p_equipo", "p_aporte"}
     assert d["p_plataformas"] == ["windows"] and d["p_contadores"]["segundos"] == 7200
     assert "claves" not in json.dumps(d)                  # las canciones escuchadas no viajan
     fecha_local = lg.desbloqueados["horas_1"]

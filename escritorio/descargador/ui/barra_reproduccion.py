@@ -202,6 +202,10 @@ class BarraReproduccion(QFrame):
         self.bt_visual.clicked.connect(self._menu_visual)
         self.bt_karaoke = mas(FichaMas("letras", "Karaoke", "Karaoke a pantalla completa"))
         self.bt_karaoke.clicked.connect(self.pidio_karaoke.emit)
+        # Modo ensayo (ui/ensayo.py): tempo, tono, bucle A–B y partes, para practicar
+        self.bt_ensayo = mas(FichaMas("repetir", "Modo ensayo", "Practicar: tempo, tono, bucle A–B y partes "
+                                                                "(Ctrl+Mayús+R)"))
+        self.bt_ensayo.clicked.connect(lambda: self.ctx.ventana.abrir_ensayo())
         self.bt_vinilo = mas(FichaMas("disco", "Modo vinilo"))
         self.bt_vinilo.clicked.connect(self.pidio_vinilo.emit)
         self.bt_mini = mas(FichaMas("mini", "Mini reproductor", "Mini reproductor (siempre encima)"))

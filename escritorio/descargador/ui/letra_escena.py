@@ -38,6 +38,7 @@ from ..premium_datos import DETALLE_ESCENA, ESTILOS_ESCENA, NOMBRES_ESCENA, esti
 from . import tipografia_letra
 from .componentes import a_la_vista
 from .karaoke import LienzoKaraoke
+from .letra_idiomas import AJ_TRADUCCION, BotonIdiomas, elegir_capas, poner as poner_idioma
 from .letra_viva import FPS_DORMIDO, FPS_SONANDO, partir
 from .vista_grande import BOTON, VistaGrande, ahorrando
 
@@ -290,9 +291,15 @@ class LienzoEscena(LienzoKaraoke):
         self.update()
 
     def _texto(self, k):
+        """Lo que va en grande: el verso (o, con el original apagado, su pronunciación o su traducción)."""
+        return self._capas_idioma(k)[0]
+
+    def _capas_idioma(self, k):
         if 0 <= k < len(self.lineas) and not self.lineas[k]["pausa"]:
-            return self.lineas[k]["texto"] or ""
-        return ""
+            return elegir_capas(self.lineas[k]["texto"] or "",
+                                self.pronunciaciones[k] if k < len(self.pronunciaciones) else "",
+                                self.traducciones[k] if k < len(self.traducciones) else "", self.ctx.ajustes)
+        return "", []
 
     def _siguiente_con_texto(self, k):
         for j in range(max(0, k + 1), len(self.lineas)):
@@ -335,11 +342,13 @@ class LienzoEscena(LienzoKaraoke):
             self._pintar_pausa(p, centro_y, tam, ahora)
         elif self._texto(self._actual):
             self._pintar_verso(p, self._actual, centro_y, tam, 1.0, t)
-            tr = self.traducciones[self._actual] if self._actual < len(self.traducciones) else ""
-            if tr:
+            debajo = self._capas_idioma(self._actual)[1]          # pronunciación y traducción, una bajo otra
+            if debajo:
                 filas = len(self._filas(self._actual, tam))
                 y_tr = centro_y + filas * QFontMetricsF(self._fuente(tam)).height() * 0.55 + tam * 0.55
-                self._pintar_pequeno(p, tr, y_tr, tam * 0.34, 0.75 * suave(t / 0.6))
+                for _tipo, texto in debajo:
+                    self._pintar_pequeno(p, texto, y_tr, tam * 0.34, 0.75 * suave(t / 0.6))
+                    y_tr += tam * 0.34 * 1.5
         elif self._actual < 0:
             # antes del primer verso
             primero = self._siguiente_con_texto(-1)
@@ -591,14 +600,8 @@ class PaginaLetraEscena(VistaGrande):
         self.bt_estilo.setFocusPolicy(Qt.NoFocus)
         self.bt_estilo.clicked.connect(self._menu_estilos)
         self.fila_cab.insertWidget(1, self.bt_estilo, 0, Qt.AlignVCenter)
-        self.bt_traducir = QPushButton("Traducir")
-        self.bt_traducir.setCheckable(True)
-        self.bt_traducir.setChecked(bool(ctx.ajustes["traducir_letra"]))
-        self.bt_traducir.setToolTip("Mostrar la traducción bajo el verso")
-        self.bt_traducir.setCursor(Qt.PointingHandCursor)
-        self.bt_traducir.setStyleSheet(BOTON)
-        self.bt_traducir.setFocusPolicy(Qt.NoFocus)
-        self.bt_traducir.toggled.connect(self._traducir)
+        # «Traducir» con su flechita: también la pronunciación (letra_idiomas.py)
+        self.bt_traducir = BotonIdiomas(ctx, padre=self)
         self.fila_cab.insertWidget(2, self.bt_traducir, 0, Qt.AlignVCenter)
         self._pintar_boton_estilo()
 
@@ -641,9 +644,4 @@ class PaginaLetraEscena(VistaGrande):
         self.pie.raise_()
 
     def _traducir(self, on):
-        self.ctx.ajustes["traducir_letra"] = bool(on)
-        try:
-            self.ctx.ajustes.guardar()
-        except Exception:  # noqa: BLE001
-            pass
-        self.lienzo.pedir_traduccion()
+        poner_idioma(self.ctx, AJ_TRADUCCION, on)          # el lienzo se entera solo

@@ -88,7 +88,11 @@ def test_resumen_del_anio_con_datos_conocidos():
     assert r["racha"] == 6
     assert r["dia_top"]["escuchas"] == 3 and r["dia_top"]["texto"] == "11 de marzo"
     assert r["mes_top"]["nombre"] == "marzo"
-    assert r["hay_datos"]
+    # igual que en el teléfono: hacen falta 20 escuchas en 3 días distintos para contar el año
+    assert not r["hay_datos"]
+    mas = _historial() + [_e(f"yt:x{i}", f"Tema {i}", "Ana", datetime(2026, 4, 1 + i % 5, 10), 200, "A1")
+                          for i in range(12)]
+    assert RA.calcular(mas, 2026)["hay_datos"]
 
 
 def test_el_animo_del_anio_es_el_que_mas_sono():
@@ -124,7 +128,8 @@ def test_leer_desde_la_coleccion_real(tmp_path):
         col.registrar_escucha({"clave": "yt:xyz", "video_id": "xyz", "titulo": "Lloro por ti", "artista": "Ana",
                                "artistas": [{"nombre": "Ana", "id": "A1"}], "duracion": 210})
     r = RA.leer(col, ahora.year, ahora)
-    assert r["escuchas"] == 7 and r["hay_datos"] and r["cancion_top"]["titulo"] == "Lloro por ti"
+    assert r["escuchas"] == 7 and r["cancion_top"]["titulo"] == "Lloro por ti"
+    assert not r["hay_datos"]                                   # un solo día: todavía es pronto
 
 
 # ------------------------------------------------------------------ imágenes
@@ -179,12 +184,18 @@ def test_las_tarjetas_de_letra_salen_en_1080x1920_y_cada_estilo_es_distinto(app)
         assert LV.crear_tarjeta({"titulo": "x"}, ["una línea"], None, paleta, estilo).height() == 1920
 
 
-# ------------------------------------------------------------------ cuadro «Tu año» con candado
+# ------------------------------------------------------------------ cuadro «Tu año» (ya sin candado: es de todos)
+
+def _historial_completo():
+    return _historial() + [_e(f"yt:x{i}", f"Tema {i}", "Ana", datetime(2026, 4, 1 + i % 5, 10), 200, "A1")
+                           for i in range(15)]
+
 
 def _dialogo(app, premium, monkeypatch, tmp_path):
     from descargador.ui import anio_caudal as AC
     from descargador.premium_datos import EstadoPremium
-    monkeypatch.setattr(RA, "leer", lambda col, anio=None, ahora=None: RA.calcular(_historial(), 2026))
+    monkeypatch.setattr(RA, "leer", lambda col, anio=None, ahora=None, region="PE":
+                        RA.calcular(_historial_completo(), 2026))
     monkeypatch.setattr(AC, "carpeta_imagenes", lambda: str(tmp_path))
     ctx = CtxFalso(SesionFalsa())
     ctx.coleccion = object()
@@ -192,22 +203,24 @@ def _dialogo(app, premium, monkeypatch, tmp_path):
     ctx.premium.estado = EstadoPremium(premium, "donador" if premium else None, None)
     d = AC.DialogoAnio(ctx)
     d.show()
-    esperar(app, lambda: d.imagen is not None, "resumen calculado")
+    esperar(app, lambda: d.pintor is not None, "resumen calculado")
     return d
 
 
-def test_el_ano_se_ve_borroso_y_con_candado_si_no_eres_donador(app, monkeypatch, tmp_path):
+def test_quien_no_dona_ve_su_ano_completo_y_lo_guarda(app, monkeypatch, tmp_path):
     d = _dialogo(app, False, monkeypatch, tmp_path)
-    assert d.aviso.isVisible() and d.bt_donar.isVisible() and d.bt_codigo.isVisible()
-    assert not d.bt_guardar.isEnabled() and not d.bt_copiar.isEnabled()
+    assert d.bt_guardar.isEnabled() and d.bt_copiar.isEnabled() and d.bt_cuadrada.isEnabled()
+    assert not d.bt_video.isVisible()                           # el video es de donadores
+    assert d.et_donar.isVisible()                               # una línea discreta, sin candado
+    assert not any(c in RA.CAPITULOS_DONADOR for c in d.historia.caps)
     d._guardar()
-    assert list(tmp_path.glob("*.png")) == []                   # nada se guarda sin ser donador
+    assert len(list(tmp_path.glob("*.png"))) == 1
     d.close()
 
 
 def test_el_donador_ve_guarda_y_copia_su_ano(app, monkeypatch, tmp_path):
     d = _dialogo(app, True, monkeypatch, tmp_path)
-    assert not d.aviso.isVisible() and d.bt_guardar.isEnabled() and d.bt_copiar.isEnabled()
+    assert not d.et_donar.isVisible() and d.bt_video.isVisible() and d.bt_guardar.isEnabled()
     d._guardar()
     d._guardar()                                                # una segunda vez no pisa la primera
     archivos = sorted(p.name for p in tmp_path.glob("*.png"))
@@ -222,7 +235,7 @@ def test_el_donador_ve_guarda_y_copia_su_ano(app, monkeypatch, tmp_path):
 
 def test_el_ano_sin_escuchas_lo_explica(app, monkeypatch, tmp_path):
     from descargador.ui import anio_caudal as AC
-    monkeypatch.setattr(RA, "leer", lambda col, anio=None, ahora=None: RA.calcular([], 2026))
+    monkeypatch.setattr(RA, "leer", lambda col, anio=None, ahora=None, region="PE": RA.calcular([], 2026))
     ctx = CtxFalso(SesionFalsa())
     ctx.coleccion = object()
     ctx.premium = P.GestorPremium(ctx)

@@ -16,7 +16,10 @@ from ..estilos import C
 from .comun import cache, guardar_cache
 
 ORDENES = [("personalizado", "Orden original"), ("titulo", "Título"), ("artista", "Artista"),
-           ("album", "Álbum"), ("duracion", "Duración"), ("reciente", "Agregadas recientemente")]
+           ("album", "Álbum"), ("duracion", "Duración"), ("reciente", "Agregadas recientemente"),
+           ("bpm", "Tempo (BPM)"), ("energia", "Energía"), ("reproducciones", "Más escuchadas")]
+# los órdenes que salen de lo medido y lo escuchado (rasgos_biblioteca), con su sentido
+ORDENES_RASGOS = {"bpm": "asc", "energia": "asc", "reproducciones": "desc"}
 
 
 class DialogoEditarLista(QDialog):
@@ -216,6 +219,8 @@ class PaginaColeccion(Pagina):
                     return False
                 self.lista = ListaPistas(self.ctx, mostrar_album=True)
                 self.lista.al_menu_extra = self._menu_extra_mi_lista
+                self.lista.acciones_sel = self._acciones_seleccion
+                self._conectar_orden(self.lista)
                 self.cuerpo.insertWidget(self.cuerpo.indexOf(vacia), self.lista)
                 vacia.setParent(None)
                 vacia.deleteLater()
@@ -313,6 +318,9 @@ class PaginaColeccion(Pagina):
             self.bt_vincular = acciones.boton(
                 "enlace", "Vincular Spotify, YouTube y SoundCloud: trae aquí tus me gusta",
                 lambda: ctx.ventana._pasar_me_gusta(), 24, 40)
+        self.bt_seleccionar = acciones.boton("listo", "Seleccionar canciones (o Ctrl+clic en una)",
+                                             self._alternar_seleccion, 22, 40)
+        self.bt_seleccionar.setEnabled(bool(self.pistas))
         self.bt_mas = acciones.boton("puntos", "Más opciones", self._menu_mas, 24, 40)
         acciones.h.addStretch(1)
         self.e_filtro = QLineEdit()
@@ -339,8 +347,10 @@ class PaginaColeccion(Pagina):
             self._vacia()
         else:
             self.lista = ListaPistas(ctx, mostrar_album=self.tipo != "album")
+            self.lista.acciones_sel = self._acciones_seleccion
             if self.tipo == "mi_lista":
                 self.lista.al_menu_extra = self._menu_extra_mi_lista
+                self._conectar_orden(self.lista)
             self.cuerpo.addWidget(self.lista)
             self._aplicar_orden()
             if self.tipo == "album" and datos.get("anio"):
@@ -384,6 +394,11 @@ class PaginaColeccion(Pagina):
             pistas.sort(key=lambda p: p.get("duracion") or 0)
         elif o == "reciente":
             pistas.reverse()
+        elif o in ORDENES_RASGOS:
+            from ... import orden_pistas
+            from ...rasgos_biblioteca import rasgos_de_pistas
+            pistas = orden_pistas.ordenar(pistas, rasgos_de_pistas(self.ctx.coleccion, pistas), o,
+                                          ORDENES_RASGOS[o])
         f = self.filtro.strip().lower()
         if f:
             pistas = [p for p in pistas if f in (p.get("titulo") or "").lower()
@@ -492,6 +507,107 @@ class PaginaColeccion(Pagina):
                 menu.addAction("Subir", lambda: self._mover(i, i - 1))
             if i < len(pistas) - 1:
                 menu.addAction("Bajar", lambda: self._mover(i, i + 1))
+
+    def _alternar_seleccion(self):
+        if self.lista is not None:
+            self.lista.alternar_seleccion()
+
+    def _acciones_seleccion(self):
+        """Lo que la barra del modo selección suma según dónde estés: quitar de la lista,
+        de Tus me gusta o borrar del disco."""
+        ctx = self.ctx
+        if self.tipo == "mi_lista":
+            return [("papelera", "Quitar de la lista",
+                     lambda ps: ctx.quitar_varias_de_lista(self.ident, ps)),
+                    ("adelante", "Mover a otra lista", self._menu_mover, False)]
+        if self.tipo == "me_gusta":
+            return [("papelera", "Quitar de Tus me gusta", ctx.quitar_varios_me_gusta)]
+        if self.tipo == "disco":
+            return [("papelera", "Borrar del disco", ctx.borrar_varios_del_disco)]
+        return []
+
+    # ------------------------------------------------------------ selección: ordenar y mover
+
+    def _conectar_orden(self, lista):
+        """«Ordenar» de la barra de selección en una lista tuya: se guarda si estás viendo el orden
+        original sin filtro; si no, se queda solo en esta vista."""
+        lista.al_reordenar = self._reordenada
+        lista.fechas_agregada = self._fechas_agregada
+
+    def _fechas_agregada(self):
+        filas = self.ctx.coleccion.con.execute(
+            "SELECT clave, agregada FROM lista_items WHERE lista_id = ?", (self.ident,)).fetchall()
+        return {f["clave"]: f["agregada"] for f in filas if f["agregada"]}
+
+    def _reordenada(self, antes, nuevas):
+        if self.orden != "personalizado" or self.filtro.strip():
+            self.ctx.aviso.emit("Ordenado solo en esta vista: elige «Orden original» y sin filtro para guardarlo")
+            return
+        col = self.ctx.coleccion
+        previo = [p["clave"] for p in col.pistas_de_lista(self.ident)]
+        claves = [p["clave"] for p in nuevas if p.get("clave")]
+        claves += [c for c in previo if c not in set(claves)]
+        self.pistas = list(nuevas)
+        col.mover_en_lista(self.ident, claves)
+        self.ctx.listas_cambio.emit()
+
+        def deshacer():
+            col.mover_en_lista(self.ident, previo)
+            self.ctx.listas_cambio.emit()
+        self.ctx.avisar("Nuevo orden guardado en la lista", deshacer)
+
+    def _menu_mover(self, pistas):
+        """Mover a otra lista: se añade allí y se quita de esta, con un solo «Deshacer».
+        Devuelve False si se cierra el menú sin elegir (la selección sigue)."""
+        col = self.ctx.coleccion
+        destinos = [l for l in col.listas() if l["id"] != self.ident]
+        menu = QMenu(self)
+        menu.addSection(f"Mover {len(pistas)} {'canción' if len(pistas) == 1 else 'canciones'} a")
+        nueva = menu.addAction(iconos.icono("mas", 16, C["texto2"]), "Nueva lista…")
+        if destinos:
+            menu.addSeparator()
+        acciones = {menu.addAction(l["nombre"]): l["id"] for l in destinos[:40]}
+        from PySide6.QtGui import QCursor
+        elegida = menu.exec(QCursor.pos())
+        if elegida is None:
+            return False
+        if elegida is nueva:
+            from PySide6.QtWidgets import QInputDialog
+            nombre, ok = QInputDialog.getText(self, "Nueva lista", "Nombre de la lista:", text=col.nombre_libre())
+            if not ok or not nombre.strip():
+                return False
+            try:
+                destino = col.crear_lista(nombre)
+            except ValueError as e:
+                QMessageBox.warning(self, "Caudal", str(e))
+                return False
+        else:
+            destino = acciones[elegida]
+        return self.mover_a_lista(pistas, destino)
+
+    def mover_a_lista(self, pistas, destino):
+        col = self.ctx.coleccion
+        orden = [p["clave"] for p in col.pistas_de_lista(self.ident)]
+        mover = [p for p in pistas if p.get("clave") in orden]
+        if not mover:
+            return False
+        ya = col.claves_de_lista(destino)
+        nuevas = [p["clave"] for p in mover if p["clave"] not in ya]
+        col.agregar_a_lista(destino, mover)
+        for p in mover:
+            col.quitar_de_lista(self.ident, p["clave"])
+        self.ctx.listas_cambio.emit()
+        nombre = (col.lista(destino) or {}).get("nombre", "")
+
+        def deshacer():
+            for clave in nuevas:
+                col.quitar_de_lista(destino, clave)
+            col.agregar_a_lista(self.ident, mover)
+            col.mover_en_lista(self.ident, orden)
+            self.ctx.listas_cambio.emit()
+        n = len(mover)
+        self.ctx.avisar(f"{n} {'canción movida' if n == 1 else 'canciones movidas'} a «{nombre}»", deshacer)
+        return n
 
     def _mover(self, origen, destino):
         claves = [p["clave"] for p in self.pistas]

@@ -21,6 +21,8 @@ Los sets guardados viven en la colección (tabla `estado`), sin tocar la nube.
 
 import time
 
+from . import armonia
+
 SEG_MIN = 4
 SEG_MAX = 16
 SEG_DEFECTO = 8
@@ -327,51 +329,269 @@ def diferencia_tempo(bpm_a, bpm_b):
     return abs(min((r, r * 2, r / 2), key=lambda x: abs(x - 1)) - 1)
 
 
-def compatibilidad(an_a, an_b):
-    """Cómo encajan dos canciones: {"nivel": encaja|ajusta|choca|desconocido,
-    "dif": diferencia relativa}. «Encaja» = ≤3 %; «ajusta» = se iguala con el
-    estiramiento de tiempo (≤8 %); «choca» = más."""
-    d = diferencia_tempo(_bpm(an_a), _bpm(an_b))
+_ORDEN_NIVEL = {"encaja": 0, "ajusta": 1, "choca": 2}
+
+
+def nivel_tempo(d):
+    """encaja (≤3 %), ajusta (se iguala estirando, ≤8 %), choca o desconocido."""
     if d is None:
-        return {"nivel": "desconocido", "dif": None}
+        return "desconocido"
     if d <= 0.03:
-        return {"nivel": "encaja", "dif": d}
+        return "encaja"
     if d <= MAX_AJUSTE_TEMPO:
-        return {"nivel": "ajusta", "dif": d}
-    return {"nivel": "choca", "dif": d}
+        return "ajusta"
+    return "choca"
+
+
+def compatibilidad(an_a, an_b):
+    """Cómo encajan dos canciones, por tempo y por tonalidad (Camelot):
+
+        {"nivel": encaja|ajusta|choca|desconocido,   ← lo que se pinta (el peor de los dos)
+         "dif": diferencia relativa de tempo o None,
+         "tempo": nivel solo por tempo (lo que decide si se estira),
+         "tono": misma|relativa|adyacente|impulso|diagonal|choca|desconocido,
+         "nivel_tono": encaja|ajusta|choca|desconocido,
+         "camelot": [código de la que sale, código de la que entra] ("" si no es fiable)}
+
+    Sin tempo el nivel es «desconocido»; sin tonalidad fiable manda solo el tempo."""
+    d = diferencia_tempo(_bpm(an_a), _bpm(an_b))
+    t = nivel_tempo(d)
+    tono = armonia.compatibilidad_tono(an_a, an_b)
+    nivel = t
+    if t != "desconocido" and tono["nivel"] != "desconocido":
+        nivel = max(t, tono["nivel"], key=lambda n: _ORDEN_NIVEL[n])
+    return {"nivel": nivel, "dif": d, "tempo": t, "tono": tono["relacion"],
+            "nivel_tono": tono["nivel"],
+            "camelot": [armonia.tono_fiable(an_a), armonia.tono_fiable(an_b)]}
 
 
 def _clave_de(p):
     return str(p.get("clave") or p.get("video_id") or "")
 
 
+# ---------------------------------------------------------------- el orden de un set
+#
+# Igual que `ordenarComoDj` en app/lib/nucleo/mezcla_dj.dart (mismas fórmulas, mismo
+# orden de operaciones y mismos desempates: las dos plataformas dan el mismo orden).
+#
+# Costo de un orden = Σ costo de cada unión + Σ costo de que cada canción esté en su
+# sitio del arco de energía del set:
+#
+# * unión a→b: tempo (0 si son iguales; 4 al 8 %, el tope de lo que se estira; de 4 a
+#   12 si chocan) + tonalidad (3·(1 − puntos de la relación Camelot)·confianza) +
+#   salto de energía (((Δe / 0,2)², hasta 4);
+# * arco: 2,5·((energía − objetivo) / 0,15)², hasta 10. El objetivo sale de las
+#   energías del propio set: calentamiento (lo más tranquilo), subida hasta el pico
+#   al 70 %, pico hasta el 85 % y bajada al final (al cuantil 0,6). Un set de 6 o
+#   menos solo sube.
+#
+# Se busca con un haz (beam search: las mejores secuencias parciales, sin repetir
+# conjunto y última) y se pule con 2-opt (dar la vuelta a un tramo) y recolocar una
+# canción, solo mientras mejora. Todo determinista.
+
+ANCHO_HAZ = 48
+VENTANA_PULIDO = 24
+
+
+def distancia_tempo(bpm_a, bpm_b):
+    """Diferencia relativa de dos tempos plegando dobles y mitades (0 = iguales o
+    uno el doble del otro). None si falta alguno. Solo aritmética: igual en Dart."""
+    if bpm_a <= 0 or bpm_b <= 0:
+        return None
+    r = max(bpm_a, bpm_b) / min(bpm_a, bpm_b)
+    while r >= 2.0:
+        r = r / 2.0
+    return min(r - 1.0, 2.0 / r - 1.0)
+
+
+def _energia(an):
+    e = (an or {}).get("energia")
+    try:
+        return max(0.0, min(1.0, float(e))) if e is not None else 0.5
+    except (TypeError, ValueError):
+        return 0.5
+
+
+def costo_union(an_a, an_b):
+    """Lo que cuesta pasar de a a b (0 = perfecto)."""
+    d = distancia_tempo(_bpm(an_a), _bpm(an_b))
+    if d is None:
+        ct = 12.0
+    elif d <= MAX_AJUSTE_TEMPO:
+        x = d / MAX_AJUSTE_TEMPO
+        ct = 4.0 * x * x
+    else:
+        ct = 4.0 + 8.0 * min(1.0, (d - MAX_AJUSTE_TEMPO) / 0.12)
+    tono = armonia.compatibilidad_tono(an_a, an_b)
+    ck = 0.0 if tono["puntos"] is None else 3.0 * (1.0 - tono["puntos"]) * tono["peso"]
+    de = (_energia(an_b) - _energia(an_a)) / 0.2
+    ce = min(4.0, de * de)
+    return ct + ck + ce
+
+
+def _forma(u, n):
+    """Cuantil de energía (0..1) que toca en la posición relativa u del set."""
+    if n <= 6:
+        return u
+    if u <= 0.7:
+        return u / 0.7
+    if u <= 0.85:
+        return 1.0
+    return 1.0 - 0.4 * (u - 0.85) / 0.15
+
+
+def arco_de_energia(energias):
+    """La energía objetivo de cada posición de un set con esas energías."""
+    n = len(energias)
+    v = sorted(energias)
+    salida = []
+    for i in range(n):
+        u = i / (n - 1) if n > 1 else 0.0
+        pos = _forma(u, n) * (n - 1)
+        k = int(pos)
+        f = pos - k
+        salida.append(v[k] if k + 1 >= n else v[k] * (1.0 - f) + v[k + 1] * f)
+    return salida
+
+
+def costo_arco(energia, objetivo):
+    x = (energia - objetivo) / 0.15
+    return 2.5 * min(4.0, x * x)
+
+
+def _matrices(ans):
+    n = len(ans)
+    T = [[0.0 if i == j else costo_union(ans[i], ans[j]) for j in range(n)] for i in range(n)]
+    ener = [_energia(a) for a in ans]
+    obj = arco_de_energia(ener)
+    A = [[costo_arco(ener[j], obj[p]) for p in range(n)] for j in range(n)]
+    return T, A
+
+
+def costo_orden(orden, T, A):
+    total = 0.0
+    for p, j in enumerate(orden):
+        total += A[j][p]
+        if p > 0:
+            total += T[orden[p - 1]][j]
+    return total
+
+
+def _zobrist(n):
+    """Dos números fijos de 30 bits por canción (Park-Miller): el conjunto de las ya
+    puestas se resume con XOR, igual en Dart (también en la web)."""
+    s = 20240611
+    a, b = [], []
+    for _ in range(n):
+        s = (s * 48271) % 2147483647
+        a.append(s & 0x3FFFFFFF)
+        s = (s * 48271) % 2147483647
+        b.append(s & 0x3FFFFFFF)
+    return a, b
+
+
+def _haz(T, A):
+    """El mejor orden que encuentra la búsqueda en haz."""
+    n = len(T)
+    ancho = max(2, min(ANCHO_HAZ, 600000 // (n * n)))
+    za, zb = _zobrist(n)
+    # estado: (costo, última, ha, hb, usadas (bits), índice del padre)
+    nivel = sorted(((A[j][0], j, za[j], zb[j], 1 << j, -1) for j in range(n)),
+                   key=lambda e: (e[0], e[1]))[:ancho]
+    historia = [nivel]
+    for pos in range(1, n):
+        mejores = {}
+        for pi, (c, ult, ha, hb, usadas, _padre) in enumerate(nivel):
+            fila = T[ult]
+            for j in range(n):
+                if usadas >> j & 1:
+                    continue
+                nc = c + fila[j] + A[j][pos]
+                clave = (ha ^ za[j], hb ^ zb[j], j)
+                previo = mejores.get(clave)
+                if previo is None or nc < previo[0]:
+                    mejores[clave] = (nc, j, ha ^ za[j], hb ^ zb[j], usadas | (1 << j), pi)
+        nivel = sorted(mejores.values(), key=lambda e: (e[0], e[1], e[5]))[:ancho]
+        historia.append(nivel)
+    orden = []
+    i = 0
+    for pos in range(n - 1, -1, -1):
+        e = historia[pos][i]
+        orden.append(e[1])
+        i = e[5]
+    orden.reverse()
+    return orden
+
+
+def _costo_tramo(orden, lo, hi, medio, T, A):
+    """Costo de las posiciones lo..hi (con sus uniones hacia fuera) si en ellas
+    estuviera `medio`."""
+    n = len(orden)
+    total = 0.0
+    previo = orden[lo - 1] if lo > 0 else -1
+    for k, j in enumerate(medio):
+        total += A[j][lo + k]
+        if previo >= 0:
+            total += T[previo][j]
+        previo = j
+    if hi + 1 < n:
+        total += T[previo][orden[hi + 1]]
+    return total
+
+
+def _pulir(orden, T, A):
+    """2-opt y recolocar una canción, a la primera mejora y hasta que no mejore."""
+    n = len(orden)
+    orden = list(orden)
+    v = min(n, VENTANA_PULIDO)
+    rondas = 50 if n <= 60 else 6
+    for _ in range(rondas):
+        mejoro = False
+        for i in range(n - 1):
+            for k in range(i + 1, min(n, i + v + 1)):
+                viejo = orden[i:k + 1]
+                nuevo = viejo[::-1]
+                if _costo_tramo(orden, i, k, nuevo, T, A) < _costo_tramo(orden, i, k, viejo, T, A) - 1e-9:
+                    orden[i:k + 1] = nuevo
+                    mejoro = True
+        for i in range(n):
+            for j in range(max(0, i - v), min(n, i + v + 1)):
+                if j == i:
+                    continue
+                if j > i:
+                    lo, hi = i, j
+                    nuevo = orden[i + 1:j + 1] + [orden[i]]
+                else:
+                    lo, hi = j, i
+                    nuevo = [orden[i]] + orden[j:i]
+                viejo = orden[lo:hi + 1]
+                if _costo_tramo(orden, lo, hi, nuevo, T, A) < _costo_tramo(orden, lo, hi, viejo, T, A) - 1e-9:
+                    orden[lo:hi + 1] = nuevo
+                    mejoro = True
+        if not mejoro:
+            break
+    return orden
+
+
+def orden_optimo(ans):
+    """Índices de `ans` (análisis con tempo) en el orden del set."""
+    if len(ans) < 2:
+        return list(range(len(ans)))
+    T, A = _matrices(ans)
+    return _pulir(_haz(T, A), T, A)
+
+
 def ordenar_set(pistas, analisis):
-    """Reordena para que el paso entre canciones sea suave: empieza por la más
-    calmada y sigue siempre con la más parecida en tempo y energía (con una pizca
-    de preferencia por ir subiendo). Las que no tienen análisis van al final, en
-    su orden. `analisis` = {clave: dict}."""
+    """Reordena el set como un DJ: uniones suaves en tempo, tonalidad compatible
+    (Camelot) y energía con forma (calentamiento, subida, pico y bajada). Las que no
+    tienen análisis van al final, en su orden. `analisis` = {clave: dict}."""
     def an(p):
         return analisis.get(_clave_de(p)) or {}
     con = [p for p in pistas if _bpm(an(p)) > 0]
     sin = [p for p in pistas if _bpm(an(p)) <= 0]
     if len(con) < 2:
         return list(pistas)
-    actual = min(con, key=lambda p: an(p).get("energia", 0.5))
-    resto = [p for p in con if p is not actual]
-    salida = [actual]
-    while resto:
-        a = an(actual)
-
-        def costo(p, a=a):
-            b = an(p)
-            d = diferencia_tempo(_bpm(a), _bpm(b))
-            d = 0.5 if d is None else d
-            de = b.get("energia", 0.5) - a.get("energia", 0.5)
-            return d * 4 + abs(de - 0.04) * 1.5
-        actual = min(resto, key=costo)
-        resto.remove(actual)
-        salida.append(actual)
-    return salida + sin
+    return [con[i] for i in orden_optimo([an(p) for p in con])] + sin
 
 
 # ================================================================ compás
@@ -447,11 +667,11 @@ def pasos_automaticos(pistas, analisis, perfil="suave"):
         seg = max(DUR_MIN_PASO, min(SEG_MAX, seg))
         comp = compatibilidad(a, b)
         t, tempo = tipo, iguala
-        if comp["nivel"] == "choca":
+        if comp["tempo"] == "choca":
             tempo = False
             if tipo == "graves":
                 t = "filtro"       # con tempos distintos conviene tapar el cruce
-        elif comp["nivel"] == "desconocido":
+        elif comp["tempo"] == "desconocido":
             tempo = False
         dur_pista = pistas[i].get("duracion") or 0
         pasos.append(normalizar_paso({"entra": int(round(seg)), "dur": int(round(seg)),

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QF
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QSlider, QVBoxLayout, QWidget)
 
+from ... import armonia
 from ... import mezcla_dj as md
 from .. import iconos
 from ..componentes import Pagina, Portada, SinResultados, _borrar_layout, formato_tiempo
@@ -318,7 +319,8 @@ class FilaCancion(QFrame):
         t.setStyleSheet("font-size:14px;font-weight:700;")
         bpm = float((analisis or {}).get("bpm") or 0)
         ritmo = (f"{bpm:.0f} pulsos por minuto" if bpm else "ritmo sin analizar")
-        self.et_ritmo = QLabel(" · ".join(x for x in (_artista(pista), ritmo) if x))
+        tono = armonia.tono_fiable(analisis)          # la tonalidad en Camelot, si es fiable
+        self.et_ritmo = QLabel(" · ".join(x for x in (_artista(pista), ritmo, tono) if x))
         self.et_ritmo.setObjectName("secundario")
         v.addWidget(t)
         v.addWidget(self.et_ritmo)
@@ -370,6 +372,8 @@ class PanelCancion(QFrame):
         if bpm:
             texto = f"{bpm:.1f} pulsos por minuto" + (
                 f" · energía {int(round(energia * 100))} %" if energia is not None else "")
+            if armonia.tono_fiable(analisis):
+                texto += f" · {analisis.get('tono') or ''} ({armonia.tono_fiable(analisis)})"
             if (analisis or {}).get("manual"):
                 texto += " · escrito a mano"
         else:
@@ -488,14 +492,23 @@ _COLORES_ENCAJE = {"encaja": "exito", "ajusta": "aviso", "choca": "error", "desc
 
 def texto_compatibilidad(comp, an_a, an_b):
     """Frase para la etiqueta de colores de un paso."""
-    nivel = (comp or {}).get("nivel", "desconocido")
+    comp = comp or {}
+    nivel = comp.get("nivel", "desconocido")
     a, b = float((an_a or {}).get("bpm") or 0), float((an_b or {}).get("bpm") or 0)
+    ca, cb = (list(comp.get("camelot") or []) + ["", ""])[:2]
+    tono = f" · tono {ca} → {cb}" if ca and cb else ""
+    tempo = comp.get("tempo", nivel)
     if nivel == "encaja":
-        return f"Encajan: {a:.0f} y {b:.0f} pulsos por minuto"
+        return f"Encajan: {a:.0f} y {b:.0f} pulsos por minuto{tono}"
     if nivel == "ajusta":
-        return f"Se igualan estirando el tiempo: {a:.0f} y {b:.0f} (±{comp['dif'] * 100:.0f} %)"
+        if tempo == "ajusta":
+            return f"Se igualan estirando el tiempo: {a:.0f} y {b:.0f} " \
+                   f"(±{comp['dif'] * 100:.0f} %){tono}"
+        return f"Encajan en tempo ({a:.0f} y {b:.0f}); el tono cambia con energía{tono}"
     if nivel == "choca":
-        return f"Chocan en ritmo: {a:.0f} y {b:.0f}; mejor filtro o corte"
+        if tempo == "choca":
+            return f"Chocan en ritmo: {a:.0f} y {b:.0f}; mejor filtro o corte{tono}"
+        return f"Chocan en tono{tono}; mejor filtro o corte"
     return "Sin analizar el ritmo: mezcla simple"
 
 
@@ -717,6 +730,14 @@ class PaginaMezclador(Pagina):
         self.bt_mis.setCursor(Qt.PointingHandCursor)
         self.bt_mis.clicked.connect(self._menu_mis)
         barra.addWidget(self.bt_mis)
+        # pinchar a mano, con dos platos (página aparte)
+        self.bt_platos = QPushButton("  Platos de DJ")
+        self.bt_platos.setObjectName("contorno")
+        self.bt_platos.setIcon(iconos.icono("disco", 16, C["texto"]))
+        self.bt_platos.setCursor(Qt.PointingHandCursor)
+        self.bt_platos.setToolTip("Mezcla a mano con dos platos: tempo, cues, bucles, efectos y grabación del set")
+        self.bt_platos.clicked.connect(lambda: self.ctx.ventana.navegar({"pagina": "platos"}))
+        barra.addWidget(self.bt_platos)
         self.cuerpo.addLayout(barra)
 
         acciones = QHBoxLayout()
@@ -786,10 +807,20 @@ class PaginaMezclador(Pagina):
         self.bt_ordenar = QPushButton("Ordenar mi set")
         self.bt_ordenar.setObjectName("contorno")
         self.bt_ordenar.setCursor(Qt.PointingHandCursor)
-        self.bt_ordenar.setToolTip("Reordena por tempo y energía: de lo más calmado a lo más fuerte")
+        self.bt_ordenar.setToolTip("Reordena por tempo, tono (Camelot) y energía: calienta, "
+                                   "sube hasta el pico y baja al final")
         self.bt_ordenar.clicked.connect(self.ordenar)
         fila2.addWidget(self.bt_analizar)
         fila2.addWidget(self.bt_ordenar)
+        # mashup automático (voz de una sobre la música de otra): ventana aparte, ver ui/mashup_ui.py
+        self.bt_mashup = QPushButton("  Mashup automático")
+        self.bt_mashup.setObjectName("contorno")
+        self.bt_mashup.setIcon(iconos.icono("letras", 16, C["texto"]))
+        self.bt_mashup.setCursor(Qt.PointingHandCursor)
+        self.bt_mashup.setToolTip("La voz de una canción sobre la música de otra: Caudal elige las parejas que "
+                                  "encajan y lo monta a compás")
+        self.bt_mashup.clicked.connect(lambda: self.abrir_mashup())
+        fila2.addWidget(self.bt_mashup)
         fila2.addStretch(1)
         vd.addLayout(fila2)
         self.cuerpo.addWidget(dj)
@@ -960,8 +991,11 @@ class PaginaMezclador(Pagina):
     def analizar_todas(self, despues=None, forzar=False):
         """Mide el ritmo de las canciones que aún no lo tienen, una a una en segundo plano.
         `despues` se llama al terminar."""
+        from ... import analisis_audio as aa
+        # sin tempo, o del análisis de antes (sin tonalidad ni frases): se (re)mide
         pendientes = [p for p in self.pistas
-                      if forzar or not (self.analisis.get(self._clave(p)) or {}).get("bpm")]
+                      if forzar or not (self.analisis.get(self._clave(p)) or {}).get("bpm")
+                      or aa.necesita_analisis(self.analisis.get(self._clave(p)))]
         self._despues_de_analizar = despues
         self._cola_analisis = list(pendientes)
         if not pendientes:
@@ -987,7 +1021,9 @@ class PaginaMezclador(Pagina):
         self._analizando = p
         self.et_resumen.setText(self._texto_resumen())
         fuente = aa.fuente_local(self.col, p)         # toca la colección: aquí, no en el hilo
-        en_segundo_plano(aa.analizar_en_hilo, fuente, dict(p), self.ctx.ajustes,
+        # el tempo escrito a mano no se pisa: se busca la rejilla con ese tempo
+        fijo = aa.bpm_manual(self.analisis.get(self._clave(p)))
+        en_segundo_plano(aa.analizar_en_hilo, fuente, dict(p), self.ctx.ajustes, None, fijo,
                          ok=lambda datos, p=p: self._analisis_listo(p, datos),
                          error=lambda _e, p=p: self._analisis_listo(p, None), dueno=self)
 
@@ -1045,7 +1081,7 @@ class PaginaMezclador(Pagina):
         if con < 2:
             self.ctx.aviso.emit("Hace falta el ritmo de al menos dos canciones para ordenarlas")
         else:
-            self.ctx.aviso.emit("Set ordenado por tempo y energía" if cambio
+            self.ctx.aviso.emit("Set ordenado por tempo, tono y energía" if cambio
                                 else "El set ya estaba bien ordenado")
 
     def mezclar_como_dj(self, perfil=None):
@@ -1100,9 +1136,22 @@ class PaginaMezclador(Pagina):
             sin = menu.addAction("Aún no tienes listas")
             sin.setEnabled(False)
 
-    def _traer_y_mezclar(self, titulo, pistas):
+    def mezclar_seleccion(self, titulo, pistas, perfil=None, solo_llevar=False):
+        """Para el modo selección: las canciones elegidas pasan a la mesa. Con `solo_llevar` se
+        añaden al set sin tocar lo que ya hay; si no, la mesa se rehace y se mezcla como un DJ."""
+        if solo_llevar:
+            n = self.anadir(pistas)
+            self.ctx.aviso.emit(f"{n} {'canción llevada' if n == 1 else 'canciones llevadas'} al mezclador"
+                                if n else "Esas canciones ya estaban en el set")
+            return
+        self._traer_y_mezclar(titulo, pistas, perfil)
+
+    def _traer_y_mezclar(self, titulo, pistas, perfil=None):
         """Pone una lista entera (hasta 40 canciones) en la mesa y la mezcla como un DJ."""
-        pistas = [p for p in pistas if p.get("clave")][:MAX_CANCIONES]
+        pistas = [p for p in pistas if p.get("clave")]
+        if len(pistas) > MAX_CANCIONES:
+            self.ctx.aviso.emit(f"El mezclador admite {MAX_CANCIONES} canciones: se usan las primeras")
+        pistas = pistas[:MAX_CANCIONES]
         if len(pistas) < 2:
             self.ctx.aviso.emit("Esa lista necesita al menos dos canciones")
             return
@@ -1114,7 +1163,7 @@ class PaginaMezclador(Pagina):
             self.campo_nombre.setText(f"{titulo} (mezcla)"[:80])
         self._cargar_analisis()
         self._cambio_en_set()
-        self.mezclar_como_dj()
+        self.mezclar_como_dj(perfil)
 
     def _de_la_cola(self):
         r = self.ctx.reproductor
@@ -1209,3 +1258,12 @@ class PaginaMezclador(Pagina):
         if r == QMessageBox.Yes:
             md.borrar_set(self.col, nombre)
             self.ctx.aviso.emit(f"Mezcla borrada: «{nombre}»")
+
+    def abrir_mashup(self, ejecutar=True):
+        """«Mashup automático»: la voz de una canción sobre la música de otra (con las del set, Tus me gusta o una
+        lista). Devuelve la ventana (con `ejecutar=False` no se abre en modal; para las pruebas)."""
+        from ..mashup_ui import DialogoMashup
+        d = DialogoMashup(self.ctx, list(self.pistas), self.window())
+        if ejecutar:
+            d.exec()
+        return d

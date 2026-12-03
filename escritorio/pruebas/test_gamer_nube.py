@@ -60,7 +60,25 @@ def test_aplicar_otros_ignora_la_fila_propia_y_las_rotas(tmp_path):
     assert p.nube_xp == 5
     assert p.nube_minutos == 2
     assert p.nube_dias == {"2026-11-19"}
-    assert p.xp == 5
+    # la fila propia no suma a «los otros», pero si la nube sabe más de esta PC (se perdieron sus datos)
+    # se recupera: el nivel nunca baja
+    assert p.d["xp"] == 999 and p.xp == 1004
+
+
+def test_el_nivel_no_baja_al_abrir_ni_con_una_respuesta_vacia(tmp_path):
+    """El fallo de «a veces se baja el nivel»: lo de los otros equipos solo vivía en memoria. Al abrir la
+    PC (o sin red) el nivel caía a solo lo de esta PC hasta que llegaba la nube."""
+    p = progreso_en(tmp_path, date(2026, 11, 20))
+    p.d["xp"] = 100
+    p.aplicar_otros([{"dispositivo": "tel", "xp": 500, "minutos": 300, "dias": ["2026-11-19"]}], "pc")
+    assert p.xp == 600
+    p.guardar()
+    abierta = progreso_en(tmp_path, date(2026, 11, 20))     # se vuelve a abrir Caudal, sin red
+    assert abierta.xp == 600 and abierta.nube_dias == {"2026-11-19"}
+    abierta.aplicar_otros([], "pc")                          # la nube responde vacío
+    assert abierta.xp == 600
+    abierta.aplicar_otros([{"dispositivo": "tel", "xp": 20, "minutos": 1, "dias": []}], "pc")   # o a medias
+    assert abierta.xp == 600
 
 
 def test_aplicar_otros_reemplaza_la_foto_anterior(tmp_path):

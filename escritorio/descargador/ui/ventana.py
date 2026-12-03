@@ -26,7 +26,7 @@ EXT_VIDEO = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".wmv", ".flv", ".
 
 # Ajustes también: tiene cientos de controles y rehacerla en cada visita trababa ~0,4 s
 SINGLETONS = ("descargas", "video", "letra", "vinilo", "visualizador", "karaoke", "escena", "ajustes",
-              "sonando")
+              "sonando", "ensayo", "platos")
 VISTAS_GRANDES = ("visualizador", "karaoke", "escena")      # a pantalla completa, para donadores
 
 
@@ -217,7 +217,7 @@ class Ventana(QWidget):
         self._aviso_mascotas = None
         self._grande_en_sesion = False
         self._novedad_pendiente = None
-        # primero el agradecimiento «Somos 100» (si toca) y, al cerrarlo, las novedades de la versión
+        # al abrir solo salen dos avisos: «Tu año en Caudal» (en temporada) y luego «Gracias, donador»
         QTimer.singleShot(2500, self, lambda: self._con_calma(self._presentaciones_inicio))
         # «ya puedes regalar códigos de prueba»: una vez, a donadores y fundadores (cuando se sepa que lo son)
         self._aviso_regalo = None
@@ -304,6 +304,22 @@ class Ventana(QWidget):
         from ..modo_gamer import GestorGamer
         self.gamer = GestorGamer(self.ctx, self)
         self.ctx.gamer = self.gamer
+        # Logros: cuenta lo que se escucha y los sube a la nube. Antes nunca se creaba en la PC, así que
+        # aquí no se contaba nada y «Dos mundos» no se podía conseguir (la nube nunca supo de «windows»).
+        try:
+            from .logros_ui import VigiaLogros
+            self.vigia_logros = VigiaLogros(self.ctx)
+        except Exception as e:  # noqa: BLE001 - los logros nunca deben impedir abrir Caudal
+            print("logros:", e)
+        # las copias de los originales de «Arreglar etiquetas» se borran solas a los 30 días
+        QTimer.singleShot(45000, self, self._caducar_respaldos_etiquetas)
+
+    def _caducar_respaldos_etiquetas(self):
+        try:
+            from ..etiquetas_musicbrainz import caducar_respaldos
+            caducar_respaldos(self.ctx.coleccion)
+        except Exception:  # noqa: BLE001 - una limpieza nunca debe romper la app
+            pass
 
     def _barra_superior(self):
         barra = _BarraSuperior(self)
@@ -581,6 +597,10 @@ class Ventana(QWidget):
             from .karaoke import PaginaKaraoke
             w = PaginaKaraoke(self.ctx)
             w.volver.connect(self.cerrar_vista_grande)
+        elif pag == "ensayo":
+            from .ensayo import PaginaEnsayo
+            w = PaginaEnsayo(self.ctx)
+            w.volver.connect(self.atras)
         elif pag == "escena":
             from .letra_escena import PaginaLetraEscena
             w = PaginaLetraEscena(self.ctx)
@@ -600,6 +620,14 @@ class Ventana(QWidget):
         if w is None and pag == "mezclador":
             from .paginas.mezclador import PaginaMezclador
             w = PaginaMezclador(self.ctx)
+        if w is None and pag == "platos":
+            from .paginas.platos import PaginaPlatos
+            w = PaginaPlatos(self.ctx)
+            w.volver.connect(self.atras)
+        if w is None:
+            # biblioteca: repetidas, listas inteligentes y arreglar etiquetas
+            from .paginas.biblioteca_rutas import fabricar as fabricar_biblioteca
+            w = fabricar_biblioteca(self.ctx, destino)
         if w is None:
             # perfiles, directorio, amigos, subir música y comunidad
             from .paginas.perfil_rutas import fabricar
@@ -711,7 +739,8 @@ class Ventana(QWidget):
             return
         if pagina is None:
             pagina = self.historia[self.indice][0].get("pagina") if 0 <= self.indice < len(self.historia) else ""
-        self.barra.setVisible(not getattr(self, "en_completa", False) and pagina != "video")
+        # (los Platos también: son dos reproductores propios y necesitan el alto)
+        self.barra.setVisible(not getattr(self, "en_completa", False) and pagina not in ("video", "platos"))
 
     def _con_calma(self, hacer, intentos=180):
         """Lo que no corre prisa espera a que los módulos estén cargados: nada se importa en este hilo."""
@@ -784,6 +813,8 @@ class Ventana(QWidget):
         texto = self.campo.text().strip()
         actual = self.historia[self.indice][0] if 0 <= self.indice < len(self.historia) else {}
         destino = {"pagina": "buscar", "q": texto}
+        if getattr(self.pila.currentWidget(), "filtro", None) == "animo" and texto:
+            destino["filtro"] = "animo"             # buscando por ánimo, la frase nueva sigue en ese modo
         self.navegar(destino, reemplazar=actual.get("pagina") == "buscar")
 
     def buscar_texto(self, texto):
@@ -859,6 +890,7 @@ class Ventana(QWidget):
         atajo("Ctrl+Shift+L", self.alternar_letra)
         atajo("Ctrl+Shift+V", lambda: self.abrir_visualizador())
         atajo("Ctrl+Shift+K", self.abrir_karaoke)
+        atajo("Ctrl+Shift+R", self.abrir_ensayo)
         atajo("Ctrl+Shift+Y", self.abrir_escena)
         atajo("Ctrl+Shift+Q", lambda: self.alternar_panel("cola"))
         atajo("Ctrl+M", self.alternar_mini)
@@ -1049,6 +1081,15 @@ class Ventana(QWidget):
             return
         if not self._en_vista_grande() or self.historia[self.indice][0].get("pagina") != "karaoke":
             self.navegar({"pagina": "karaoke"})
+
+    def abrir_ensayo(self):
+        """Modo ensayo (ui/ensayo.py): practicar la canción que suena."""
+        if self.r.actual is None:
+            self.aviso.mostrar("Pon algo a sonar para ensayarlo")
+            return
+        actual = self.historia[self.indice][0] if 0 <= self.indice < len(self.historia) else {}
+        if actual.get("pagina") != "ensayo":
+            self.navegar({"pagina": "ensayo"})
 
     def abrir_escena(self):
         """La letra a pantalla completa con efectos (solo el verso que suena, en grande)."""
@@ -1377,7 +1418,9 @@ class Ventana(QWidget):
         mostrar_aviso(novedad, self)
 
     def _buscar_avisos(self):
-        """Los avisos que se mandan a todas las apps (descargador/avisos.py): cada uno sale una vez."""
+        """Los avisos que se mandan a todas las apps (descargador/avisos.py). Desde el 02/12/2026 NO se
+        muestran: al abrir solo quedan «Tu año en Caudal» y «Gracias, donador» (pedido del dueño)."""
+        return
         if self.en_completa or self._saliendo:
             QTimer.singleShot(20000, self._buscar_avisos)
             return
@@ -1392,11 +1435,12 @@ class Ventana(QWidget):
         en_segundo_plano(avisos.pendientes, ok=listos, error=lambda _e: None, dueno=self)
 
     def _presentaciones_inicio(self):
-        """Orden al abrir: 1) «Somos 100» si se llegó a 100 personas y no se vio; 2) las novedades de la versión.
-        Sin red, la cifra no llega y se pasa directo a las novedades."""
+        """Al abrir solo hay dos avisos: 1) «Tu año en Caudal» (diciembre y primera quincena de enero, una vez
+        por año, si hay música suficiente); 2) «Gracias, donador». «Somos 100», las novedades, los avisos de la
+        nube y el de regalar códigos ya no salen (02/12/2026)."""
         try:
-            from .presentacion_100 import revisar_hito_100
-            revisar_hito_100(self, despues=self._avisar_novedades)
+            from .anuncio_anio import revisar
+            revisar(self, despues=self._avisar_novedades)
         except Exception:  # noqa: BLE001 - un aviso nunca debe romper la app
             self._avisar_novedades()
 
@@ -1419,6 +1463,7 @@ class Ventana(QWidget):
 
     def _avisar_regalo(self):
         """El aviso único de los códigos de regalo: espera a que no haya otro aviso abierto."""
+        return      # 02/12/2026: ya no sale al abrir (solo «Tu año en Caudal» y «Gracias, donador»)
         from . import aviso_regalo
         if self._aviso_regalo is not None or not aviso_regalo.debe_mostrarse(self.ajustes, self.premium):
             return

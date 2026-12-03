@@ -626,6 +626,23 @@ class Continuacion(QWidget):
         self.et_titulo.setMinimumWidth(10)
         self.et_titulo.setStyleSheet("font-size:16px;font-weight:800;background:transparent;")
         cab.addWidget(self.et_titulo, 1)
+        # DJ en vivo (descargador/dj_vivo.py): la cola suena enlazada como una sesión de DJ
+        self.dj = getattr(self.r, "dj", None)
+        self.bt_ordenar = None
+        if self.dj is not None:
+            if not limite:                              # en el panel estrecho (5 filas) solo la ficha
+                self.bt_ordenar = QPushButton("Ordenar como DJ")
+                self.bt_ordenar.setObjectName("enlace")
+                self.bt_ordenar.setCursor(Qt.PointingHandCursor)
+                self.bt_ordenar.setToolTip("Pone lo que sigue en el orden en que mejor encaja (tempo, tono y "
+                                           "energía). Lo que elegiste para «a continuación» no se mueve.")
+                self.bt_ordenar.clicked.connect(lambda _=False: self.dj.ordenar_cola())
+                cab.addWidget(self.bt_ordenar)
+            self.ch_dj = Chip("DJ en vivo")
+            self.ch_dj.clicked.connect(lambda si: self.dj.fijar_en_vivo(si))
+            cab.addWidget(self.ch_dj)
+            self.dj.cambio.connect(self._pintar_dj)
+            self._pintar_dj()
         self.bt_todo = QPushButton("Ver todo")
         self.bt_todo.setObjectName("enlace")
         self.bt_todo.setCursor(Qt.PointingHandCursor)
@@ -664,6 +681,15 @@ class Continuacion(QWidget):
 
     def _programar(self, *_a):
         self._t.start()
+
+    def _pintar_dj(self):
+        si = self.dj.en_vivo
+        self.ch_dj.setChecked(si)
+        que = self.dj.descripcion()
+        self.ch_dj.setToolTip(
+            ("Encendido: cada canción entra en la siguiente a golpe, como en una sesión de DJ."
+             + (f"\nAhora: {que}" if que else "")) if si else
+            "Enlaza cada canción con la siguiente a golpe y al mismo tempo, como un DJ")
 
     def _elegir(self, clave):
         elegir = getattr(self.r, "elegir_mix", None)

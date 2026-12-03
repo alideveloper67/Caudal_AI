@@ -11,6 +11,8 @@ Destinos (los que se pasan a ctx.navegar):
     {"pagina": "directorio"}
     {"pagina": "amigos", "pestana": "solicitudes" | "amigos" | "bloqueados"}
     {"pagina": "subir_musica"}
+    {"pagina": "subir_musica", "precarga": {"ruta_audio", "ruta_portada", "titulo", "artista", "album", "nota"}}
+                                                # ya rellenada (p. ej. un mashup); los derechos los marca la persona
     {"pagina": "comunidad"}
     {"pagina": "revision"}                      # solo moderación: mostrar la entrada si revision.es_moderador
 Para abrir un chat con un amigo desde cualquier sitio: `ctx.chat_pendiente = {"id", "usuario",
@@ -33,7 +35,7 @@ def fabricar(ctx, destino):
         return PaginaAmigos(ctx, destino.get("pestana") or "solicitudes")
     if pag == "subir_musica":
         from .subir_musica import PaginaSubirMusica
-        return PaginaSubirMusica(ctx)
+        return PaginaSubirMusica(ctx, precarga=destino.get("precarga"))
     if pag == "comunidad":
         from .comunidad import PaginaComunidad
         return PaginaComunidad(ctx)

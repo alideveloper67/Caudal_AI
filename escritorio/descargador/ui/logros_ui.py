@@ -708,10 +708,13 @@ class VigiaLogros(QObject):
         self._sincronizando = True
         from ..hilos import en_segundo_plano
 
+        datos = self.logros.para_nube()
+
         def fin(remoto=None):
             self._sincronizando = False
             if isinstance(remoto, dict):
                 self.logros.pendiente_nube = False
-                self.logros.mezclar(remoto)        # en el hilo de la interfaz (repinta pantallas)
+                # en el hilo de la interfaz (repinta pantallas)
+                self.logros.mezclar(remoto, (datos.get("p_aporte") or {}).get("c"))
                 self.revisar()
-        en_segundo_plano(L.subir, self.logros.para_nube(), sesion, ok=fin, error=lambda _e: fin(None), dueno=self)
+        en_segundo_plano(L.subir, datos, sesion, ok=fin, error=lambda _e: fin(None), dueno=self)

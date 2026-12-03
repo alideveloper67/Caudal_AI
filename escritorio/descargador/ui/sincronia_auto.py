@@ -14,12 +14,16 @@ import hashlib
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .. import ayudante, letras_cache, sincronia_letra, sincronia_tareas
+from .. import ayudante, letras_cache, palabras_letra, sincronia_letra, sincronia_tareas
 from ..hilos import en_segundo_plano
 from ..sincronia_tareas import poner_tramos, verificar  # noqa: F401  (los usan las vistas y las pruebas)
 
 MAX_GUARDADOS = 800
 REINTENTOS_FUENTE = 12        # cada 1,5 s mientras la canción todavía carga
+LETRA_GENERADA = "Letra generada por Caudal (puede tener errores)"
+# lo que se ve mientras Caudal escucha (las vistas lo enseñan en pequeño, sin tapar la letra)
+TEXTO_TRABAJO = {"palabras": "Sincronizando palabra a palabra…", "sincronizar_texto": "Poniendo la letra a tiempo…",
+                 "transcribir": "Escuchando la canción para escribir su letra…"}
 
 
 def huella(lineas):
@@ -79,7 +83,14 @@ def _tarea_aparte(vigente, nombre, datos):
     if not vigente():
         return None
     if ayudante.disponible():
-        return ayudante.pedir(nombre, datos)
+        try:
+            return ayudante.pedir(nombre, datos)
+        except ayudante.Cancelada:
+            return None                     # se pasó de canción: no es un fallo
+    if nombre == "palabras":                # en este mismo proceso: se corta entre frase y frase
+        lineas = [(int(a), str(b)) for a, b in datos.get("lineas") or []]
+        r = sincronia_tareas.palabras_de_cancion(lineas, datos["fuente"], datos.get("duracion") or 0, seguir=vigente)
+        return r if vigente() else None
     return sincronia_tareas.tarea(nombre, datos)
 
 
@@ -92,6 +103,23 @@ class SincroniaAuto(QObject):
         self._en_curso = set()          # claves completas que se están midiendo
         self._memoria = {}              # clave completa -> resultado (también lo que no se guarda)
         self._modelo_falla = False
+        self._trabajos = {}             # clave de la pista -> tarea larga que se le está haciendo (lo que se ve)
+        r = getattr(ctx, "reproductor", None)
+        senal = getattr(r, "pista_cambio", None)
+        if senal is not None and hasattr(senal, "connect"):
+            senal.connect(self._otra_pista)
+
+    def trabajo(self, p):
+        """Qué se le está haciendo a la letra de `p` ahora («Sincronizando palabra a palabra…»), o ""."""
+        return TEXTO_TRABAJO.get(self._trabajos.get(clave_pista(p), ""), "")
+
+    def _otra_pista(self, p=None):
+        """Pasaste de canción: la escucha palabra a palabra de la anterior se corta (no gasta en lo que no suena)."""
+        clave = clave_pista(p)
+        for c, nombre in list(self._trabajos.items()):
+            if c != clave and nombre == "palabras":
+                ayudante.cancelar("palabras")
+                self._trabajos.pop(c, None)
 
     # ----------------------------------------------------------- lo que consultan las vistas
     def activa(self):
@@ -242,20 +270,100 @@ class SincroniaAuto(QObject):
         if k in self._en_curso:
             return
         self._en_curso.add(k)
+        self._trabajos[clave_pista(p)] = nombre
         dur = float(getattr(r, "_duracion", 0) or (p.get("duracion") or 0))
         en_segundo_plano(_tarea_aparte, self._vigente(p), nombre, {"texto": texto, "fuente": fuente, "duracion": dur},
                          ok=lambda res, k=k: self._llegaron_tiempos(k, p, datos, texto, modo, res),
                          error=lambda e, k=k: self._fallo(k, e, clave_pista(p)), dueno=self, lento=True)
 
+    # ----------------------------------------------------------- palabra a palabra
+    def palabra_a_palabra(self):
+        try:
+            return bool(self.ctx.ajustes.get("letra_palabra_a_palabra", True))
+        except Exception:  # noqa: BLE001
+            return True
+
+    def pedir_palabras(self, p, datos):
+        """La letra tiene tiempo por verso pero no por palabra: se escucha la canción entera (en segundo plano,
+        con prioridad baja, una vez: queda guardado) y se avisa con `listo` y {"accion": "letra"}. False si no
+        hay nada que hacer (ya las tiene, no hay reconocedor, está apagado…)."""
+        d = datos or {}
+        if not p or not d.get("sincronizada") or not d.get("lineas") or palabras_letra.tiene_palabras(d):
+            return False
+        if d.get("palabras_nada") or d.get("otra_duracion") or not self.activa() or not self.palabra_a_palabra():
+            return False
+        if not sincronia_letra.disponible() or self._modelo_falla:
+            return False
+        self._intentar_palabras(dict(p), dict(d), REINTENTOS_FUENTE)
+        return True
+
+    def _intentar_palabras(self, p, datos, quedan):
+        r = self.ctx.reproductor
+        if clave_pista(r.actual) != clave_pista(p):
+            return
+        sonando = r.fuente_sonando() if hasattr(r, "fuente_sonando") else None
+        if sonando is None:
+            if quedan > 0:
+                QTimer.singleShot(1500, self, lambda: self._intentar_palabras(p, datos, quedan - 1))
+            return
+        modo, fuente = sonando
+        lineas = list(datos["lineas"])
+        k = f"{clave_pista(p)}|{modo}|palabras|{huella(lineas)}"
+        if k in self._memoria:
+            if self._memoria[k].get("datos"):
+                self.listo.emit(clave_pista(p), self._memoria[k])
+            return
+        if k in self._en_curso:
+            return
+        self._en_curso.add(k)
+        self._trabajos[clave_pista(p)] = "palabras"
+        dur = float(getattr(r, "_duracion", 0) or (p.get("duracion") or 0))
+        en_segundo_plano(_tarea_aparte, self._vigente(p), "palabras",
+                         {"lineas": [list(x) for x in lineas], "fuente": fuente, "duracion": dur},
+                         ok=lambda res, k=k: self._llegaron_palabras(k, p, datos, modo, res),
+                         error=lambda e, k=k: self._fallo_palabras(k, p, e), dueno=self, lento=True)
+
+    def _llegaron_palabras(self, k, p, datos, modo, res):
+        self._en_curso.discard(k)
+        if self._trabajos.get(clave_pista(p)) == "palabras":
+            self._trabajos.pop(clave_pista(p), None)
+        if res is None:                      # se pasó de canción: la próxima vez que suene
+            return
+        if res.get("lineas") and res.get("palabras"):
+            lineas = [(int(ms), str(t)) for ms, t in res["lineas"]]
+            # los tiempos salen de escuchar ESTA grabación: ya no hace falta medirla otra vez
+            nuevos = palabras_letra.poner(dict(datos, escuchada=True), lineas, res["palabras"])
+            final = {"accion": "letra", "desfase_ms": 0, "datos": nuevos, "detalle": "palabra a palabra"}
+        else:
+            nuevos = dict(datos, palabras_nada=True)       # no se parecía: no se vuelve a escuchar
+            final = {"accion": "palabras_nada", "desfase_ms": 0, "datos": None, "detalle": "no cuadra"}
+        self._memoria[k] = final
+        if modo == "audio":
+            letras_cache.guardar(p, nuevos)
+        self.listo.emit(clave_pista(p), final)
+
+    def _fallo_palabras(self, k, p, e):
+        self._en_curso.discard(k)
+        if self._trabajos.get(clave_pista(p)) == "palabras":
+            self._trabajos.pop(clave_pista(p), None)
+        if isinstance(e, ayudante.Cancelada):
+            return
+        self._fallo(k, e)
+
     def _llegaron_tiempos(self, k, p, datos, texto, modo, res):
         self._en_curso.discard(k)
+        self._trabajos.pop(clave_pista(p), None)
         if res is None:
             return
         lineas = [(int(ms), str(t)) for ms, t in (res or {}).get("lineas") or []]
         if lineas:
             nuevos = {"sincronizada": True, "lineas": lineas, "escuchada": True, "verificada": False,
                       "texto": texto or "\n".join(t for _ms, t in lineas), "duracion": 0.0,
-                      "fuente": (datos.get("fuente") or "") if texto else "Escuchada por Caudal (puede tener errores)"}
+                      "fuente": (datos.get("fuente") or "") if texto else LETRA_GENERADA}
+            if not texto:
+                nuevos["generada"] = True
+            if (res or {}).get("palabras"):
+                nuevos = palabras_letra.poner(nuevos, lineas, res["palabras"])
             final = {"accion": "letra", "desfase_ms": 0, "datos": nuevos, "detalle": "tiempos escuchados"}
         else:
             nuevos = dict(datos, sincronizada=False, lineas=[], texto=texto)
@@ -320,6 +428,8 @@ class SincroniaAuto(QObject):
 
     def _fallo(self, k, e, clave=""):
         self._en_curso.discard(k)
+        if clave:
+            self._trabajos.pop(clave, None)
         if clave:
             self.listo.emit(clave, {"accion": "sin_letra", "desfase_ms": 0, "datos": None, "detalle": str(e)})
         # sin modelo (no se pudo bajar, sin internet la primera vez…) no se insiste en cada canción

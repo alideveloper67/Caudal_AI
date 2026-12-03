@@ -14,7 +14,59 @@ from ..estilos import C
 from .comun import Rejilla, cache, guardar_cache
 
 FILTROS = [("todo", "Todo"), ("canciones", "Canciones"), ("videos", "Videos"),
-           ("albumes", "Álbumes"), ("artistas", "Artistas"), ("listas", "Listas"), ("soundcloud", "SoundCloud")]
+           ("albumes", "Álbumes"), ("artistas", "Artistas"), ("listas", "Listas"), ("soundcloud", "SoundCloud"),
+           ("animo", "Por ánimo")]
+# frases de ejemplo de la búsqueda por ánimo (la página vacía y la ayuda)
+EJEMPLOS_ANIMO = ("noche lluviosa, triste pero no lenta", "para correr", "algo alegre para cocinar",
+                  "estudiar sin letra triste", "fiesta reguetón", "domingo tranquilo")
+
+
+def _biblioteca_fondo(col):
+    """[(pista, rasgos)] de tu música con una conexión propia (corre en un hilo)."""
+    from ...rasgos_biblioteca import biblioteca
+    copiar = getattr(col, "copia_de_lectura", None)
+    if copiar is None or str(getattr(col, "archivo", "")) == ":memory:":
+        return biblioteca(col)
+    with copiar() as c:
+        return biblioteca(c)
+
+
+def _buscar_animo_fondo(col, frase):
+    from ... import busqueda_animo as BA
+    return BA.buscar(frase, _biblioteca_fondo(col))
+
+
+def _descubrir_fondo(obj, semillas, conocidas, consulta):
+    """Canciones nuevas con este ánimo: la radio de lo que mejor encaja, filtrada por el texto.
+    Sin semillas, una búsqueda con la frase."""
+    from ... import busqueda_animo as BA
+    candidatas = []
+    for vid in semillas[:2]:
+        try:
+            candidatas += catalogo.radio(video_id=vid, limite=40).get("pistas") or []
+        except Exception:  # noqa: BLE001
+            continue
+    if not candidatas:
+        candidatas = catalogo.buscar(consulta, "canciones", 30) or []
+    vistas, salida = set(conocidas), []
+    for p in candidatas:
+        k = p.get("clave") or p.get("video_id")
+        if not k or k in vistas or (p.get("video_id") and f"yt:{p['video_id']}" in vistas):
+            continue
+        vistas.add(k)
+        if BA.encaja_pista_nueva(obj, p):
+            salida.append(p)
+    return salida[:25]
+
+
+def _boton_seleccionar(lista):
+    b = QPushButton("  Seleccionar")
+    b.setObjectName("enlace")
+    b.setIcon(iconos.icono("listo", 14, C["acento"]))
+    b.setCursor(Qt.PointingHandCursor)
+    b.setToolTip("Elegir varias canciones para reproducirlas, descargarlas o guardarlas (o Ctrl+clic en una)")
+    b.clicked.connect(lambda: lista.alternar_seleccion())
+    return b
 
 
 class ResultadoPrincipal(QWidget):
@@ -248,6 +300,9 @@ class PaginaBuscar(Pagina):
         self._pintar()
 
     def _buscar(self):
+        if self.filtro == "animo":
+            self._buscar_animo()
+            return
         clave = ("buscar", self.consulta.lower(), self.filtro)
         datos = cache(clave, 10)
         if datos is not None:
@@ -307,14 +362,15 @@ class PaginaBuscar(Pagina):
                     t.setObjectName("titulo_seccion")
                     fila_t.addWidget(t)
                     fila_t.addStretch(1)
+                    lp = ListaPistas(ctx, mostrar_album=False, mostrar_cabecera=False,
+                                     mostrar_numero=False)
+                    fila_t.addWidget(_boton_seleccionar(lp))
                     mas = QPushButton("Ver todas")
                     mas.setObjectName("enlace")
                     mas.setCursor(Qt.PointingHandCursor)
                     mas.clicked.connect(lambda: self._filtrar("canciones"))
                     fila_t.addWidget(mas)
                     caja_c.addLayout(fila_t)
-                    lp = ListaPistas(ctx, mostrar_album=False, mostrar_cabecera=False,
-                                     mostrar_numero=False)
                     pistas = canciones["elementos"][:4]
                     lp.set_pistas(pistas)
                     lp.al_reproducir = lambda i, ps=canciones["elementos"]: ctx.reproducir_pista(ps[i])
@@ -338,9 +394,167 @@ class PaginaBuscar(Pagina):
             lp = ListaPistas(ctx, mostrar_album=self.filtro == "canciones")
             lp.set_pistas(elementos)
             lp.al_reproducir = lambda i: ctx.reproducir_pista(elementos[i])
-            self.zv.addWidget(lp)
+            caja = QWidget()
+            v = QVBoxLayout(caja)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(6)
+            fila = QHBoxLayout()
+            fila.addStretch(1)
+            fila.addWidget(_boton_seleccionar(lp))
+            v.addLayout(fila)
+            v.addWidget(lp)
+            self.zv.addWidget(caja)
         else:
             self.zv.addWidget(Rejilla(ctx, "", elementos))
+
+    # ------------------------------------------------------------ por ánimo
+
+    def _buscar_animo(self):
+        from ... import busqueda_animo as BA
+        obj = BA.entender(self.consulta)
+        if obj.vacio():
+            self.zv.addWidget(SinResultados(
+                "lupa", "No entendí un ánimo en esa frase",
+                "Prueba con cómo te sientes, la hora, el clima o qué estás haciendo: "
+                + ", ".join(f"«{e}»" for e in EJEMPLOS_ANIMO[:3]) + "."))
+            self._chips_animo(self.zv)
+            return
+        from ..componentes import Esqueleto
+        self.zv.addWidget(Esqueleto("filas"))
+        consulta = self.consulta
+
+        def listo(r):
+            if self.filtro == "animo" and self.consulta == consulta:
+                self._resultados_animo(*r)
+
+        def fallo(e):
+            _borrar_layout(self.zv)
+            self.zv.addWidget(SinResultados("aviso", "No se pudo leer tu biblioteca", str(e)[:160]))
+        en_segundo_plano(_buscar_animo_fondo, self.ctx.coleccion, consulta, ok=listo, error=fallo, dueno=self)
+
+    def _chip_explicacion(self, obj):
+        chip = QLabel(obj.explicacion() or "tu ánimo")
+        chip.setStyleSheet(f"background:{C['superficie3']};color:{C['acento']};border-radius:13px;"
+                           "padding:5px 14px;font-size:13px;font-weight:800;")
+        chip.setToolTip("Lo que Caudal entendió de tu frase")
+        return chip
+
+    def _resultados_animo(self, obj, encontradas):
+        _borrar_layout(self.zv)
+        ctx = self.ctx
+        cab = QHBoxLayout()
+        cab.setSpacing(10)
+        et = QLabel("Entendí:")
+        et.setObjectName("secundario")
+        cab.addWidget(et)
+        cab.addWidget(self._chip_explicacion(obj))
+        cab.addStretch(1)
+        self.zv.addLayout(cab)
+        caja = QWidget()
+        v = QVBoxLayout(caja)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(6)
+        fila = QHBoxLayout()
+        t = QLabel("De tu biblioteca")
+        t.setObjectName("titulo_seccion")
+        fila.addWidget(t)
+        fila.addStretch(1)
+        pistas = [p for p, _pt, _m in encontradas]
+        if pistas:
+            lp = ListaPistas(ctx, mostrar_album=True)
+            lp.notas = {(p.get("clave") or p.get("video_id")): (" · ".join(m) or "encaja con el ánimo")
+                        for p, _pt, m in encontradas}
+            contexto = {"tipo": "busqueda_animo", "titulo": f"Ánimo: {obj.explicacion()}"}
+            lp.set_pistas(pistas, contexto)
+            lp.al_reproducir = lambda i: ctx.reproducir_lista(pistas, i, contexto)
+            if getattr(lp, "et_album", None) is not None:
+                lp.et_album.setText("Por qué encaja")
+            todo = QPushButton("  Reproducir todo")
+            todo.setObjectName("contorno")
+            todo.setIcon(iconos.icono("reproducir", 14, C["texto"]))
+            todo.setCursor(Qt.PointingHandCursor)
+            todo.clicked.connect(lambda: ctx.reproducir_lista(pistas, 0, contexto))
+            fila.addWidget(todo)
+            fila.addWidget(_boton_seleccionar(lp))
+            v.addLayout(fila)
+            v.addWidget(lp)
+        else:
+            v.addLayout(fila)
+            v.addWidget(SinResultados("musica", "Nada de tu biblioteca encaja con eso",
+                                      "Dale «me gusta» o descarga más canciones, o descubre nuevas abajo."))
+        self.zv.addWidget(caja)
+
+        sin_medir = 0
+        try:
+            from ...rasgos_biblioteca import rasgos_de_pistas
+            sin_medir = sum(1 for r in rasgos_de_pistas(ctx.coleccion, pistas) if r.get("bpm") is None)
+        except Exception:  # noqa: BLE001
+            pass
+        if sin_medir and (obj.bpm or obj.energia):
+            nota = QLabel(f"{sin_medir} de estas aún no tienen el tempo medido: encajan por el ánimo y el género. "
+                          "Se miden solas al pasar por el DJ.")
+            nota.setObjectName("ayuda")
+            nota.setWordWrap(True)
+            self.zv.addWidget(nota)
+
+        self.zona_nuevas = QVBoxLayout()
+        self.zona_nuevas.setSpacing(6)
+        nuevas = QPushButton("  Descubrir nuevas con este ánimo")
+        nuevas.setObjectName("principal")
+        nuevas.setIcon(iconos.icono("radio", 15, C["acento_texto"]))
+        nuevas.setCursor(Qt.PointingHandCursor)
+        nuevas.clicked.connect(lambda: self._descubrir(obj, encontradas, nuevas))
+        self.zona_nuevas.addWidget(nuevas, 0, Qt.AlignLeft)
+        self.zv.addLayout(self.zona_nuevas)
+
+    def _descubrir(self, obj, encontradas, boton):
+        boton.setEnabled(False)
+        boton.setText("  Buscando canciones nuevas…")
+        semillas = [p["video_id"] for p, _pt, _m in encontradas if p.get("video_id")]
+        conocidas = [p.get("clave") for p, _pt, _m in encontradas if p.get("clave")]
+        consulta = self.consulta
+
+        def listo(pistas):
+            if self.consulta != consulta or self.filtro != "animo":
+                return
+            try:
+                boton.hide()
+            except RuntimeError:
+                return
+            if not pistas:
+                self.zona_nuevas.addWidget(SinResultados("radio", "No encontré canciones nuevas con este ánimo",
+                                                         "Prueba con otra frase."))
+                return
+            fila = QHBoxLayout()
+            t = QLabel("Nuevas para ti")
+            t.setObjectName("titulo_seccion")
+            fila.addWidget(t)
+            fila.addStretch(1)
+            lp = ListaPistas(self.ctx, mostrar_album=True)
+            contexto = {"tipo": "busqueda_animo", "titulo": f"Nuevas: {obj.explicacion()}"}
+            lp.set_pistas(pistas, contexto)
+            lp.al_reproducir = lambda i: self.ctx.reproducir_lista(pistas, i, contexto)
+            fila.addWidget(_boton_seleccionar(lp))
+            self.zona_nuevas.addLayout(fila)
+            self.zona_nuevas.addWidget(lp)
+
+        def fallo(_e):
+            try:
+                boton.setEnabled(True)
+                boton.setText("  No se pudo conectar. Reintentar")
+            except RuntimeError:
+                pass
+        en_segundo_plano(_descubrir_fondo, obj, semillas, conocidas, consulta, ok=listo, error=fallo, dueno=self)
+
+    def _chips_animo(self, destino):
+        caja = QWidget()
+        flujo = _Flujo(caja)
+        for texto in EJEMPLOS_ANIMO:
+            c = Chip(texto, conmutable=False)
+            c.clicked.connect(lambda _=False, q=texto: self.ctx.navegar(
+                {"pagina": "buscar", "q": q, "filtro": "animo"}))
+            flujo.addWidget(c)
+        destino.addWidget(caja)
 
     def _tambien_soundcloud(self):
         """Debajo de lo de YouTube Music, lo que hay en SoundCloud (llega después, sin frenar la página)."""
@@ -440,6 +654,13 @@ class PaginaBuscar(Pagina):
                 flujo.addWidget(c)
             self.cuerpo.addWidget(chips)
             _ = QGridLayout
+        t = QLabel("Busca por ánimo")
+        t.setObjectName("titulo_seccion")
+        self.cuerpo.addWidget(t)
+        ayuda = QLabel("Escribe cómo te sientes o qué estás haciendo y Caudal elige de tu biblioteca.")
+        ayuda.setObjectName("secundario")
+        self.cuerpo.addWidget(ayuda)
+        self._chips_animo(self.cuerpo)
         t = QLabel("Explorar todo")
         t.setObjectName("titulo_seccion")
         self.cuerpo.addWidget(t)

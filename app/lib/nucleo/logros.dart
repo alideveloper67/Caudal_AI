@@ -3,8 +3,10 @@
 //
 // Todo se cuenta en el dispositivo (preferencias, una entrada por cuenta) y se junta con la nube
 // (supabase/logros.sql) para que el teléfono y la computadora tengan los mismos. Al juntar nunca se
-// pierde nada: cada contador se queda con el mayor, los días se suman y cada logro conserva la
-// fecha más antigua en que se consiguió.
+// pierde nada: lo que se SUMA entre equipos (horas, canciones de noche o de madrugada, salas) viaja
+// como el aporte de este equipo ([propios], con su [equipo]) y la nube suma el de todos; lo compartido
+// (listas, me gusta, descargas, canciones distintas) se queda con el mayor; los días se juntan y cada
+// logro conserva la fecha más antigua en que se consiguió.
 //
 // Quien cuenta (logros_vigia.dart) avisa de lo que pasa con anotarSegundos, anotarPista,
 // anotarListas/anotarMeGusta/anotarDescargas y anotarSala; `revisar()` devuelve los recién
@@ -12,6 +14,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -83,8 +86,27 @@ const vitrinaMax = 3;
 const _diasGuardados = 400;
 const segundosParaDia = 60; // un día cuenta para la racha con al menos un minuto de música
 const _maxClaves = 20000;
-const _escritorio = {'windows', 'macos', 'linux'};
-const _movil = {'android', 'ios'};
+const _escritorio = {'windows', 'macos', 'linux', 'web_pc'};
+const _movil = {'android', 'ios', 'web_movil'};
+
+/// Lo que se suma entre equipos (cada uno manda lo suyo); el resto se comparte y vale el mayor.
+const aditivosLogros = <String>['segundos', 'noche', 'manana', 'juntos', 'anfitrion'];
+
+/// Dónde se usa Caudal, para «Dos mundos»: en el navegador cuenta si es un teléfono o una computadora.
+String plataformaLogros(String plataforma, {bool web = kIsWeb}) {
+  if (!web) return plataforma;
+  final t = defaultTargetPlatform;
+  return t == TargetPlatform.android || t == TargetPlatform.iOS ? 'web_movil' : 'web_pc';
+}
+
+String _uuid() {
+  final r = math.Random.secure();
+  final b = List<int>.generate(16, (_) => r.nextInt(256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  final h = [for (final x in b) x.toRadixString(16).padLeft(2, '0')].join();
+  return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+}
 
 String fechaTexto(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -159,18 +181,25 @@ class Logros extends ChangeNotifier {
 
   /// Sin disco (pruebas y web sin preferencias).
   factory Logros.enMemoria({String plataforma = 'android', DateTime Function()? reloj}) =>
-      Logros._(null, plataforma, reloj)..plataformas.add(plataforma);
+      Logros._(null, plataforma, reloj).._estrenarEquipo();
 
   /// Los de una cuenta, guardados en las preferencias del dispositivo.
   static Future<Logros> abrir(String cuentaId, {String? plataforma, DateTime Function()? reloj}) async {
-    final l = Logros._('logros_$cuentaId', plataforma ?? Avisos.plataforma, reloj);
+    final l = Logros._('logros_$cuentaId', plataforma ?? plataformaLogros(Avisos.plataforma), reloj);
     try {
       final p = await SharedPreferences.getInstance();
       final t = p.getString(l._clave!);
       if (t != null) l.cargarDe(jsonDecode(t));
     } catch (_) {}
-    l.plataformas.add(l.plataforma);
+    l._estrenarEquipo();
     return l;
+  }
+
+  /// La plataforma de este equipo y su identificador. Si la plataforma es nueva se sube cuanto antes:
+  /// «Dos mundos» no debe esperar a que se escuche algo.
+  void _estrenarEquipo() {
+    if (plataformas.add(plataforma)) pendienteNube = true;
+    if (equipo.isEmpty) equipo = _uuid();
   }
 
   final String? _clave;
@@ -191,6 +220,13 @@ class Logros extends ChangeNotifier {
   bool importado = false;
   bool pendienteNube = false;
 
+  /// Identificador de este equipo para su aporte en la nube.
+  String equipo = '';
+
+  /// Lo sumable contado en ESTE equipo y sus segundos con música por día.
+  late Map<String, int> propios;
+  late Map<String, int> propiosDias;
+
   void _vaciar() {
     contadores = {for (final k in contadoresLogros) k: 0};
     dias = {};
@@ -204,6 +240,9 @@ class Logros extends ChangeNotifier {
     vitrina = [];
     importado = false;
     pendienteNube = false;
+    equipo = '';
+    propios = {for (final k in aditivosLogros) k: 0};
+    propiosDias = {};
   }
 
   // ------------------------------------------------------------ guardado
@@ -233,6 +272,22 @@ class Logros extends ChangeNotifier {
     vitrina = lista(d['vitrina']).where(desbloqueados.containsKey).take(vitrinaMax).toList();
     importado = d['importado'] == true;
     pendienteNube = d['pendiente_nube'] == true;
+    final eq = '${d['equipo'] ?? ''}';
+    equipo = eq.length >= 8 && eq.length <= 64 ? eq : '';
+    final pr = d['propios'];
+    propios = {for (final k in aditivosLogros) k: _entero(pr is Map ? pr[k] : null)};
+    final pd = d['propios_dias'];
+    propiosDias = {
+      if (pd is Map)
+        for (final e in pd.entries)
+          if (_fecha(e.key) != null) '${e.key}': math.min(86400, _entero(e.value)),
+    };
+  }
+
+  Map<String, int> _propiosDiasRecientes() {
+    final k = propiosDias.keys.toList()..sort();
+    final desde = k.length > _diasGuardados ? k.length - _diasGuardados : 0;
+    return {for (final x in k.sublist(desde)) x: propiosDias[x]!};
   }
 
   Map<String, Object?> datos() {
@@ -252,6 +307,9 @@ class Logros extends ChangeNotifier {
       'vitrina': List.of(vitrina),
       'importado': importado,
       'pendiente_nube': pendienteNube,
+      'equipo': equipo,
+      'propios': Map.of(propios),
+      'propios_dias': _propiosDiasRecientes(),
     };
   }
 
@@ -282,6 +340,9 @@ class Logros extends ChangeNotifier {
     if (s <= 0) return;
     final fecha = fechaTexto(cuando ?? ahora);
     contadores['segundos'] = contadores['segundos']! + s;
+    propios['segundos'] = propios['segundos']! + s;
+    propiosDias[fecha] = math.min(86400, (propiosDias[fecha] ?? 0) + s);
+    if (propiosDias.length > _diasGuardados) propiosDias = _propiosDiasRecientes();
     if (hoyFecha != fecha) {
       hoyFecha = fecha;
       hoySegundos = 0;
@@ -305,8 +366,10 @@ class Logros extends ChangeNotifier {
     }
     if (hora < 5) {
       contadores['noche'] = contadores['noche']! + 1;
+      propios['noche'] = propios['noche']! + 1;
     } else if (hora < 8) {
       contadores['manana'] = contadores['manana']! + 1;
+      propios['manana'] = propios['manana']! + 1;
     }
     pendienteNube = true;
   }
@@ -334,7 +397,11 @@ class Logros extends ChangeNotifier {
     salas = [...salas, ident];
     if (salas.length > 50) salas = salas.sublist(salas.length - 50);
     contadores['juntos'] = contadores['juntos']! + 1;
-    if (soyAnfitrion) contadores['anfitrion'] = contadores['anfitrion']! + 1;
+    propios['juntos'] = propios['juntos']! + 1;
+    if (soyAnfitrion) {
+      contadores['anfitrion'] = contadores['anfitrion']! + 1;
+      propios['anfitrion'] = propios['anfitrion']! + 1;
+    }
     pendienteNube = true;
   }
 
@@ -447,18 +514,27 @@ class Logros extends ChangeNotifier {
       'p_plataformas': plataformas.toList()..sort(),
       'p_desbloqueados': Map.of(desbloqueados),
       'p_vitrina': List.of(vitrina),
+      'p_equipo': equipo,
+      'p_aporte': {'c': Map.of(propios), 'd': _propiosDiasRecientes()},
     };
   }
 
   /// Junta lo que devolvió la nube (logros_guardar / logros_mios). Nunca baja nada.
-  void mezclar(Object? remoto) {
+  ///
+  /// [enviado]: el aporte («c») que se mandó en esa llamada. Lo sumable de la nube ya lo incluye; lo que
+  /// este equipo contó mientras tanto (propios - enviado) se suma encima para no perderlo de vista.
+  void mezclar(Object? remoto, {Map? enviado}) {
     if (remoto is! Map) return;
     final c = remoto['contadores'];
+    final conAportes = remoto['aportes'] == true && enviado != null;
     if (c is Map) {
       for (final e in c.entries) {
         final k = '${e.key}';
         if (contadores.containsKey(k)) {
-          final v = _entero(e.value);
+          var v = _entero(e.value);
+          if (conAportes && aditivosLogros.contains(k)) {
+            v += math.max(0, (propios[k] ?? 0) - _entero(enviado[k]));
+          }
           if (v > contadores[k]!) contadores[k] = v;
         }
       }
@@ -489,15 +565,25 @@ class Logros extends ChangeNotifier {
   /// tabla en el servidor no pasa nada: se intenta más tarde).
   Future<bool> sincronizar(Sesion? sesion) async {
     if (sesion == null || sesion.acceso.isEmpty) return false;
+    final datos = paraNube();
+    Object? r;
     try {
-      final r = await sesion.rpc('logros_guardar', paraNube());
-      if (r is! Map) return false;
-      pendienteNube = false;
-      mezclar(r);
-      return true;
+      r = await sesion.rpc('logros_guardar', datos);
     } catch (_) {
-      return false;
+      // sin red, o la nube aún no conoce los aportes por equipo: se manda como antes
+      try {
+        r = await sesion.rpc('logros_guardar', {
+          for (final e in datos.entries)
+            if (e.key != 'p_equipo' && e.key != 'p_aporte') e.key: e.value,
+        });
+      } catch (_) {
+        return false;
+      }
     }
+    if (r is! Map) return false;
+    pendienteNube = false;
+    mezclar(r, enviado: (datos['p_aporte'] as Map)['c'] as Map);
+    return true;
   }
 
   @override

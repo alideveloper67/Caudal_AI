@@ -52,6 +52,16 @@ def explicar_error(e, que="hacer eso"):
     return f"No se pudo {que}. Vuelve a intentarlo."
 
 
+def _pistas_inteligentes(col, definicion):
+    """Las canciones de una lista inteligente leídas desde un hilo (copia de lectura de la base)."""
+    from .. import listas_inteligentes as LI
+    copiar = getattr(col, "copia_de_lectura", None)
+    if copiar is None or str(getattr(col, "archivo", "")) == ":memory:":
+        return LI.pistas_de(col, definicion)
+    with copiar() as c:
+        return LI.pistas_de(c, definicion)
+
+
 def url_de(pista):
     if pista.get("video_id"):
         if pista.get("es_video"):
@@ -104,6 +114,8 @@ class Contexto(QObject):
             self.navegar({"pagina": "lista_compartida", "id": el["id"], "el": el})
         elif tipo == "me_gusta":
             self.navegar({"pagina": "me_gusta"})
+        elif tipo == "lista_inteligente":
+            self.navegar({"pagina": "lista_inteligente", "id": el["id"]})
 
     # ------------------------------------------------------------ reproducir
 
@@ -146,6 +158,10 @@ class Contexto(QObject):
             return
         if tipo == "lista_compartida":
             self.pistas_de(el, lambda ps: self.reproducir_lista(ps, 0, None, aleatorio))
+            return
+        if tipo == "lista_inteligente":
+            self.pistas_de(el, lambda ps: self.reproducir_lista(
+                ps, 0, {"tipo": "lista_inteligente", "id": el["id"], "titulo": el.get("titulo")}, aleatorio))
             return
         if tipo == "me_gusta":
             self.reproducir_lista(self.coleccion.lista_me_gusta(), 0,
@@ -204,6 +220,16 @@ class Contexto(QObject):
                              error=lambda e: self.aviso.emit(explicar_error(e)), dueno=self)
         elif tipo == "me_gusta":
             al_tener(self.coleccion.lista_me_gusta())
+        elif tipo == "lista_inteligente":
+            from .. import listas_inteligentes as LI
+            d = LI.una(self.coleccion, el["id"])
+            if d is None:
+                return
+            # la biblioteca entera se lee en un hilo (con su propia conexión a la base)
+            en_segundo_plano(_pistas_inteligentes, self.coleccion, d,
+                             ok=lambda ps: al_tener(ps) if ps else self.aviso.emit(
+                                 "Ninguna canción cumple las reglas de esa lista."),
+                             error=lambda e: self.aviso.emit(f"No se pudo: {e}"), dueno=self)
         elif tipo in ("album", "lista"):
             funcion = catalogo.album if tipo == "album" else catalogo.lista
             en_segundo_plano(funcion, el["id"], ok=lambda d: al_tener(d.get("pistas") or []),
@@ -246,6 +272,123 @@ class Contexto(QObject):
                 self.coleccion.mover_en_lista(lista_id, orden)
             self.listas_cambio.emit()
         self.avisar("Quitada de la lista", deshacer)
+
+    # ------------------------------------------------------------ selección múltiple
+
+    def barra_seleccion(self):
+        """La barra flotante del modo selección (una sola, nace la primera vez)."""
+        if getattr(self, "_barra_seleccion", None) is None:
+            from .seleccion import BarraSeleccion
+            self._barra_seleccion = BarraSeleccion(self)
+        return self._barra_seleccion
+
+    def quitar_varias_de_lista(self, lista_id, pistas):
+        """Quita de una lista mía todas las canciones elegidas, con un solo «Deshacer»."""
+        col = self.coleccion
+        orden = [p["clave"] for p in col.pistas_de_lista(lista_id)]
+        quitar = [p for p in pistas if p.get("clave") in orden]
+        if not quitar:
+            return 0
+        for p in quitar:
+            col.quitar_de_lista(lista_id, p["clave"])
+        self.listas_cambio.emit()
+
+        def deshacer():
+            col.agregar_a_lista(lista_id, quitar)
+            col.mover_en_lista(lista_id, orden)
+            self.listas_cambio.emit()
+        n = len(quitar)
+        self.avisar(f"{n} {'canción quitada' if n == 1 else 'canciones quitadas'} de la lista", deshacer)
+        return n
+
+    def quitar_varios_me_gusta(self, pistas):
+        """Quita de Tus me gusta lo elegido, con un solo «Deshacer»."""
+        quitadas = [p for p in pistas if self.coleccion.me_gusta(p.get("clave"))]
+        for p in quitadas:
+            self.alternar_me_gusta(p, avisar=False)
+        if not quitadas:
+            return 0
+
+        def deshacer():
+            for p in quitadas:
+                if not self.coleccion.me_gusta(p.get("clave")):
+                    self.alternar_me_gusta(p, avisar=False)
+        n = len(quitadas)
+        self.avisar(f"{n} {'canción quitada' if n == 1 else 'canciones quitadas'} de Tus me gusta", deshacer)
+        return n
+
+    def guardar_varios_me_gusta(self, pistas):
+        nuevas = [p for p in pistas if p.get("clave") and not self.coleccion.me_gusta(p["clave"])]
+        for p in nuevas:
+            self.alternar_me_gusta(p, avisar=False)
+
+        def deshacer():
+            for p in nuevas:
+                if self.coleccion.me_gusta(p.get("clave")):
+                    self.alternar_me_gusta(p, avisar=False)
+        n = len(nuevas)
+        if n:
+            self.avisar(f"{n} {'canción guardada' if n == 1 else 'canciones guardadas'} en Tus me gusta", deshacer)
+        else:
+            self.aviso.emit("Ya estaban todas en Tus me gusta")
+        return n
+
+    def borrar_varios_del_disco(self, pistas):
+        """Borra del disco los archivos elegidos (una sola confirmación, no se puede deshacer)."""
+        propias = [p for p in pistas if p.get("descarga_id") and p.get("archivo")]
+        if not propias:
+            self.aviso.emit("Nada de lo elegido está descargado en este equipo")
+            return 0
+        n = len(propias)
+        r = QMessageBox.question(
+            self.ventana, "Caudal",
+            f"Se {'borrará' if n == 1 else 'borrarán'} del disco {n} "
+            f"{'archivo' if n == 1 else 'archivos'}:\n\n"
+            + "\n".join("• " + (p.get("titulo") or "") for p in propias[:8])
+            + (f"\n… y {n - 8} más" if n > 8 else "") + "\n\nNo se puede deshacer.")
+        if r != QMessageBox.Yes:
+            return 0
+        actual = self.reproductor.actual
+        borradas, fallidas = 0, 0
+        for p in propias:
+            archivo = p.get("archivo") or ""
+            if actual and actual.get("archivo") == archivo:
+                self.reproductor.detener()
+            try:
+                if archivo and os.path.exists(archivo):
+                    os.remove(archivo)
+            except OSError:
+                fallidas += 1
+                continue
+            self.historial.borrar(p.get("descarga_id"))
+            borradas += 1
+        self.coleccion.invalidar_indice()
+        self.descargas_cambio.emit()
+        if fallidas:
+            self.aviso.emit(f"{borradas} borrados; {fallidas} no se pudieron borrar "
+                            "(puede que estén abiertos en otro programa)")
+        else:
+            self.aviso.emit(f"{borradas} {'archivo borrado' if borradas == 1 else 'archivos borrados'} del disco")
+        return borradas
+
+    def mezclar_con_dj(self, pistas, titulo="Mi selección", perfil=None, solo_llevar=False):
+        """Lleva las canciones elegidas al Mezclador. Sin `solo_llevar`, el DJ de Caudal las
+        mide, las ordena y deja cada unión lista según el estilo (suave, club o rápida)."""
+        pistas = [p for p in pistas if p.get("clave")]
+        minimo = 1 if solo_llevar else 2
+        if len(pistas) < minimo:
+            self.aviso.emit("Elige al menos dos canciones para mezclarlas" if not solo_llevar
+                            else "Elige al menos una canción")
+            return False
+        if self.ventana is None:
+            return False
+        self.ventana.navegar({"pagina": "mezclador"})
+        pagina = self.ventana.historia[self.ventana.indice][1]
+        funcion = getattr(pagina, "mezclar_seleccion", None)
+        if funcion is None:
+            return False
+        funcion(titulo, pistas, perfil, solo_llevar)
+        return True
 
     def anadir_a_lista(self, pistas, lista_id=None):
         """Una sola lista (o «Nueva lista…» si no se da). Avisa con «Deshacer»."""

@@ -235,12 +235,13 @@ def test_pedir_total_usa_la_cabecera_publica_y_cuerpo_vacio(monkeypatch):
 
 
 def test_enganche_en_ventana_principal():
-    """ventana.py abre primero «Somos 100» y, al cerrarla, las novedades de la versión."""
+    """Desde el 02/12/2026 «Somos 100» ya no sale al abrir: solo «Tu año en Caudal» y «Gracias, donador»."""
     ruta = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "descargador", "ui", "ventana.py")
     texto = open(ruta, encoding="utf-8").read()
     assert "QTimer.singleShot(2500, self, lambda: self._con_calma(self._presentaciones_inicio))" in texto
-    assert "revisar_hito_100(self, despues=self._avisar_novedades)" in texto
+    assert "revisar_hito_100(self" not in texto
+    assert "revisar(self, despues=self._avisar_novedades)" in texto
 
 
 def test_orden_primero_el_agradecimiento(app, ventana, red_simulada):

@@ -21,9 +21,12 @@ import '../nucleo/cotejo_audio.dart';
 import '../nucleo/letras_cache.dart';
 import '../nucleo/streams.dart';
 import '../nucleo/transiciones.dart';
+import '../nucleo/analizador_ritmo.dart';
+import '../nucleo/transicion_dj.dart';
 import '../nucleo/version.dart' show versionApp;
 import '../nucleo/vida_app.dart';
 import 'cola_ops.dart' as cola;
+import 'dj_en_vivo.dart';
 import 'frenos.dart';
 import 'guarda_recargas.dart';
 import 'jugador_exo.dart';
@@ -305,6 +308,15 @@ class Reproductor extends ChangeNotifier {
     unawaited(RegistroSonoridad.i.cargar().catchError((_) {}));
     // el ajuste del ecualizador avanzado de cada salida entra solo al cambiar de salida
     unawaited(SalidaAudio.escuchar(_alCambiarSalida).catchError((_) {}));
+    // DJ en vivo: cada cambio de la cola vuelve a planear el próximo cambio y lo que hay que analizar
+    addListener(_alCambiarColaDj);
+    if (!Jugador.esWeb) {
+      // lo ya analizado primero: si no, el DJ en vivo volvería a escuchar canciones que ya conoce
+      unawaited(_analizadorDj.cargar().then((_) {
+        if (djEnVivo) djVivo.encender(true);
+        _alCambiarColaDj();
+      }));
+    }
     aplicarSonido();
   }
 
@@ -351,6 +363,8 @@ class Reproductor extends ChangeNotifier {
       _atasco?.cancel();
       _atasco = null;
       _gen++;
+      _armado = null; // el motor armado se cierra con los viejos
+      _olvidarDj();
       final viejos = [_a, _b];
       _a = _nuevoMotor();
       _b = _nuevoMotor();
@@ -705,27 +719,76 @@ class Reproductor extends ChangeNotifier {
   /// Solo en Android: el libmpv de iPhone no trae `astats`.
   bool get medirNivel => !_filtrosMinimos;
 
+  // ------------------------------------------------------------ modo ensayo (ui/paginas/ensayo_pagina.dart)
+
+  /// El trozo de filtros del modo ensayo (bajo con `equalizer`, tono con `scaletempo`): va al final de los de
+  /// siempre. Vacío fuera del ensayo; nunca se pone si un filtro ya falló en este teléfono.
+  String afEnsayo = '';
+
+  String _conEnsayo(String af) => _sinFiltros ? af : sumarFiltro(af, afEnsayo);
+
+  /// ¿Puede el ensayo cambiar el sonido en este motor? (ExoPlayer y la web no tienen filtros de mpv).
+  bool get ensayoConFiltros => !kIsWeb && !_sinFiltros && !_activo.respaldo;
+
+  /// Pone el trozo del ensayo. [sinCorreccionTono]: con el tono cambiado la velocidad de mpv es el factor del
+  /// tono y su `scaletempo` propio deja paso al del ensayo (ver nucleo/ensayo.dart, tonoTelefono).
+  Future<void> fijarEnsayo({String af = '', bool sinCorreccionTono = false}) async {
+    afEnsayo = af;
+    for (final m in [_a, _b]) {
+      try {
+        await m.player.setProperty('audio-pitch-correction', sinCorreccionTono ? 'no' : 'yes');
+      } catch (_) {}
+    }
+    await aplicarSonido();
+  }
+
+  /// Una orden `af-command` a los filtros del ensayo, sin rehacer la cadena (no corta el sonido).
+  Future<void> ordenEnsayo(String orden, String valor, String filtro) async {
+    for (final m in [_a, _b]) {
+      try {
+        await m.player.command(['af-command', 'ensayo', orden, valor, filtro]);
+      } catch (_) {}
+    }
+  }
+
+  /// El bucle A–B de mpv (null: sin ese punto).
+  Future<void> fijarBucleAB(double? a, double? b) async {
+    _bucleEnsayo = a != null || b != null; // con un bucle puesto no se mezcla con la siguiente
+    try {
+      await _activo.player.setProperty('ab-loop-a', a == null ? 'no' : a.toStringAsFixed(3));
+      await _activo.player.setProperty('ab-loop-b', b == null ? 'no' : b.toStringAsFixed(3));
+    } catch (_) {}
+  }
+
   Future<void> aplicarSonido() async {
     for (final m in [_a, _b]) {
       // la ganancia de lo que ya suena en cada motor, con los ajustes nuevos
       final f = m.fuente;
       if (f != null && _filtrosMinimos) await _prepararGanancia(m, f);
       if (f != null && !_filtrosMinimos && !kIsWeb) m.gananciaDb = gananciaPara(f);
-      var af = sumarFiltro(cadenaFiltros(ganancia: m.gananciaDb), _eq3[m] ?? '');
+      // (la cadena del DJ va detrás: así el ecualizador de siempre y el del ensayo no cambian de sitio)
+      final dj = _afDj(m);
+      var af = _conEnsayo(sumarFiltro(sumarFiltro(cadenaFiltros(ganancia: m.gananciaDb), _eq3[m] ?? ''), dj));
       try {
         await m.player.setProperty('af', af);
       } catch (_) {
         if (af.contains('@caudal:')) {
           // sin el medidor de nivel: se queda el resto y el DJ tira de SponsorBlock
           _filtroNivel = false;
-          af = sumarFiltro(cadenaFiltros(ganancia: m.gananciaDb), _eq3[m] ?? '');
+          af = _conEnsayo(sumarFiltro(sumarFiltro(cadenaFiltros(ganancia: m.gananciaDb), _eq3[m] ?? ''), dj));
           try {
             await m.player.setProperty('af', af);
           } catch (_) {}
         }
         // si el filtro no esta disponible en este telefono, suena sin el
       }
-      await m.player.setRate(velocidad);
+      _anotarCadenaDj(m, dj);
+      // durante una mezcla al compás la que entra va a la velocidad del plan (la pone su reloj)
+      if (_fundido?['plan'] != null && identical(m, _fundido!['entrante'])) {
+        _fundido!['tasa'] = 0.0;
+      } else {
+        await m.player.setRate(velocidad);
+      }
     }
     if (_fundido == null && _traspaso == null && _activo.fuente != null) {
       await _activo.fijarVolumen(_salida);
@@ -798,6 +861,7 @@ class Reproductor extends ChangeNotifier {
     for (final m in [_a, _b]) {
       await m.player.setRate(velocidad);
     }
+    if (_fundido?['plan'] != null) _fundido!['tasa'] = 0.0; // la que entra vuelve a su velocidad del plan
     if (guardar) await ajustes.poner('velocidad', velocidad);
     notifyListeners();
   }
@@ -1146,6 +1210,8 @@ class Reproductor extends ChangeNotifier {
     if (!_puedeSuavizar || !_activo.player.state.playing) {
       _suave.cancelar();
       await _activo.player.pause();
+      // en una mezcla al compás se paran las dos (siguen amarradas al volver)
+      if (_fundido?['plan'] != null) await (_fundido!['saliente'] as _Motor).player.pause();
       if (_fundido == null && _traspaso == null && _activo.fuente != null) {
         await _activo.fijarVolumen(_salida);
       }
@@ -1162,6 +1228,7 @@ class Reproductor extends ChangeNotifier {
       await cast.reanudar();
     } else if (!_puedeSuavizar) {
       _suave.cancelar();
+      if (_fundido?['plan'] != null) unawaited((_fundido!['saliente'] as _Motor).player.play());
       await _activo.player.play();
     } else {
       await _suave.reanudar(sonaba: _activo.player.state.playing);
@@ -1173,6 +1240,7 @@ class Reproductor extends ChangeNotifier {
     _suave.cancelar();
     _traspaso = null;
     _cortarFundido();
+    _desarmarDj();
     _revivir?.cancel();
     await _a.detener();
     await _b.detener();
@@ -1503,6 +1571,8 @@ class Reproductor extends ChangeNotifier {
     }
     _suave.cancelar();
     _cortarFundido();
+    _desarmarDj(); // la que estaba lista para entrar ya no toca
+    _regresoDj?.cancel();
     final gen = ++_gen;
     // una cancion larga (set, mix) que dejaste a medias: se retoma desde ahi
     if (intento == 0 && !mismo && inicio == Duration.zero && _traspaso == null && !sonandoSet && !_probando) {
@@ -1660,9 +1730,14 @@ class Reproductor extends ChangeNotifier {
     } else {
       await _apagar(_otro);
       _eq3.remove(_otro);
+      _filtroDj.remove(_otro);
+      _estiradoDj.remove(_otro);
       // el ecualizador de la cancion (si va en una mezcla); si el motor traia otro, se limpia
       final eq = filtroEq3(_pasosSet[actual]?.eq ?? const [0, 0, 0]);
-      if (eq != (_eq3[_activo] ?? '')) {
+      // y la cadena del DJ (neutra), puesta ANTES de abrir: en el cambio solo se mueve con af-command
+      _estiradoDj.remove(_activo);
+      _filtroDj[_activo] = FiltroDj.neutro;
+      if (eq != (_eq3[_activo] ?? '') || (_cadenaDjPuesta[_activo] ?? '') != _afDj(_activo)) {
         _eq3[_activo] = eq;
         await _ponerAf(_activo, '');
       }
@@ -1790,6 +1865,7 @@ class Reproductor extends ChangeNotifier {
   }
 
   void _alPosicion(_Motor m, Duration p) {
+    _marcaPos[m] = (p, _relojDj.elapsedMicroseconds); // para saber dónde va cada motor entre avisos (DJ)
     final t = _traspaso;
     if (t != null) {
       if (identical(m, t['saliente'])) {
@@ -1840,13 +1916,17 @@ class Reproductor extends ChangeNotifier {
         estado == EstadoRepro.sonando) {
       final paso = _pasosSet[actual];
       if (paso != null) {
-        // la mesa del Mezclador: el cambio que pidio el usuario para este paso
-        if (_mirarSiguiente() != null) {
+        // la mesa del Mezclador: el cambio que pidio el usuario para este paso; con el ritmo de las dos
+        // analizado, al compás de verdad (transicion_dj.dart); si no, como siempre
+        if (_mirarSiguiente() != null && !_mezclarAlCompas(seg, dur, paso: paso)) {
           final ritmo = _ritmoSet['${actual?['clave']}'];
           // el cambio empieza en un inicio de compas (si se sabe el tempo); 0,3 s antes por lo que tarda en arrancar el otro motor
           final cuando = momentoDeEntrada(paso, finDeMusica(_tramosDj, dur), ritmo) - 0.3;
           if (seg >= cuando) _empezarFundido(largo: paso.fundidoEfectivo, paso: paso, ritmoSale: ritmo);
         }
+      } else if (djEnVivo && _mirarSiguiente() != null) {
+        // «DJ en vivo»: la cola suena como un set (sin análisis aún: fundido suave de potencia constante)
+        _mezclarAlCompas(seg, dur);
       } else if (_mezclaDj) {
         // «Mezcla DJ»: entra la siguiente `largo` segundos antes del final, con cambio de graves
         final largo = segundosDj(ajustes.entero('mezcla_dj_seg')).toDouble();
@@ -1902,6 +1982,8 @@ class Reproductor extends ChangeNotifier {
   bool get _puedeFundir => !kIsWeb || !(SesionMedios.esTelefono || SesionMedios.oculta);
 
   void _alDuracion(_Motor m, Duration d) {
+    final armado = _armado;
+    if (armado != null && identical(m, armado.motor) && d > Duration.zero) armado.cargado = true;
     if (_traspaso != null || !_esActual(m) || d == Duration.zero) return;
     duracion.value = d;
   }
@@ -1995,6 +2077,15 @@ class Reproductor extends ChangeNotifier {
   }
 
   void _alError(_Motor m, String e) {
+    // la que esperaba para entrar mezclada no abrió: se suelta (y se vuelve a intentar con menos filtros)
+    final armado = _armado;
+    if (armado != null && identical(m, armado.motor)) {
+      debugPrint('Caudal DJ: la siguiente no abrió (${e.length > 120 ? e.substring(0, 120) : e})');
+      if (e.toLowerCase().contains('filter')) _culparCadenaDj(m);
+      _desarmarDj();
+      _planDj = null;
+      return;
+    }
     if (_traspaso != null && identical(m, _activo)) {
       _terminarTraspaso(false, volverAAudio: true);
       _aviso('No se pudo abrir el video; sigue la canción.');
@@ -2005,6 +2096,16 @@ class Reproductor extends ChangeNotifier {
     final pista = actual;
     // un filtro de sonido que este telefono no tiene: mpv calla el audio.
     // Se quitan los filtros y la misma cancion vuelve a sonar donde iba.
+    // Si llevaba la cadena del DJ, primero se quita solo esa (el ecualizador de siempre sigue).
+    if (e.toLowerCase().contains('filter') && !_sinFiltros && _culparCadenaDj(m)) {
+      unawaited(() async {
+        if (pista != null && identical(pista, actual)) {
+          await _cargar(pista, inicio: posicion.value, mismo: true,
+              pausado: estado == EstadoRepro.pausa, intento: max(1, _guarda.tanda));
+        }
+      }());
+      return;
+    }
     if (e.toLowerCase().contains('filter') && !_sinFiltros) {
       _sinFiltros = true;
       unawaited(() async {
@@ -2101,10 +2202,12 @@ class Reproductor extends ChangeNotifier {
 
   /// Pone en un motor el sonido de siempre mas, si se pide, un recorte de graves.
   Future<void> _ponerAf(_Motor m, String graves) async {
+    final dj = _afDj(m);
     try {
-      await m.player.setProperty(
-          'af', sumarFiltro(sumarFiltro(cadenaFiltros(ganancia: m.gananciaDb), _eq3[m] ?? ''), graves));
+      await m.player.setProperty('af',
+          sumarFiltro(sumarFiltro(sumarFiltro(cadenaFiltros(ganancia: m.gananciaDb), _eq3[m] ?? ''), dj), graves));
     } catch (_) {}
+    _anotarCadenaDj(m, dj);
   }
 
   Future<void> _empezarFundido({double? largo, bool graves = false, PasoMezcla? paso,
@@ -2214,8 +2317,10 @@ class Reproductor extends ChangeNotifier {
     }
     final saliente = f['saliente'] as _Motor;
     final curva = f['curva'] as CurvaFader;
-    entrante.fijarVolumen(_salida * ganancia(curva, avance, entrante: true));
-    saliente.fijarVolumen(_salida * ganancia(curva, avance, entrante: false));
+    // las curvas son de amplitud y el volumen de mpv es cúbico (volumen 50 = amplitud 0,125): sin pasarlas, la
+    // curva «suave» de potencia constante hundía ~9 dB el centro del cambio (medido con el libmpv de la PC)
+    entrante.fijarVolumen(_salida * factorVolumenDj(ganancia(curva, avance, entrante: true), cubico: !entrante.respaldo));
+    saliente.fijarVolumen(_salida * factorVolumenDj(ganancia(curva, avance, entrante: false), cubico: !saliente.respaldo));
     if (f['usaAf'] == true && !_sinFiltros) {
       // graves o barrido de filtro: cada motor, en saltos de 6 dB (no a cada fotograma)
       final graves = f['tipo'] == TipoTransicion.graves;
@@ -2261,12 +2366,452 @@ class Reproductor extends ChangeNotifier {
     final f = _fundido;
     if (f == null) return;
     _eq3.remove(f['saliente'] as _Motor);
+    _filtroDj.remove(f['saliente'] as _Motor);
+    _estiradoDj.remove(f['saliente'] as _Motor);
     _apagar(f['saliente'] as _Motor).whenComplete(() => _ponerAf(f['saliente'] as _Motor, ''));
     _fundido = null;
     _pasosFundido?.cancel();
     if (f['usaAf'] == true) _ponerAf(f['entrante'] as _Motor, '');
+    // la que se queda de una mezcla al compás: sus filtros del DJ, neutros (sin rehacer la cadena)
+    if (f['plan'] != null) {
+      _mandarDj(f['entrante'] as _Motor, FiltroDj.neutro);
+      _tasaDj.remove(f['entrante'] as _Motor);
+    }
     if ((f['razon'] as double) != 1) _activo.player.setRate(velocidad);
     _activo.fijarVolumen(_salida);
+  }
+
+  // ------------------------------------------------------------ DJ al compás (nucleo/transicion_dj.dart)
+  //
+  // La que sale sigue en su motor; la siguiente se abre en el otro, en pausa, callada y ya con sus filtros del DJ
+  // (la cadena `@dj` se pone ANTES de abrir: durante el cambio solo se mueve con `af-command`, sin cortes). Un
+  // momento antes del uno elegido arranca; mientras aún no se oye se coloca en su sitio (saltos) y, ya sonando,
+  // solo se le empuja la velocidad para que los golpes caigan juntos. Volumen y filtros siguen el plan a ~30 Hz.
+  // El reloj solo corre durante el cambio (y cada 250 ms mientras vuelve a su tempo). Con el motor de respaldo
+  // (ExoPlayer, sin filtros) queda un fundido limpio de potencia constante en el mismo punto.
+
+  /// Los filtros del DJ que lleva cada motor y lo que se le mandó de verdad.
+  final Map<_Motor, FiltroDj> _filtroDj = {};
+  final Map<_Motor, EnvioFiltroDj> _envioDj = {};
+
+  /// Motores con el estirador de tiempo del DJ en su cadena (la que entra cuando se iguala el tempo).
+  final Set<_Motor> _estiradoDj = {};
+
+  /// La cadena del DJ que tiene puesta cada motor ('' si ninguna).
+  final Map<_Motor, String> _cadenaDjPuesta = {};
+
+  /// Este teléfono no aceptó la cadena del DJ o su estirador: se mezcla sin ellos.
+  bool _sinCadenaDj = false, _sinEstiradorDj = false;
+
+  /// Hay un bucle A–B del ensayo puesto: no se mezcla con la siguiente.
+  bool _bucleEnsayo = false;
+
+  /// La última posición que dio cada motor y cuándo (en el reloj del DJ), y la velocidad que lleva.
+  final Map<_Motor, (Duration, int)> _marcaPos = {};
+  final Map<_Motor, double> _tasaDj = {};
+  final Stopwatch _relojDj = Stopwatch()..start();
+
+  _ArmadoDj? _armado;
+  bool _armando = false;
+  PlanTransicion? _planDj;
+  String _claveDj = '';
+  Timer? _regresoDj;
+
+  late final AnalizadorRitmo _analizadorDj = AnalizadorRitmo(coleccion);
+
+  /// El DJ en vivo: qué se analiza por adelantado y qué se le dice a la persona.
+  late final DjEnVivo djVivo = DjEnVivo(
+    leer: (c) => _ritmoSet[c] ?? _analizadorDj.de(c),
+    analizar: (c, o, d) => _analizadorDj.analizar(c, o, duracion: d),
+    origen: _origenDj,
+  );
+
+  /// ¿Suena la cola como un set? (no en la web: allí el volumen no se puede tocar con precisión)
+  bool get djEnVivo => !Jugador.esWeb && ajustes.sino('dj_en_vivo') && !modoEstudio;
+
+  Future<void> ponerDjEnVivo(bool v) async {
+    await ajustes.poner('dj_en_vivo', v);
+    if (!v) {
+      _desarmarDj();
+      _planDj = null;
+      _claveDj = '';
+    } else {
+      await _analizadorDj.cargar();
+    }
+    djVivo.encender(djEnVivo);
+    _alCambiarColaDj();
+    await aplicarSonido(); // pone (o quita) la cadena del DJ en los dos motores
+  }
+
+  bool get _djEnUso => djEnVivo || _pasosSet.isNotEmpty;
+
+  /// La cadena del DJ para un motor ('' si no toca).
+  String _afDj(_Motor m) {
+    if (Jugador.esWeb || m.respaldo || _sinFiltros || afEnsayo.isNotEmpty || !_djEnUso) return '';
+    final estirar = _estiradoDj.contains(m) && !_sinEstiradorDj && puedeEstirarTiempo;
+    if (_sinCadenaDj) return estirar ? '@djtempo:$estiradorDj' : '';
+    return cadenaDj(_filtroDj[m] ?? FiltroDj.neutro, estirar);
+  }
+
+  /// Apunta la cadena del DJ que se le acaba de poner a un motor (las órdenes se comparan con ella).
+  void _anotarCadenaDj(_Motor m, String dj) {
+    _cadenaDjPuesta[m] = dj;
+    if (dj.contains('@$etiquetaDj:')) {
+      _envioDj[m] = EnvioFiltroDj(_filtroDj[m] ?? FiltroDj.neutro);
+    } else {
+      _envioDj.remove(m);
+    }
+  }
+
+  /// Mueve los filtros del DJ de un motor con `af-command` (solo las bandas que cambian; no corta el sonido).
+  void _mandarDj(_Motor m, FiltroDj f) {
+    _filtroDj[m] = f;
+    final env = _envioDj[m];
+    if (env == null) return;
+    for (final (orden, valor, filtro) in env.ordenes(f)) {
+      unawaited(m.player.command(['af-command', etiquetaDj, orden, valor, filtro]).catchError((_) {}));
+    }
+  }
+
+  /// Un filtro falló en [m]: si llevaba algo del DJ se apaga eso (primero el estirador, luego la cadena) y se
+  /// devuelve true; el resto del sonido sigue como estaba.
+  bool _culparCadenaDj(_Motor m) {
+    final puesta = _cadenaDjPuesta[m] ?? '';
+    if (puesta.contains('@djtempo:') && !_sinEstiradorDj) {
+      _sinEstiradorDj = true;
+      debugPrint('Caudal DJ: este motor no acepta el estirador propio; se iguala el tempo sin él');
+      return true;
+    }
+    if (puesta.contains('@$etiquetaDj:') && !_sinCadenaDj) {
+      _sinCadenaDj = true;
+      debugPrint('Caudal DJ: este motor no acepta los filtros del DJ; se mezcla solo con el volumen');
+      return true;
+    }
+    return false;
+  }
+
+  /// Dónde va un motor AHORA (segundos de su canción): la última posición que dio más lo que ha corrido desde
+  /// entonces a su velocidad (los avisos de posición llegan a saltos).
+  double _posDj(_Motor m) {
+    final marca = _marcaPos[m];
+    if (marca == null) return m.player.state.position.inMicroseconds / 1e6;
+    final base = marca.$1.inMicroseconds / 1e6;
+    if (!m.player.state.playing || m.player.state.buffering) return base;
+    final dt = (_relojDj.elapsedMicroseconds - marca.$2) / 1e6;
+    return base + min(dt, 0.5) * (_tasaDj[m] ?? velocidad);
+  }
+
+  void _ponerTasaDj(_Motor m, double tasa) {
+    _marcaPos[m] = (Duration(microseconds: (_posDj(m) * 1e6).round()), _relojDj.elapsedMicroseconds);
+    _tasaDj[m] = tasa;
+    unawaited(m.player.setRate(tasa).catchError((_) {}));
+  }
+
+  /// Lo que viene en la cola, en orden (la primera es la siguiente de verdad).
+  List<Json> _proximasDj() {
+    final sig = _mirarSiguiente();
+    if (sig == null || identical(sig, actual)) return const [];
+    return [
+      sig,
+      ...[...proximas, ...secuencia.skip(pos + 1)].where((p) => !identical(p, sig)).take(max(0, djVivo.adelante - 1)),
+    ];
+  }
+
+  /// La cola cambió (saltar, reordenar, añadir, quitar, otra canción): si la que estaba lista para entrar ya no
+  /// es la siguiente se suelta, y el DJ en vivo vuelve a ordenar lo que analiza.
+  void _alCambiarColaDj() {
+    if (Jugador.esWeb) return;
+    final armado = _armado;
+    if (armado != null && !identical(armado.pista, _mirarSiguiente()) && _fundido?['plan'] == null) {
+      _desarmarDj();
+      _planDj = null;
+    }
+    if (djVivo.activo) djVivo.alCambiarCola(actual, _proximasDj());
+  }
+
+  /// De dónde escuchar una canción para analizarla: su archivo, o su enlace (con datos, en calidad de ahorro).
+  Future<String?> _origenDj(Json p) async {
+    String? local;
+    final archivo = p['archivo'] as String?;
+    if (archivo != null && archivo.isNotEmpty && coleccion.estaDescargada(p)) local = archivo;
+    local ??= coleccion.copiaLocal(p['video_id'] as String?)?['archivo'] as String?;
+    if (local != null && local.isNotEmpty) return local;
+    final vid = '${p['video_id'] ?? ''}';
+    final directa = '${p['url_directa'] ?? ''}';
+    if (vid.isEmpty) return directa.startsWith('http') ? directa : null;
+    if (internet.sinInternet) return null;
+    try {
+      final f = await streams
+          .resolver(vid, video: false, calidad: ajustes.texto(Red.conDatos ? 'calidad_audio_datos' : 'calidad_audio'),
+              codec: _codecVideo)
+          .timeout(const Duration(seconds: 20));
+      final u = f.audioUrl ?? f.url;
+      return u.isEmpty ? null : u;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  PlanTransicion _planearDj(AnalisisRitmo? rs, AnalisisRitmo? re, double seg, double dur, PasoMezcla? paso, Json sig) {
+    final respaldo = _otro.respaldo || _activo.respaldo;
+    return planificarTransicion(
+      sale: rs,
+      entra: re,
+      duracionSale: finDeMusica(_tramosDj, dur),
+      duracionEntra: ((sig['duracion'] as num?) ?? 0).toDouble(),
+      // lo que tarda en abrir la otra, con margen
+      desde: seg + 4 + _estCarga,
+      puedeEstirar: puedeEstirarTiempo && !respaldo && (paso?.igualarTempo ?? true),
+      puedeFiltrar: puedeFiltrar && !respaldo && !_sinCadenaDj,
+      tipo: paso?.tipo,
+      segundos: paso?.fundidoEfectivo,
+      salida: paso?.salida,
+      entrada: _pasosSet[sig]?.entrada,
+    );
+  }
+
+  /// Desde [_alPosicion]: planea, prepara y arranca el cambio al compás. Devuelve false si no le toca (un set sin
+  /// el ritmo de las dos: va el cambio de siempre).
+  bool _mezclarAlCompas(double seg, double dur, {PasoMezcla? paso}) {
+    if (Jugador.esWeb || afEnsayo.isNotEmpty || _bucleEnsayo || _probando) return false;
+    final sig = _mirarSiguiente();
+    if (sig == null || identical(sig, actual)) return false;
+    final rs = djVivo.ritmo(actual), re = djVivo.ritmo(sig);
+    if (paso != null && (RejillaDj.de(rs) == null || RejillaDj.de(re) == null)) return false;
+    final armado = _armado;
+    var plan = armado?.plan ?? _planDj;
+    final clave = '${identityHashCode(actual)}|${identityHashCode(sig)}|${identityHashCode(rs)}|'
+        '${identityHashCode(re)}|$_sinEstiradorDj|$_sinCadenaDj|${_otro.respaldo}';
+    if (armado == null && (plan == null || clave != _claveDj || seg > plan.arranqueSale - 2)) {
+      plan = _planearDj(rs, re, seg, dur, paso, sig);
+      _planDj = plan;
+      _claveDj = clave;
+      if (djVivo.activo) djVivo.ponerPlan(plan, sig);
+    }
+    if (armado == null) {
+      if (seg >= plan!.arranqueSale - (6 + _estCarga)) unawaited(_armarDj(plan, sig));
+      return true;
+    }
+    if (seg > armado.plan.arranqueSale + 0.3) {
+      // tarde (aún no abrió, o adelantaste la canción): otro punto más adelante con la misma, ya abierta
+      final nuevo = _planearDj(rs, re, seg, dur, paso, sig);
+      armado
+        ..plan = nuevo
+        ..colocado = false;
+      _planDj = nuevo;
+      if (djVivo.activo) djVivo.ponerPlan(nuevo, sig);
+      return true;
+    }
+    if (!armado.cargado) return true;
+    if (!armado.colocado) {
+      // en su sitio exacto antes de arrancar (mpv abre desde el principio si el punto cae en el primer segundo)
+      armado.colocado = true;
+      unawaited(armado.motor.player.seek(Duration(microseconds: (armado.plan.arranqueEntra * 1e6).round())));
+      return true;
+    }
+    if (seg >= armado.plan.arranqueSale) _arrancarMezclaDj(armado);
+    return true;
+  }
+
+  /// Abre la siguiente en el otro motor: en pausa, callada, con su ganancia, su ecualizador y sus filtros del DJ.
+  Future<void> _armarDj(PlanTransicion plan, Json sig) async {
+    if (_armando || _armado != null) return;
+    _armando = true;
+    final m = _otro;
+    try {
+      Fuente? f;
+      final vid = '${sig['video_id'] ?? ''}';
+      final local = coleccion.estaDescargada(sig)
+          ? (sig['archivo'] as String? ?? coleccion.copiaLocal(sig['video_id'] as String?)?['archivo'] as String?)
+          : null;
+      final directa = '${sig['url_directa'] ?? ''}';
+      if (local != null) {
+        f = Fuente.archivo(local, videoId: vid);
+      } else if (vid.isNotEmpty) {
+        f = streams.enCache(vid, video: false, calidad: ajustes.texto('calidad_audio'), codec: _codecVideo);
+        if (f == null && _resolviendoSiguiente != vid) {
+          // aún sin enlace: se pide ya y se arma en el próximo aviso
+          _resolviendoSiguiente = vid;
+          unawaited(streams.resolver(vid, video: false, calidad: ajustes.texto('calidad_audio'), codec: _codecVideo)
+              .then((_) {}, onError: (_) {}));
+        }
+      } else if (directa.startsWith('http')) {
+        f = Fuente.archivo(directa);
+      }
+      if (f == null || identical(m, _activo) || _fundido != null || _traspaso != null) return;
+      final gen = _gen;
+      await m.prepararSalida(); // suena junto al que sale: nunca dos AudioTrack
+      await _prepararGanancia(m, f);
+      _eq3[m] = filtroEq3(_pasosSet[sig]?.eq ?? const [0, 0, 0]);
+      _filtroDj[m] = plan.punto(0).entra;
+      plan.estira ? _estiradoDj.add(m) : _estiradoDj.remove(m);
+      // la que sale, con su cadena del DJ si aún no la tenía (p. ej. el DJ en vivo se encendió a media canción)
+      if ((_cadenaDjPuesta[_activo] ?? '') != _afDj(_activo)) await _ponerAf(_activo, '');
+      await _ponerAf(m, '');
+      if (gen != _gen || !identical(_mirarSiguiente(), sig) || _fundido != null) {
+        _filtroDj.remove(m);
+        _estiradoDj.remove(m);
+        return;
+      }
+      final tasa = velocidad * plan.razonEn(plan.arranqueSale);
+      _tasaDj[m] = tasa;
+      _armado = _ArmadoDj(m, sig, f, plan);
+      await m.abrir(f, pausado: true, volumen: 0, velocidad: tasa, video: false,
+          inicio: Duration(microseconds: (plan.arranqueEntra * 1e6).round()));
+    } catch (e) {
+      debugPrint('Caudal DJ: no se pudo preparar la siguiente ($e)');
+      _desarmarDj();
+    } finally {
+      _armando = false;
+    }
+  }
+
+  /// Suelta la que esperaba para entrar (si no está sonando ya).
+  void _desarmarDj() {
+    final a = _armado;
+    _armado = null;
+    if (a == null) return;
+    final m = a.motor;
+    if (identical(m, _activo) || identical(m, _fundido?['entrante'])) return;
+    _filtroDj.remove(m);
+    _estiradoDj.remove(m);
+    _tasaDj.remove(m);
+    _eq3.remove(m);
+    unawaited(m.detener().then((_) {}, onError: (_) {}));
+  }
+
+  /// Todo lo del DJ de los motores viejos, olvidado (al cambiar los motores por otros).
+  void _olvidarDj() {
+    _filtroDj.clear();
+    _envioDj.clear();
+    _estiradoDj.clear();
+    _cadenaDjPuesta.clear();
+    _marcaPos.clear();
+    _tasaDj.clear();
+    _planDj = null;
+    _claveDj = '';
+    _regresoDj?.cancel();
+  }
+
+  void _arrancarMezclaDj(_ArmadoDj a) {
+    if (!identical(_mirarSiguiente(), a.pista) || _fundido != null || _traspaso != null) {
+      _desarmarDj();
+      return;
+    }
+    final saliente = _activo, entrante = a.motor;
+    final objetivo = _avanzar();
+    if (!identical(objetivo, a.pista)) {
+      _desarmarDj();
+      return;
+    }
+    final plan = a.plan;
+    _armado = null;
+    _planDj = null;
+    _gen++;
+    _usaA = identical(entrante, _a);
+    _regresoDj?.cancel();
+    _tasaDj.remove(saliente); // la que sale sigue a su velocidad de siempre
+    _marcaPos[entrante] = (Duration(microseconds: (plan.arranqueEntra * 1e6).round()), _relojDj.elapsedMicroseconds);
+    unawaited(entrante.player.play());
+    _fundido = {
+      'saliente': saliente, 'entrante': entrante, 'inicio': DateTime.now(),
+      'dur': max(0.2, plan.hasta - plan.arranqueSale), 'dj': true, 'saltos': 8, 'tipo': plan.tipo,
+      'curva': CurvaFader.suave, 'usaAf': false, 'razon': plan.razon, 'plan': plan,
+      'corrector': CorrectorFase(plan, puedeAjustarTempo: plan.estira),
+      'tasa': _tasaDj[entrante] ?? velocidad, 'volS': -1.0, 'volE': -1.0,
+    };
+    fuente = a.fuente;
+    actual = objetivo;
+    _escuchaContada = false;
+    _segmentos = [];
+    _tramosDj = _tramosGuardados(objetivo!);
+    duracion.value = Duration(seconds: (objetivo['duracion'] as num?)?.toInt() ?? 0);
+    posicion.value = Duration(microseconds: (plan.arranqueEntra * 1e6).round());
+    debugPrint('Caudal DJ: $plan');
+    notifyListeners();
+    _pasosFundido?.cancel();
+    _pasosFundido = Timer.periodic(const Duration(milliseconds: 33), (_) => _pasoMezclaDj());
+    _prepararExtras(_gen);
+  }
+
+  /// Un paso (~30 por segundo) del cambio al compás: volúmenes, filtros y fase de la que entra.
+  void _pasoMezclaDj() {
+    final f = _fundido;
+    final plan = f?['plan'] as PlanTransicion?;
+    if (f == null || plan == null) {
+      _pasosFundido?.cancel();
+      return;
+    }
+    final sal = f['saliente'] as _Motor, ent = f['entrante'] as _Motor;
+    if (sal.fuente == null) return _terminarMezclaDj(f, plan);
+    if (!ent.player.state.playing) return; // en pausa no corre nada
+    final posS = _posDj(sal);
+    final a = plan.avance(posS).clamp(0.0, 1.0);
+    final pt = plan.punto(a);
+    // el volumen solo si cambió (cada orden cruza al motor)
+    final vE = _salida * factorVolumenDj(pt.ampEntra, cubico: !ent.respaldo);
+    final vS = _salida * factorVolumenDj(pt.ampSale, cubico: !sal.respaldo);
+    if ((vE - (f['volE'] as double)).abs() > 0.05) {
+      f['volE'] = vE;
+      unawaited(ent.fijarVolumen(vE));
+    }
+    if ((vS - (f['volS'] as double)).abs() > 0.05) {
+      f['volS'] = vS;
+      unawaited(sal.fijarVolumen(vS));
+    }
+    if (plan.filtros) {
+      _mandarDj(sal, pt.sale);
+      _mandarDj(ent, pt.entra);
+    }
+    if (plan.alineado && sal.player.state.playing && !ent.player.state.buffering) {
+      final c = f['corrector'] as CorrectorFase;
+      final acc = c.corregir(posSale: posS, posEntra: _posDj(ent), volEntra: pt.volEntra);
+      final irA = acc.irA;
+      if (irA != null) unawaited(ent.player.seek(Duration(microseconds: (irA * 1e6).round())));
+      final tasa = velocidad * acc.razon;
+      if ((tasa - (f['tasa'] as double)).abs() > 0.0004) {
+        f['tasa'] = tasa;
+        _ponerTasaDj(ent, tasa);
+      }
+    }
+    if (a >= 1 || posS >= plan.hasta) _terminarMezclaDj(f, plan);
+  }
+
+  void _terminarMezclaDj(Map<String, dynamic> f, PlanTransicion plan) {
+    final sal = f['saliente'] as _Motor, ent = f['entrante'] as _Motor;
+    final c = f['corrector'] as CorrectorFase;
+    debugPrint('Caudal DJ: cambio hecho (${plan.tipo.name}); desfase máximo ya sonando '
+        '${(c.maxErrorAudible * 1000).toStringAsFixed(1)} ms, ${c.saltos} saltos');
+    _eq3.remove(sal);
+    _filtroDj.remove(sal);
+    _estiradoDj.remove(sal);
+    _tasaDj.remove(sal);
+    _apagar(sal).whenComplete(() => _ponerAf(sal, ''));
+    _fundido = null;
+    _pasosFundido?.cancel();
+    _mandarDj(ent, FiltroDj.neutro);
+    _activo.fijarVolumen(_salida);
+    final r0 = (f['tasa'] as double) / velocidad;
+    if ((r0 - 1).abs() > 0.0005) _volverAlTempoDj(ent, r0, plan.regreso);
+  }
+
+  /// La que entró vuelve a su tempo poco a poco (curva de coseno, sin saltos de velocidad que se noten).
+  void _volverAlTempoDj(_Motor m, double r0, double segundos) {
+    _regresoDj?.cancel();
+    final largo = max(2.0, segundos);
+    final t0 = _relojDj.elapsedMicroseconds;
+    _regresoDj = Timer.periodic(const Duration(milliseconds: 250), (tm) {
+      if (_fundido != null || !identical(m, _activo) || m.fuente == null) {
+        tm.cancel();
+        return;
+      }
+      final x = min(1.0, (_relojDj.elapsedMicroseconds - t0) / 1e6 / largo);
+      _ponerTasaDj(m, velocidad * (1 + (r0 - 1) * 0.5 * (1 + cos(pi * x))));
+      if (x >= 1) {
+        tm.cancel();
+        _tasaDj.remove(m);
+      }
+    });
   }
 
   // ------------------------------------------------------------ temporizador
@@ -2404,6 +2949,8 @@ class Reproductor extends ChangeNotifier {
   @override
   Future<void> dispose() async {
     _relojApagado?.cancel();
+    _pasosFundido?.cancel();
+    _regresoDj?.cancel();
     _revivir?.cancel();
     _relojVigia?.cancel();
     await guardarSesion();
@@ -2420,4 +2967,20 @@ bool esCorteDeRed({required bool local, required Duration posicion, required Dur
   if (local || duracion < const Duration(seconds: 30) || posicion <= Duration.zero) return false;
   final falta = duracion - posicion;
   return falta > const Duration(seconds: 8) && falta.inMilliseconds > duracion.inMilliseconds * 0.03;
+}
+
+/// La siguiente, abierta en el otro motor y lista para entrar al compás (ver [Reproductor._armarDj]).
+class _ArmadoDj {
+  _ArmadoDj(this.motor, this.pista, this.fuente, this.plan);
+
+  final _Motor motor;
+  final Json pista;
+  final Fuente fuente;
+  PlanTransicion plan;
+
+  /// Ya sabe su duración (abrió de verdad).
+  bool cargado = false;
+
+  /// Ya se colocó en su punto de arranque.
+  bool colocado = false;
 }

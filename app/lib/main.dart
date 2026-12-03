@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'nucleo/ajustes.dart';
+import 'nucleo/etiquetas_musicbrainz.dart' show caducarRespaldos;
 import 'nucleo/aviso_errores.dart';
 import 'nucleo/salidas_android.dart';
 import 'nucleo/avisos_dispositivo.dart';
@@ -53,7 +54,7 @@ import 'ui/aviso_bateria.dart';
 import 'ui/fondo_capa.dart';
 import 'ui/logros_aviso.dart';
 import 'ui/reproductor/letra_aspecto.dart';
-import 'ui/novedades/presentacion_100.dart';
+import 'ui/novedades/anuncio_anio.dart';
 import 'ui/novedades/presentacion_donadores.dart';
 import 'ui/paginas/acceso.dart';
 import 'ui/paginas/ajustes_pagina.dart';
@@ -396,6 +397,11 @@ class _CaudalAppState extends State<CaudalApp> {
       _gustosPendientes = preguntarGustos;
       _comprobando = false;
     });
+    // las copias de los originales de «Arreglar etiquetas» se borran solas a los 30 días
+    if (!kIsWeb) {
+      unawaited(Future<void>.delayed(const Duration(seconds: 45), () => caducarRespaldos(s.coleccion))
+          .catchError((_) {}));
+    }
     _alDibujar();
     // «Fondo de Caudal» (donadores y fundadores): lo guardado se ve al instante; lo de la nube, después
     unawaited(FondoApp.i
@@ -409,8 +415,9 @@ class _CaudalAppState extends State<CaudalApp> {
         .iniciar(c.id, c.sesion != null && c.sesion!.acceso.isNotEmpty ? Social(c.sesion!) : null)
         .catchError((_) {}));
     unawaited(SonidosInterfaz.i.alAbrir().catchError((_) {})); // el sonidito al abrir (donadores, si lo activó)
-    unawaited(_buscarVersion()); // «Somos 100» (si toca) y luego las novedades de la versión
-    unawaited(_buscarAvisos());
+    // al abrir solo salen «Tu año en Caudal» (en temporada) y «Gracias, donador»; los avisos de la nube y
+    // «Somos 100» ya no se muestran (02/12/2026). La actualización disponible sí se avisa.
+    unawaited(_buscarVersion());
     unawaited(_pedirNotificaciones());
     // la primera vez que suena un rato: que el ahorro de batería no corte la música (Android)
     AvisoBateria.enganchar(s.reproductor, () => _navegador.currentContext);
@@ -524,6 +531,7 @@ class _CaudalAppState extends State<CaudalApp> {
   }
 
   /// Los avisos que se mandan a todas las apps (nucleo/avisos.dart): cada uno sale una sola vez.
+  // ignore: unused_element (ya no se llama: se deja por si se reactivan los avisos de la nube)
   Future<void> _buscarAvisos() async {
     await Future.delayed(const Duration(seconds: 4));
     final lista = await Avisos.pendientes();
@@ -534,13 +542,16 @@ class _CaudalAppState extends State<CaudalApp> {
     }
   }
 
-  /// A los 6 s: primero «Somos 100» (si toca; su revisión tiene timeout de 8 s y, sin red, no sale),
-  /// y solo cuando se cierra salen las novedades de la versión. Así nunca se encima una con la otra.
+  /// A los 6 s: primero «Tu año en Caudal» (si toca) y, al cerrarlo, la actualización disponible (si la
+  /// hay). Así nunca se encima uno con otro. «Somos 100» ya no sale.
   Future<void> _buscarVersion() async {
     await Future.delayed(const Duration(seconds: 6));
     final pendiente = buscarActualizacion().catchError((_) => null); // se busca en paralelo
     final ctx0 = _navegador.currentContext;
-    if (mounted && ctx0 != null && ctx0.mounted) await Presentacion100.revisar(ctx0);
+    final s0 = _s;
+    if (mounted && s0 != null && ctx0 != null && ctx0.mounted) {
+      await AnuncioAnio.revisar(ctx0, s0.coleccion, region: s0.ajustes.texto('region'));
+    }
     final n = await pendiente;
     final ctx = _navegador.currentContext;
     if (n != null && ctx != null && ctx.mounted) await mostrarActualizacion(ctx, n);

@@ -17,16 +17,46 @@ import 'subir_musica_comunidad.dart';
 /// título, artista, álbum opcional, aviso de derechos y barra de progreso.
 /// Se cierra con `true` si se subió.
 class SubirMusicaPagina extends StatefulWidget {
-  const SubirMusicaPagina({super.key});
+  const SubirMusicaPagina({super.key, this.audioInicial});
+
+  /// Un audio ya elegido (p. ej. un set grabado en los Platos): la pantalla abre con él puesto.
+  final AudioParaSubir? audioInicial;
 
   @override
   State<SubirMusicaPagina> createState() => _SubirMusicaPaginaState();
+}
+
+/// Un audio listo para subir: sus bytes, nombre de archivo, extensión (sin punto), duración en segundos
+/// y título y artista propuestos.
+class AudioParaSubir {
+  const AudioParaSubir({required this.bytes, required this.nombre, required this.extension,
+      this.duracion = 0, this.titulo = '', this.artista = ''});
+  final Uint8List bytes;
+  final String nombre;
+  final String extension;
+  final int duracion;
+  final String titulo;
+  final String artista;
 }
 
 class _SubirMusicaPaginaState extends State<SubirMusicaPagina> {
   final _titulo = TextEditingController();
   final _artista = TextEditingController();
   final _album = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    final a = widget.audioInicial;
+    if (a != null) {
+      _audio = a.bytes;
+      _nombreAudio = a.nombre;
+      _ext = a.extension;
+      _duracion = a.duracion;
+      _titulo.text = a.titulo;
+      _artista.text = a.artista;
+    }
+  }
 
   Uint8List? _audio;
   String _nombreAudio = '';

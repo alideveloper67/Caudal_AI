@@ -122,7 +122,7 @@ def palabra_fuerte(palabras):
 
 def _firma(ef):
     """Identidad del reparto en trozos: si no cambia, los índices siguen valiendo."""
-    return [(e["orig"], e["texto"], e["ms"], e["pausa"]) for e in ef]
+    return [(e["orig"], e["texto"], e["ms"], e["pausa"], tuple(e.get("palabras") or ())) for e in ef]
 
 
 def _peso_palabra(palabra):
@@ -569,11 +569,23 @@ class LetraCinetica(QWidget):
         return ef
 
     def _trozos_de(self, i, palabras, linea):
-        """Parte una línea en trozos que quepan en 4 filas y reparte su canto entre ellos."""
+        """Parte una línea en trozos que quepan en 4 filas y reparte su canto entre ellos (con el tiempo de cada
+        palabra, si la letra lo trae: palabras_letra.py)."""
         trozos = self._trozos_palabras(palabras)
         canto = linea.get("canto")
         canto = canto if (canto is not None and canto > 0) else CANTO_POR_DEFECTO
         inicio = int(linea["ms"])
+        reales = linea.get("palabras")
+        if reales and len(reales) == len(palabras):
+            salida, a = [], 0
+            for trozo in trozos:
+                propias = [int(x[0]) for x in reales[a:a + len(trozo)]]
+                fin = int(reales[a + len(trozo) - 1][1])
+                salida.append({"orig": i, "texto": " ".join(trozo), "ms": propias[0] if a else inicio,
+                               "canto": max(1, fin - (propias[0] if a else inicio)), "pausa": False,
+                               "palabras": propias})
+                a += len(trozo)
+            return salida
         if len(trozos) == 1:
             return [{"orig": i, "texto": " ".join(palabras), "ms": inicio, "canto": canto,
                      "pausa": False}]
@@ -736,7 +748,9 @@ class LetraCinetica(QWidget):
                 x += ancho + separacion
             y += asc + desc + tam * GAP_FILAS
         ms_palabras = []
-        if entrada["ms"] is not None:
+        if entrada.get("palabras") and len(entrada["palabras"]) == len(palabras):
+            ms_palabras = list(entrada["palabras"])           # cada palabra entra cuando se canta de verdad
+        elif entrada["ms"] is not None:
             ms_palabras = [ms for _, ms in repartir_palabras(entrada["texto"], entrada["ms"],
                                                              entrada["canto"])]
         return _Disposicion("palabras", items, ms_palabras, tam=tam)
@@ -1118,7 +1132,17 @@ class LetraCinetica(QWidget):
                 sig = con_ms[k + 1][1]["ms"] if k + 1 < len(con_ms) else None
                 canto = l.get("canto")
                 versos.append((i, texto, int(l["ms"]), canto if canto and canto > 0 else CANTO_POR_DEFECTO, sig))
-            self._montaje = epica.Montaje(self._epica, versos, repartir_palabras)
+            reales = {(int(l["ms"]), str(l.get("texto") or "").strip()): l["palabras"]
+                      for l in self._lineas if l.get("palabras") and l.get("ms") is not None}
+
+            def repartir(texto, inicio_ms, canto_ms=None):
+                """Como repartir_palabras, con el instante real de cada palabra cuando la letra lo trae."""
+                propias = reales.get((int(inicio_ms), str(texto or "").strip()))
+                ws = str(texto or "").split()
+                if propias and len(propias) == len(ws):
+                    return [(w, int(a)) for w, (a, _b) in zip(ws, propias)]
+                return repartir_palabras(texto, inicio_ms, canto_ms)
+            self._montaje = epica.Montaje(self._epica, versos, repartir)
         return self._montaje
 
     def _lienzo(self):

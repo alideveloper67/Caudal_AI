@@ -5,6 +5,7 @@
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import '../../nucleo/palabras_letra.dart' show finConPalabras, progresoConPalabras;
 import '../../reproduccion/reproductor.dart';
 import 'linea_karaoke.dart' show rellenoPorFila;
 
@@ -288,6 +289,8 @@ class AvanceKaraoke extends StatefulWidget {
     required this.r,
     required this.hacer,
     this.adelanto = 250,
+    this.texto = '',
+    this.palabras,
   });
 
   /// Milisegundos en que empieza y termina de cantarse.
@@ -295,6 +298,12 @@ class AvanceKaraoke extends StatefulWidget {
   final Reproductor r;
   final Widget Function(double progreso) hacer;
   final int adelanto;
+
+  /// El verso y el tiempo de cada palabra (ms de la canción), si la letra lo trae: avanza palabra a palabra.
+  final String texto;
+  final List<(int, int)>? palabras;
+
+  int get _fin => finConPalabras(fin, palabras);
 
   @override
   State<AvanceKaraoke> createState() => _AvanceKaraokeState();
@@ -316,7 +325,8 @@ class _AvanceKaraokeState extends State<AvanceKaraoke> with SingleTickerProvider
   @override
   void didUpdateWidget(covariant AvanceKaraoke old) {
     super.didUpdateWidget(old);
-    if (old.inicio != widget.inicio || old.fin != widget.fin || old.adelanto != widget.adelanto) {
+    if (old.inicio != widget.inicio || old.fin != widget.fin || old.adelanto != widget.adelanto ||
+        old.palabras != widget.palabras) {
       _c.stop();
       _c.value = 0;
       _sincronizar();
@@ -333,7 +343,7 @@ class _AvanceKaraokeState extends State<AvanceKaraoke> with SingleTickerProvider
 
   void _sincronizar() {
     if (!mounted) return;
-    final largo = (widget.fin - widget.inicio).clamp(1, 1 << 30);
+    final largo = (widget._fin - widget.inicio).clamp(1, 1 << 30);
     final f = ((widget.r.posicion.value.inMilliseconds + widget.adelanto - widget.inicio) / largo).clamp(0.0, 1.0);
     if (widget.r.estado != EstadoRepro.sonando) {
       _c.stop();
@@ -350,5 +360,6 @@ class _AvanceKaraokeState extends State<AvanceKaraoke> with SingleTickerProvider
 
   @override
   Widget build(BuildContext context) =>
-      RepaintBoundary(child: AnimatedBuilder(animation: _c, builder: (_, _) => widget.hacer(_c.value)));
+      RepaintBoundary(child: AnimatedBuilder(animation: _c, builder: (_, _) => widget.hacer(
+          progresoConPalabras(widget.texto, widget.palabras, widget.inicio, widget._fin, _c.value))));
 }

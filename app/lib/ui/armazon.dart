@@ -58,6 +58,7 @@ import 'paginas/lista_compartir.dart';
 import 'paginas/legal_pagina.dart';
 import 'plataforma.dart';
 import 'reproductor/animaciones.dart';
+import 'seleccion_barra.dart';
 import 'servicios.dart';
 import 'tema.dart';
 import '../coche/atajos_caudal.dart';
@@ -171,10 +172,9 @@ class _ArmazonState extends State<Armazon> {
       await _revisarTerminos();
       await _novedadesDeLaVersion();
       await _capsulasDelTiempo();
-      await _avisoPasesRegalo();
+      // «Ya puedes regalar códigos» ya no sale al abrir (02/12/2026): solo el año y el de donadores
       await _celebrarCumple();
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _avisoWebEnTelefono());
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
         final inicial = AccesoPagina.enlacePendiente ?? await _canal.invokeMethod<String>('inicial');
@@ -229,6 +229,7 @@ class _ArmazonState extends State<Armazon> {
 
   /// Una sola vez, a donadores y fundadores: ya pueden regalar códigos de prueba. Espera a que
   /// el servidor diga qué tipo de cuenta es; si no llega o se cierra la app, no se marca y sale otro día.
+  // ignore: unused_element (ya no sale al abrir; se deja por si se reactiva)
   Future<void> _avisoPasesRegalo() async {
     try {
       if (!await _esperarDonador() || !mounted) return;
@@ -274,6 +275,7 @@ class _ArmazonState extends State<Armazon> {
 
   /// En el navegador de un teléfono, YouTube pausa la música al bloquearlo: se avisa
   /// una vez de qué sí sigue sonando y se ofrece la app.
+  // ignore: unused_element (ya no sale al abrir; se deja por si se reactiva)
   Future<void> _avisoWebEnTelefono() async {
     if (!kIsWeb || !SesionMedios.esTelefono) return;
     final p = await SharedPreferences.getInstance();
@@ -428,6 +430,11 @@ class _ArmazonState extends State<Armazon> {
       canPop: false,
       onPopInvokedWithResult: (hecho, _) async {
         if (hecho) return;
+        // eligiendo canciones, «atrás» termina la selección antes de salir de la pantalla
+        if (Caudal.leer(context).seleccion.activa) {
+          Caudal.leer(context).seleccion.salir();
+          return;
+        }
         final nav = _navegadores[_pestana].currentState;
         if (nav != null && nav.canPop()) {
           nav.pop();
@@ -473,6 +480,8 @@ class _ArmazonState extends State<Armazon> {
               ]);
             },
           ),
+          // el modo selección: tapa el mini reproductor mientras se eligen canciones
+          const Positioned(left: 0, right: 0, bottom: 0, child: BarraSeleccion()),
         ]);
         // el navegador de un teléfono de lado: la barra de abajo se hace fina para dejar sitio
         final bajita = kIsWeb && medidas.maxHeight < 480;

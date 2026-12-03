@@ -65,7 +65,8 @@ void main() {
           File('$carpeta/anio_$i.png').writeAsBytesSync(bytes!.buffer.asUint8List());
         });
       }
-      await t.fling(find.byType(PageView), const Offset(-400, 0), 2000);
+      // la historia avanza con un toque a la derecha (antes era un PageView que se deslizaba)
+      await t.tapAt(const Offset(390 * 0.85, 844 * 0.15));
       await t.pump(const Duration(milliseconds: 700));
     }
   });

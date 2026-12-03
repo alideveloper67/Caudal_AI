@@ -16,8 +16,10 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
                            QPolygonF, QRadialGradient)
 
+from .. import traductor
 from ..karaoke_audio import Microfono, Puntaje
 from . import tipografia_letra
+from .letra_idiomas import elegir_capas
 from .componentes import a_la_vista
 from .epica.base import alfa, claro, lim, out_back, out_cubic, vivo
 from .escena.letra import repartir_palabras
@@ -233,7 +235,17 @@ class LienzoEscenario(LienzoKaraoke):
 
     def _clave_verso(self, k):
         a, b = self._colores_verso()
-        return (k, self.width(), self.height(), a.rgb(), b.rgb(), self.devicePixelRatioF() or 1.0)
+        return (k, self.width(), self.height(), a.rgb(), b.rgb(), self.devicePixelRatioF() or 1.0, self._principal(k))
+
+    def _capas_de(self, k):
+        if not (0 <= k < len(self.lineas)):
+            return "", []
+        return elegir_capas(self.lineas[k]["texto"], self.pronunciaciones[k] if k < len(self.pronunciaciones) else "",
+                            self.traducciones[k] if k < len(self.traducciones) else "", self.ctx.ajustes)
+
+    def _principal(self, k):
+        """Lo que se canta en grande: el verso (o su pronunciación o traducción si se apagó el original)."""
+        return self._capas_de(k)[0]
 
     def _verso(self, k):
         """El verso pintado; si aún no estaba (o estaba a medias), se termina ahora."""
@@ -281,7 +293,7 @@ class LienzoEscenario(LienzoKaraoke):
         """Pinta un verso en cuatro pasos (cada `yield`, un cuadro)."""
         a, b = self._colores_verso()
         dpr = self.devicePixelRatioF() or 1.0
-        texto = self.lineas[k]["texto"]
+        texto = self._principal(k)
         ancho = max(160.0, self.width() * 0.88)
         tam = self._tam_verso()
         while True:
@@ -299,6 +311,10 @@ class LienzoEscenario(LienzoKaraoke):
         v.h = math.ceil(paso * len(filas) + 2 * m)
         v.filas = len(filas)
         tiempos = repartir_palabras(texto, self.lineas[k]["ms"], self.lineas[k].get("canto"))
+        reales = self.lineas[k].get("palabras")
+        if reales and texto == self.lineas[k]["texto"] and len(reales) == len(tiempos):
+            # palabra a palabra de verdad: cada una se enciende cuando se canta
+            tiempos = [(w, a) for (w, _ms), (a, _b) in zip(tiempos, reales)]
         fin = self.lineas[k]["ms"] + (self.lineas[k].get("canto") or 1500)
         v.palabras = []
         ruta = QPainterPath()
@@ -392,7 +408,7 @@ class LienzoEscenario(LienzoKaraoke):
             u = lim(t / ENTRADA_S)
             s = self._cabe(k, alto)
             v = self._verso(k)
-            fin = cy + (v.h / 2.0 - v.margen * 0.5) * s + (self._tam_verso() * 0.62 if traduccion else 0.0)
+            fin = cy + (v.h / 2.0 - v.margen * 0.5) * s + self._tam_verso() * 0.62 * len(traduccion)
             y = cy + (1 - out_cubic(u)) * alto * 0.30
             self._poner_verso(p, k, y, s * (0.62 + 0.38 * out_back(u, 1.2)) * (1 + 0.012 * self._golpe), lim(u * 2.2),
                               self.ahora_ms() + self._adelanto(), traduccion)
@@ -419,11 +435,14 @@ class LienzoEscenario(LienzoKaraoke):
         return min(1.0, alto * 0.62 / max(1.0, v.h - v.margen))
 
     def _traduccion(self, k):
-        return self.traducciones[k] if 0 <= k < len(self.traducciones) else ""
+        """Lo que va bajo el verso: [(«pron»|«trad», texto)] (vacía si nada)."""
+        return self._capas_de(k)[1]
 
-    def _poner_verso(self, p, k, cy, escala, opacidad, ms, traduccion=""):
-        """`ms` None: entero encendido (el que se va)."""
+    def _poner_verso(self, p, k, cy, escala, opacidad, ms, traduccion=()):
+        """`ms` None: entero encendido (el que se va). `traduccion`: lo de debajo, [(«pron»|«trad», texto)]."""
         v = self._verso(k)
+        if ms is not None:
+            self._geo_verso = (k, cy, escala, v)            # para saber qué palabra se toca (modo aprender)
         dpr = v.apagado.devicePixelRatio()
         p.save()
         p.translate(self.width() / 2.0, cy)
@@ -460,17 +479,25 @@ class LienzoEscenario(LienzoKaraoke):
         if bola is not None:
             self._pintar_bola(p, v, *bola)
         p.restore()
-        if traduccion:
+        y = cy + v.h * escala / 2 - v.margen * 0.4
+        for tipo, texto in traduccion or ():
             f = QFont("Segoe UI")
             f.setPixelSize(int(max(16, self._tam_verso() * 0.28)))
             f.setWeight(QFont.DemiBold)
+            if tipo == "pron":                             # la pronunciación: cursiva y cálida
+                f.setItalic(True)
+                f.setWeight(QFont.Medium)
             p.setFont(f)
-            p.setPen(QColor(255, 255, 255, 205))
+            rect = QRectF(self.width() * 0.08, y, self.width() * 0.84, f.pixelSize() * 2.6)
+            usado = QFontMetricsF(f).boundingRect(rect, int(Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap), texto)
             p.setOpacity(opacidad)
-            y = cy + v.h * escala / 2 - v.margen * 0.4
-            p.drawText(QRectF(self.width() * 0.08, y, self.width() * 0.84, f.pixelSize() * 2.6),
-                       Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, traduccion)
+            # sombra suave: se lee sobre las luces y sobre cualquier carátula
+            p.setPen(QColor(0, 0, 0, 120))
+            p.drawText(rect.translated(0, 2), Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, texto)
+            p.setPen(QColor(255, 228, 178, 225) if tipo == "pron" else QColor(255, 255, 255, 205))
+            p.drawText(rect, Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, texto)
             p.setOpacity(1.0)
+            y += min(usado.height(), f.pixelSize() * 2.6) + f.pixelSize() * 0.25
 
     def _pintar_bola(self, p, v, r, antes, u):
         """La bola que salta de palabra en palabra."""
@@ -709,12 +736,39 @@ class LienzoEscenario(LienzoKaraoke):
 
     # ------------------------------------------------------------ ratón
 
+    def palabra_en(self, pos):
+        if not self.en_escenario():
+            return super().palabra_en(pos)
+        geo = getattr(self, "_geo_verso", None)
+        if geo is None or geo[0] != self._actual:
+            return None
+        k, cy, escala, v = geo
+        x = (pos.x() - self.width() / 2.0) / max(0.01, escala) + v.w / 2.0
+        y = (pos.y() - cy) / max(0.01, escala) + v.h / 2.0
+        palabras = self._principal(k).split()
+        for n, (r, _t0, _t1, fila) in enumerate(v.palabras):
+            if r.contains(QPointF(x, y)) and n < len(palabras):
+                limpia = traductor.limpiar_palabra(palabras[n])
+                if limpia:
+                    return k, fila, n, limpia, r.left(), r.right()
+        return None
+
     def mousePressEvent(self, e):
         if not self.en_escenario():
             super().mousePressEvent(e)
-        elif self._resultado:
+            return
+        if e.button() == Qt.LeftButton and self._aprendiendo():
+            w = self.palabra_en(e.position())
+            if w is not None:
+                self.abrir_palabra(w, e.globalPosition())
+                return
+        if self._resultado:
             self._resultado = None
             self.update()
+
+    def al_cambiar_idiomas(self):
+        self._olvidar_dibujos()
+        super().al_cambiar_idiomas()
 
     def wheelEvent(self, e):
         if not self.en_escenario():
@@ -723,3 +777,5 @@ class LienzoEscenario(LienzoKaraoke):
     def mouseMoveEvent(self, e):
         if not self.en_escenario():
             super().mouseMoveEvent(e)
+        elif self._aprendiendo():
+            self.setCursor(Qt.PointingHandCursor if self.palabra_en(e.position()) is not None else Qt.ArrowCursor)

@@ -185,7 +185,7 @@ void main() {
     lg.anotarSegundos(7200);
     lg.revisar();
     final d = lg.paraNube();
-    expect(d.keys.toSet(), {'p_contadores', 'p_dias', 'p_plataformas', 'p_desbloqueados', 'p_vitrina'});
+    expect(d.keys.toSet(), {'p_contadores', 'p_dias', 'p_plataformas', 'p_desbloqueados', 'p_vitrina', 'p_equipo', 'p_aporte'});
     expect(jsonEncode(d).contains('claves'), isFalse);
     final fecha = lg.desbloqueados['horas_1']!;
     lg.mezclar({

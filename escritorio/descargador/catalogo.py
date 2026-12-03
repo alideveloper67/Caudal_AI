@@ -1312,6 +1312,67 @@ def olvidar(objetivo):
             _cache_streams.pop(clave, None)
 
 
+_RE_EDAD = re.compile(r"confirm your age|age[- ]restrict|inappropriate for some users", re.I)
+_RE_BOT = re.compile(r"not a bot|sign in to confirm|http error 429|too many requests|"
+                     r"page needs to be reloaded|rate[- ]limit", re.I)
+_RE_RED = re.compile(r"timed out|timeout|connection|getaddrinfo|network|unable to download|"
+                     r"remote end closed|ssl|http error 5\d\d", re.I)
+# sin cuenta, el cliente de las gafas VR de YouTube sigue sirviendo cuando el normal pide sesión
+CLIENTES_RESPALDO = ("android_vr",)
+
+
+def tipo_error(texto):
+    """'edad' | 'bot' | 'no_disponible' | 'red' | 'otro'. Antes bastaba con que el error dijera
+    «age» (webpage, page, message...) para culpar a la cuenta de YouTube."""
+    t = str(texto or "")
+    if _RE_EDAD.search(t):
+        return "edad"
+    if _RE_BOT.search(t):
+        return "bot"
+    if re.search(r"unavailable|(video|content) (is )?not available|has been removed|private video", t, re.I):
+        return "no_disponible"
+    if _RE_RED.search(t):
+        return "red"
+    return "otro"
+
+
+def _extraer_con_respaldo(url, o):
+    """extract_info; si YouTube frena esta conexión o falla la red, lo vuelve a intentar solo
+    (una vez igual y luego con otro cliente) antes de molestar con un aviso."""
+    import yt_dlp
+    intentos = [dict(o)]
+    if "youtube.com/" in url or "youtu.be/" in url:
+        for cliente in CLIENTES_RESPALDO:
+            alt = dict(o)
+            alt["extractor_args"] = {"youtube": {"player_client": [cliente]}}
+            intentos.append(alt)
+    ultimo = None
+    for n, opciones in enumerate(intentos):
+        try:
+            with yt_dlp.YoutubeDL(opciones) as y:
+                return y.extract_info(url, download=False)
+        except Exception as e:  # noqa: BLE001 - se clasifica abajo
+            ultimo = e
+            if tipo_error(e) not in ("bot", "red") or n == len(intentos) - 1:
+                break
+            time.sleep(1.0)
+    texto = str(ultimo)
+    tipo = tipo_error(texto)
+    if tipo == "edad":
+        raise ErrorCatalogo("Este video tiene restricción de edad y YouTube solo lo muestra con "
+                            "sesión iniciada. En Ajustes › Tu cuenta de YouTube elige Firefox o un "
+                            "archivo de cookies (Chrome, Edge y Brave no dejan leer la suya).") from ultimo
+    if tipo == "bot":
+        raise ErrorCatalogo("YouTube frenó un rato las peticiones de esta conexión. Caudal ya "
+                            "probó otra vía sin éxito: espera unos minutos y vuelve a darle.") from ultimo
+    if tipo == "no_disponible":
+        raise ErrorCatalogo("Este contenido ya no está disponible.") from ultimo
+    if tipo == "red":
+        raise ErrorCatalogo("No se pudo conectar con YouTube. Revisa tu internet y vuelve a "
+                            "intentarlo.") from ultimo
+    raise ErrorCatalogo("No se pudo abrir: " + texto.replace("ERROR:", "").strip()[:200]) from ultimo
+
+
 _en_vuelo = {}            # lo que se está resolviendo ahora: quien pida lo mismo espera ese y no lo repite
 
 
@@ -1346,20 +1407,9 @@ def _resolver(objetivo, modo="audio", calidad="maxima", codec="auto", ajustes=No
         if guardado and time.time() - guardado[0] < vale:
             return guardado[1]
 
-    import yt_dlp
     o = _opciones_ytdlp(ajustes)
     o["format"] = selector_audio(calidad) if modo == "audio" else selector_video(calidad, codec)
-    try:
-        with yt_dlp.YoutubeDL(o) as y:
-            info = y.extract_info(url, download=False)
-    except Exception as e:
-        texto = str(e)
-        if "Sign in" in texto or "age" in texto.lower():
-            raise ErrorCatalogo("YouTube pide iniciar sesión para este contenido. "
-                                "Actívalo en Ajustes → Cuenta de YouTube.") from e
-        if "unavailable" in texto.lower():
-            raise ErrorCatalogo("Este contenido ya no está disponible.") from e
-        raise ErrorCatalogo("No se pudo abrir: " + texto.replace("ERROR:", "").strip()[:200]) from e
+    info = _extraer_con_respaldo(url, o)
 
     if info.get("_type") == "playlist":
         entradas = [e for e in info.get("entries") or [] if e]

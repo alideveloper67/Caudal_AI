@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../nucleo/mezcla_dj.dart';
+import '../dj_en_vivo_boton.dart';
 import '../servicios.dart';
 import '../tema.dart';
 
@@ -93,6 +94,9 @@ Future<void> mostrarMezclaDj(BuildContext context, {VoidCallback? alAbrirMezclad
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Mezcla DJ', style: estiloTituloSeccion),
               const SizedBox(height: 6),
+              // la cola entera como un set, al compás (manda sobre la Mezcla DJ de abajo mientras esté encendido)
+              const DjEnVivoCola(),
+              const SizedBox(height: 4),
               MezclaDjControles(alAbrirMezclador: alAbrirMezclador == null
                   ? null
                   : () {

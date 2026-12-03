@@ -911,6 +911,40 @@ QDialog {{
 QMessageBox {{
     background: {C['panel']};
 }}
+/* listas con casillas (p. ej. «Añadir canciones» del mezclador): sin esto salían en blanco con letra blanca */
+QListWidget {{
+    background: {C['superficie']};
+    color: {C['texto']};
+    border: 1px solid {C['borde']};
+    border-radius: 10px;
+    padding: 4px;
+    outline: none;
+}}
+QListWidget::item {{
+    padding: 6px 8px;
+    border-radius: 6px;
+}}
+QListWidget::item:hover {{
+    background: {C['hover']};
+}}
+QListWidget::item:selected {{
+    background: {C['superficie3']};
+    color: {C['texto']};
+}}
+QListWidget::item:disabled {{
+    color: {C['texto3']};
+}}
+QListWidget::indicator {{
+    width: 16px;
+    height: 16px;
+    border: 2px solid {C['texto3']};
+    border-radius: 4px;
+    background: transparent;
+}}
+QListWidget::indicator:checked {{
+    background: {C['acento']};
+    border-color: {C['acento']};
+}}
 QSlider::groove:horizontal {{
     height: 4px;
     background: {C['superficie3']};

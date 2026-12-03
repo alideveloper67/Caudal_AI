@@ -143,7 +143,7 @@ class _Sonando extends StatelessWidget {
             ]),
           if (idArtista.isNotEmpty) _Artista(key: ValueKey(idArtista), id: idArtista),
           if (siguiente != null)
-            _Tarjeta('Siguiente en la cola', [FilaPista(pista: siguiente, alPulsar: () => r.siguiente())], lados: 0),
+            _Tarjeta('Siguiente en la cola', [FilaPista(pista: siguiente, alPulsar: () => r.siguiente(), seleccionable: false)], lados: 0),
         ]);
         if (!youtube) return lista;
         // el video de YouTube va fijo: si se desplazara con la lista taparía lo de arriba

@@ -23,6 +23,7 @@ import '../../nucleo/premium_letras.dart';
 import '../../nucleo/ritmo.dart';
 import '../../nucleo/ritmo_fondo.dart';
 import '../../nucleo/letras_cache.dart';
+import '../../nucleo/palabras_letra.dart' show absolutas, palabrasDeLetra;
 import '../../nucleo/pantalla.dart';
 import '../../nucleo/traductor.dart';
 import '../../reproduccion/frenos.dart';
@@ -47,6 +48,7 @@ import '../reproductor/paleta_portada.dart';
 import '../reproductor/personalizar_hoja.dart';
 import '../reproductor/letra_aspecto.dart';
 import '../reproductor/letra_correccion.dart';
+import '../reproductor/letra_idiomas.dart';
 import '../reproductor/selector_letra.dart';
 import '../reproductor/portada_deslizable.dart';
 import '../reproductor/tarjetas_compartir.dart';
@@ -56,6 +58,7 @@ import '../servicios.dart';
 import '../cast_boton.dart';
 import '../tema.dart';
 import 'compartir_letra.dart';
+import 'ensayo_pagina.dart';
 import 'karaoke_pagina.dart';
 import 'mezclador_ajustes.dart';
 import 'mezclador_pagina.dart';
@@ -583,6 +586,10 @@ class _ReproductorPaginaState extends State<ReproductorPagina> with SingleTicker
                                       Navigator.of(context, rootNavigator: true).maybePop();
                                       s.abrirEnPestana?.call(const MezcladorPagina());
                                     })),
+                            // modo ensayo: tempo, tono, bucle A–B y bajo (ensayo_pagina.dart); sin mpv no hay bucle ni tono
+                            if (!kIsWeb)
+                              _Accion(icono: Icons.school_rounded, texto: 'Ensayo',
+                                  alPulsar: () => EnsayoPagina.abrir(context)),
                             if (Jugador.esWeb && SesionMedios.esTelefono)
                               _Accion(icono: Icons.phonelink_lock_rounded, texto: 'Segundo plano',
                                   alPulsar: () => mostrarSegundoPlano(context, p)),
@@ -1500,6 +1507,11 @@ class _VistaLetraState extends State<_VistaLetra> {
   List<String> _trad = const [];
   String _pedida = '';
 
+  /// Pronunciación de cada línea en letras latinas ('' si no hace falta) y el tiempo de cada palabra.
+  List<String> _pron = const [];
+  String _pedidaPron = '';
+  late List<List<(int, int)>?>? _pal = palabrasDeLetra(widget.letra);
+
   List<String> get _textos => _ls.isNotEmpty
       ? [for (final l in _ls) l.$2]
       : '${widget.letra['texto'] ?? ''}'.split('\n');
@@ -1519,6 +1531,8 @@ class _VistaLetraState extends State<_VistaLetra> {
 
   void _traducirSiToca() {
     if (!mounted) return;
+    _pronunciarSiToca();
+    setState(() {}); // las capas (original, pronunciación) y el modo aprender se ven al momento
     final quiere = _ajustes?.sino('traducir_letra') ?? false;
     if (!quiere) {
       if (_trad.isNotEmpty) setState(() => _trad = const []);
@@ -1534,21 +1548,37 @@ class _VistaLetraState extends State<_VistaLetra> {
     });
   }
 
+  /// La pronunciación (si está encendida): el coreano y el cirílico salen al momento, sin red.
+  void _pronunciarSiToca() {
+    final a = _ajustes;
+    if (a == null || !a.sino(ajPronunciacion)) {
+      _pron = const [];
+      _pedidaPron = '';
+      return;
+    }
+    final clave = '${widget.clave}|${_ls.length}|${'${widget.letra['texto'] ?? ''}'.length}';
+    if (clave == _pedidaPron) return;
+    _pedidaPron = clave;
+    Traductor.pronunciar(clave, _textos).then((p) {
+      if (!mounted || _pedidaPron != clave) return;
+      setState(() => _pron = p);
+    });
+  }
+
   String _traduccionDe(int i) => i < _trad.length ? _trad[i] : '';
 
-  /// La traduccion bajo la linea, mas pequena y del mismo tono.
-  Widget _conTraduccion(Widget linea, int i, Color color) {
-    final t = _traduccionDe(i);
-    if (t.isEmpty) return linea;
+  /// Lo que va en grande y lo que va debajo del verso [i] según las capas elegidas.
+  (String, List<(String, String)>) _capas(int i, String texto) => _ajustes == null
+      ? (texto, [if (_traduccionDe(i).isNotEmpty) ('trad', _traduccionDe(i))])
+      : elegirCapas(texto, i < _pron.length ? _pron[i] : '', _traduccionDe(i), _ajustes!);
+
+  /// La pronunciación y la traducción bajo la linea, mas pequenas y del mismo tono.
+  Widget _conTraduccion(Widget linea, List<(String, String)> debajo, Color color) {
+    if (debajo.isEmpty) return linea;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       linea,
       const SizedBox(height: 2),
-      AnimatedDefaultTextStyle(
-        duration: const Duration(milliseconds: 260),
-        style: TextStyle(fontSize: widget.compacta ? 14 : 17, fontWeight: FontWeight.w600, height: 1.25,
-            color: color.withValues(alpha: color.a * 0.78)),
-        child: Text(t),
-      ),
+      DebajoDelVerso(capas: debajo, color: color, tamano: widget.compacta ? 14 : 17),
     ]);
   }
 
@@ -1557,9 +1587,11 @@ class _VistaLetraState extends State<_VistaLetra> {
     super.didUpdateWidget(old);
     if (!identical(old.letra, widget.letra)) {
       _ls = _lineas(widget.letra);
+      _pal = palabrasDeLetra(widget.letra);
       _llaves = List.generate(_ls.length, (_) => GlobalKey());
       _actual = -1;
       _trad = const [];
+      _pron = const [];
       _traducirSiToca();
     }
   }
@@ -1614,7 +1646,8 @@ class _VistaLetraState extends State<_VistaLetra> {
   Widget _construir(BuildContext context, LetraAspecto aspecto) {
     if (_ls.isEmpty) {
       final estilo = TextStyle(fontSize: widget.compacta ? 18 : 22, fontWeight: FontWeight.w800, height: 1.5);
-      if (_trad.isEmpty) {
+      final aprender = _ajustes?.sino(ajAprender) ?? false;
+      if (_trad.isEmpty && _pron.isEmpty && !aprender) {
         return SingleChildScrollView(
             child: TextoLetraPlano(aspecto: aspecto, texto: '${widget.letra['texto'] ?? ''}', estilo: estilo));
       }
@@ -1622,11 +1655,20 @@ class _VistaLetraState extends State<_VistaLetra> {
       return SingleChildScrollView(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           for (var i = 0; i < textos.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: _conTraduccion(
-                  TextoLetraPlano(aspecto: aspecto, texto: textos[i], estilo: estilo), i, Colors.white),
-            ),
+            Builder(builder: (context) {
+              final (principal, debajo) = _capas(i, textos[i]);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: _conTraduccion(
+                    ToqueDePalabra(
+                      texto: principal,
+                      estilo: aspecto.conFuente(estilo),
+                      child: TextoLetraPlano(aspecto: aspecto, texto: principal, estilo: estilo),
+                    ),
+                    debajo,
+                    Colors.white),
+              );
+            }),
         ]),
       );
     }
@@ -1641,7 +1683,9 @@ class _VistaLetraState extends State<_VistaLetra> {
         itemCount: _ls.length,
         itemBuilder: (_, i) {
           final estado = i == _actual ? 0 : (i < _actual ? -1 : 1);
-          final texto = _ls[i].$2.trim().isEmpty ? '♪' : _ls[i].$2;
+          final original = _ls[i].$2.trim().isEmpty ? '♪' : _ls[i].$2;
+          // lo grande: el verso (o su pronunciación o traducción si se apagó el original); debajo, lo demás
+          final (texto, debajo) = original == '♪' ? (original, const <(String, String)>[]) : _capas(i, original);
           final estilo = TextStyle(
             fontSize: widget.compacta ? 20 : 26,
             fontWeight: FontWeight.w800,
@@ -1655,12 +1699,19 @@ class _VistaLetraState extends State<_VistaLetra> {
             final inicio = _ls[i].$1;
             final siguiente = i + 1 < _ls.length ? _ls[i + 1].$1 : inicio + 5000;
             final fin = inicio + (siguiente - inicio).clamp(600, 1500 + texto.length * 85);
+            // palabra a palabra si la letra trae el tiempo de cada una (y se ve el original)
+            final rel = texto == original && _pal != null && i < _pal!.length ? _pal![i] : null;
             linea = LineaLetraActiva(aspecto: aspecto, texto: texto, estilo: estilo, inicio: inicio, fin: fin,
-                r: _r!, porVenir: _porVenir, acento: widget.acento, adelanto: 250 + _desfaseDe(widget.clave));
+                r: _r!, porVenir: _porVenir, acento: widget.acento, adelanto: 250 + _desfaseDe(widget.clave),
+                palabras: rel == null ? null : absolutas(inicio, rel));
           } else {
             // el color de cada estado (cantada / por venir / activa) se anima como antes, 260 ms
             linea = LineaLetra(aspecto: aspecto, texto: texto, estilo: estilo, activa: estado == 0,
                 acento: widget.acento);
+          }
+          if (texto != '♪') {
+            // modo aprender: tocar una palabra enseña qué significa (y no salta la canción)
+            linea = ToqueDePalabra(texto: texto, estilo: aspecto.conFuente(estilo), child: linea);
           }
           return GestureDetector(
             key: _llaves[i],
@@ -1676,7 +1727,7 @@ class _VistaLetraState extends State<_VistaLetra> {
                 child: AnimatedOpacity(
                   opacity: estado == 0 ? 1 : (estado < 0 ? 0.72 : 1),
                   duration: const Duration(milliseconds: 320),
-                  child: _conTraduccion(linea, i, estilo.color ?? Colors.white),
+                  child: _conTraduccion(linea, debajo, estilo.color ?? Colors.white),
                 ),
               ),
             ),
@@ -1785,7 +1836,8 @@ class _BuscarLetra extends StatelessWidget {
       );
 }
 
-/// Enciende o apaga la traduccion bajo la letra (se recuerda).
+/// Enciende o apaga la traduccion bajo la letra (se recuerda). Su flechita abre lo demás: la pronunciación,
+/// el modo aprender y «Mis palabras» (letra_idiomas.dart).
 class BotonTraducir extends StatelessWidget {
   const BotonTraducir({super.key, this.compacto = false});
   final bool compacto;
@@ -1797,27 +1849,48 @@ class BotonTraducir extends StatelessWidget {
       listenable: a,
       builder: (context, _) {
         final on = a.sino('traducir_letra');
-        return Tooltip(
-          message: on ? 'Quitar la traducción' : 'Traducir la letra',
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => a.poner('traducir_letra', !on),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              padding: EdgeInsets.symmetric(horizontal: compacto ? 8 : 12, vertical: compacto ? 4 : 6),
-              decoration: BoxDecoration(
-                color: on ? Colors.white : Colors.white.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.translate_rounded, size: compacto ? 15 : 18,
-                    color: on ? const Color(0xFF06070A) : Colors.white),
-                const SizedBox(width: 5),
-                Text('Traducir', style: TextStyle(fontSize: compacto ? 12 : 14, fontWeight: FontWeight.w800,
-                    color: on ? const Color(0xFF06070A) : Colors.white)),
-              ]),
-            ),
+        final tinta = on ? const Color(0xFF06070A) : Colors.white;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          decoration: BoxDecoration(
+            color: on ? Colors.white : Colors.white.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(20),
           ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Tooltip(
+              message: on ? 'Quitar la traducción' : 'Traducir la letra',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => ponerCapa(a, ajTraduccion, !on),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(compacto ? 8 : 12, compacto ? 4 : 6, compacto ? 4 : 6, compacto ? 4 : 6),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.translate_rounded, size: compacto ? 15 : 18, color: tinta),
+                    const SizedBox(width: 5),
+                    Text('Traducir', style: TextStyle(fontSize: compacto ? 12 : 14, fontWeight: FontWeight.w800,
+                        color: tinta)),
+                  ]),
+                ),
+              ),
+            ),
+            Container(width: 1, height: compacto ? 14 : 18, color: tinta.withValues(alpha: 0.25)),
+            Semantics(
+              button: true,
+              label: 'Pronunciación, modo aprender y mis palabras',
+              excludeSemantics: true,
+              child: Tooltip(
+                message: 'Pronunciación, modo aprender y tus palabras',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => mostrarIdiomasLetra(context),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(compacto ? 3 : 4, compacto ? 4 : 6, compacto ? 6 : 8, compacto ? 4 : 6),
+                    child: Icon(Icons.expand_more_rounded, size: compacto ? 16 : 20, color: tinta),
+                  ),
+                ),
+              ),
+            ),
+          ]),
         );
       },
     );

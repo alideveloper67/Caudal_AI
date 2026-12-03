@@ -63,6 +63,19 @@ class PaginaBiblioteca(Pagina):
         codigo.setToolTip("Unirte a una lista que te compartieron")
         codigo.clicked.connect(lambda: ctx.tengo_un_codigo())
         acciones.agregar(codigo)
+        for icono, texto, ayuda, fn in (
+                ("estrella", "Lista inteligente", "Una lista que se arma sola con reglas (tempo, género, me gusta...)",
+                 self._nueva_inteligente),
+                ("musica", "Canciones repetidas", "Encuentra las que suenan igual aunque tengan otro nombre",
+                 lambda: ctx.navegar({"pagina": "duplicados"})),
+                ("editar", "Arreglar etiquetas", "Título, artista, álbum y carátula de lo descargado con MusicBrainz",
+                 lambda: ctx.navegar({"pagina": "etiquetas"}))):
+            b = QPushButton("  " + texto)
+            b.setObjectName("contorno")
+            b.setIcon(iconos.icono(icono, 15, C["texto"]))
+            b.setToolTip(ayuda)
+            b.clicked.connect(fn)
+            acciones.agregar(b)
         self.cuerpo.addWidget(acciones)
         chips = FilaDesplazable()
         self.chips = {}
@@ -85,6 +98,10 @@ class PaginaBiblioteca(Pagina):
             s.connect(self._pintar)
         self._pintar()
         self._traer_compartidas()
+
+    def _nueva_inteligente(self):
+        from .lista_inteligente import crear
+        crear(self.ctx, self)
 
     def _filtrar(self, clave):
         self.filtro = clave
@@ -155,6 +172,12 @@ class PaginaBiblioteca(Pagina):
                                         + (" • Compartida" if l.get("uuid") in mias_comp else ""),
                            "miniatura": portadas[0] if portadas else ""})
             el += col.guardados("lista")
+            from ... import listas_inteligentes as LI
+            for d in LI.todas(col):
+                n = len(d.get("reglas") or [])
+                el.append({"tipo": "lista_inteligente", "id": d["id"], "titulo": d["nombre"],
+                           "subtitulo": f"Lista inteligente • {n} {'regla' if n == 1 else 'reglas'}",
+                           "miniatura": ""})
         if f in ("todo", "albumes"):
             el += col.guardados("album")
         if f in ("todo", "artistas"):

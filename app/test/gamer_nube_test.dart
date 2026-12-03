@@ -95,7 +95,7 @@ void main() {
     expect(g.nivelTotal, nivelDeXp(220));
   });
 
-  test('las filas del propio dispositivo y las rotas se ignoran', () async {
+  test('las filas rotas se ignoran; la propia no suma a la nube pero recupera lo perdido aquí', () async {
     final s = SesionFalsa(uid, filas: [
       {'dispositivo': 'este-equipo', 'xp': 999, 'minutos': 999, 'dias': ['2026-11-20']},
       {'dispositivo': 'otro', 'xp': 'mucho', 'minutos': 1, 'dias': <String>[]},
@@ -109,7 +109,27 @@ void main() {
     expect(g.nubeXp, 30);
     expect(g.nubeMinutos, 4);
     expect(g.nubeDias, {'2026-11-19'});
-    expect(g.xpTotal, 40);
+    expect(g.progreso.xp, 999, reason: 'la nube sabía más de este teléfono: se recupera');
+    expect(g.xpTotal, 1029);
+  });
+
+  test('el nivel no baja al abrir la app ni con una respuesta vacía', () async {
+    final s = SesionFalsa(uid, filas: [
+      {'dispositivo': 'pc', 'xp': 500, 'minutos': 300, 'dias': ['2026-11-19']},
+    ]);
+    await crear(progreso: ProgresoGamer(xp: 100), sesion: s);
+    await g.sincronizar();
+    expect(g.xpTotal, 600);
+    await Future<void>.delayed(Duration.zero);
+    // la app se vuelve a abrir sin red: lo de la PC sigue ahí, sin esperar a la nube
+    final otra = SesionFalsa(uid, filas: []);
+    final g2 = ModoGamerControl(
+        ajustes: await Ajustes.cargar('t'), aplicarSonido: () async {}, lanzar: (p, c) async {},
+        sesion: otra, reloj: () => ahora);
+    addTearDown(g2.dispose);
+    expect(g2.xpTotal, 600);
+    await g2.sincronizar(); // la nube responde vacío (o a medias)
+    expect(g2.xpTotal, 600);
   });
 
   test('rachaTotal une los días de dos equipos: hoy, ayer y anteayer = 3', () async {

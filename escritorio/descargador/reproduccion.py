@@ -540,6 +540,7 @@ class Motor(QObject):
         self.fuente = None
 
     def pausar(self, si=True):
+        self._anclar()                     # al reanudar, el reloj cuenta desde ahora (no desde el último aviso)
         self._pausado = bool(si)
 
         def hacer(m):
@@ -563,13 +564,20 @@ class Motor(QObject):
                 self._salto_hecho = num
         self.orden(saltar, "buscar")
 
-    def posicion_actual(self):
-        """Dónde va ahora mismo: lo último que dijo mpv más lo que pasó desde entonces."""
+    def posicion_actual(self, tope=0.5):
+        """Dónde va ahora mismo: lo último que dijo mpv más lo que pasó desde entonces (como mucho
+        `tope` segundos: si mpv calla más, algo lo frena; el DJ, que necesita la cuenta seguida, pide más)."""
         p = self._pos
         if p is None:
             return 0.0
-        pasado = 0.0 if self._pausado else min(0.5, max(0.0, time.monotonic() - p[1]))
+        pasado = 0.0 if self._pausado else min(tope, max(0.0, time.monotonic() - p[1]))
         return p[0] + pasado * self._vel
+
+    def _anclar(self, tope=0.5):
+        """Fija lo calculado como último aviso (antes de cambiar la pausa o la velocidad): así la cuenta
+        siguiente usa la velocidad nueva solo desde ahora."""
+        if self._pos is not None:
+            self._pos = (self.posicion_actual(tope=tope), time.monotonic())
 
     def duracion_actual(self):
         return float(self._dur or 0.0)
@@ -578,6 +586,8 @@ class Motor(QObject):
         self._poner("volume", max(0.0, min(100.0, float(v))), "volumen")
 
     def fijar_velocidad(self, v):
+        if abs(float(v) - self._vel) > 1e-9:
+            self._anclar(tope=2.0)
         self._vel = float(v)
         self._poner("speed", float(v), "velocidad")
 
@@ -585,10 +595,34 @@ class Motor(QObject):
         self._af_base = af or ""
         self._poner_cadena()
 
+    def comando_filtro(self, etiqueta, comando, valor, objetivo):
+        """`af-command`: cambia al momento un filtro con etiqueta (sin rehacer la cadena). Las órdenes
+        repetidas al mismo filtro se juntan: solo va la última."""
+        def hacer(m):
+            m.command("af-command", etiqueta, comando, str(valor), objetivo)
+        self.orden(hacer, f"afc:{etiqueta}:{objetivo}:{comando}")
+
+    @property
+    def velocidad(self):
+        return float(self._vel)
+
+    def pts_audio(self):
+        """El segundo que suena AHORA MISMO por el altavoz: mpv lo calcula al pedirlo, descontando lo que
+        aún está en camino (exacto al milisegundo; `time-pos` en cambio llega a saltos y con retraso).
+        Puede esperar a mpv un momento: no llamarlo desde la interfaz (lo usa el hilo del DJ)."""
+        if self._cerrado or self._cargando:
+            return None
+        try:
+            v = self.mpv._get_property("audio-pts")
+        except Exception:  # noqa: BLE001 - sin audio todavía, cerrando...
+            return None
+        return float(v) if isinstance(v, (int, float)) else None
+
     # El visualizador mide el nivel del audio con un filtro de medición (astats, sin tocar el sonido)
     # que se añade al final de la cadena solo mientras el visualizador está abierto.
     MEDIDOR = ("@vis:lavfi=[astats=metadata=1:reset=1:length=0.05:measure_perchannel=none:"
                "measure_overall=RMS_level+Peak_level]")
+    OPCIONALES = ("@djr:",)                # entradas de la cadena que se pueden quitar si mpv las rechaza
 
     def _poner_cadena(self):
         base = self._af_base
@@ -601,10 +635,14 @@ class Motor(QObject):
                 m.af = af
             except Exception:
                 self._espectro = False
-                try:
-                    m.af = base
-                except Exception:
-                    m.af = ""
+                # el estirador del DJ es opcional (si este mpv no lo trae, mpv estira con el suyo)
+                sin_opcional = ",".join(p for p in base.split(",") if not p.startswith(self.OPCIONALES))
+                for intento in (base, sin_opcional, ""):
+                    try:
+                        m.af = intento
+                        break
+                    except Exception:  # noqa: BLE001
+                        continue
         self.orden(hacer, "filtros")
 
     def fijar_espectro(self, si):
@@ -801,6 +839,10 @@ class Reproductor(QObject):
         self._pasos_fundido = QTimer(self)
         self._pasos_fundido.setInterval(50)
         self._pasos_fundido.timeout.connect(self._paso_fundido)
+        # transiciones finas (a golpe, con las rejillas del análisis) y DJ en vivo: dj_vivo.py
+        from .dj_vivo import DjFino
+        self.dj = DjFino(self)
+        self.dj.aviso.connect(self.aviso)
 
         if self.disponible:
             try:
@@ -962,6 +1004,40 @@ class Reproductor(QObject):
         self._karaoke = nuevo
         self.aplicar_sonido()
 
+    # ---- Modo ensayo (ensayo_audio.py / ui/ensayo.py): un tramo de filtros propio, con etiqueta «@ensayo» para
+    # cambiarlo al momento con af-command, y, si la canción ya está separada, su FLAC de partes en lugar de la
+    # fuente normal. Solo para ESA pista: la siguiente de la cola suena como siempre.
+    def fijar_ensayo(self, pista=None, af="", af_partes="", archivo=None, recargar=False, aplicar=True):
+        """`af`: filtros con la fuente normal; `af_partes`: con `archivo` (las partes separadas, solo en modo
+        audio). `pista=None` lo quita. `recargar`: vuelve a abrir la canción en el mismo segundo (al pasar de la
+        fuente normal a las partes o al revés). `aplicar=False` solo lo recuerda (tras un af-command)."""
+        antes = getattr(self, "_ensayo", None)
+        self._ensayo = {"pista": pista, "af": af or "", "af_partes": af_partes or "",
+                        "archivo": archivo} if pista is not None else None
+        if recargar and self.actual is not None and self.estado != "parado":
+            m = self.motor_actual()
+            pausado = bool(m.en_pausa()) if m is not None else False
+            pos = m.posicion_actual() if m is not None and m.posicion_actual() else self._posicion
+            self._cargar(self.actual, inicio=max(0.0, float(pos)), pausado=pausado, mismo=True)
+        elif aplicar and (antes or self._ensayo):
+            self.aplicar_sonido()
+
+    def _archivo_ensayo(self, pista):
+        e = getattr(self, "_ensayo", None)
+        if e and pista is not None and e["pista"] is pista and e["archivo"] and self.modo == "audio" \
+                and os.path.exists(e["archivo"]):
+            return e["archivo"]
+        return None
+
+    def _con_ensayo(self, pista, cadena):
+        e = getattr(self, "_ensayo", None)
+        if not e or pista is None or e["pista"] is not pista:
+            return cadena
+        tramo = e["af_partes"] if self._archivo_ensayo(pista) else e["af"]
+        if not tramo:
+            return cadena
+        return f"{tramo},{cadena}" if cadena else tramo
+
     def cadena_filtros(self, pista=None, extra=(), fuente=None):
         """Los filtros de sonido de una canción: preamplificador/margen, ecualizador (el normal o el
         avanzado), `extra` (el de 3 bandas del Mezclador), modo noche, envolvente y, al final, el
@@ -990,9 +1066,9 @@ class Reproductor(QObject):
             partes.append("stereowiden=delay=20:feedback=0.25:crossfeed=0.25:drymix=0.85")
         if nivel or self.ajustes["modo_noche"] or self.ajustes["sonido_envolvente"] or total > 0:
             partes += sonoridad.partes_limitador()
-        if not partes:
-            return ""
-        return "lavfi=[" + ",".join(partes) + "]"
+        cadena = "lavfi=[" + ",".join(partes) + "]" if partes else ""
+        # por la clase (no por self): hay quien toma prestado este método en un objeto sin el modo ensayo
+        return Reproductor._con_ensayo(self, pista, cadena)
 
     def _medir_sonoridad(self, fuente, pista):
         """Mide la canción en segundo plano (una sola vez: queda guardado) para darle su ganancia."""
@@ -1015,7 +1091,7 @@ class Reproductor(QObject):
             if self._fundido is None and self.modo == "audio":
                 m = self.motor_actual()
                 if m is not None:
-                    self._poner_af(m, self.cadena_para(self.actual))
+                    self._poner_af(m, self._af_de_motor(m) or self.cadena_para(self.actual))
             elif self.modo == "video":
                 self.aplicar_sonido()
 
@@ -1025,21 +1101,39 @@ class Reproductor(QObject):
     def aplicar_sonido(self):
         actual = self.motor_actual()
         for m in self._todos():
-            if self._fundido is None and m is actual and self.actual is not None:
+            fino = self._af_de_motor(m)          # el DJ lleva este motor: su cadena con las ganancias puestas
+            if fino:
+                af = fino
+            elif self._fundido is None and m is actual and self.actual is not None:
                 af = self.cadena_para(self.actual) if self.modo == "audio" \
                     else self.cadena_filtros(self.actual)
             else:
                 af = self.cadena_filtros(fuente=m.fuente)
             m.fijar_filtros(af)
             self._af[id(m)] = af
-            m.fijar_velocidad(self.velocidad)
+            m.fijar_velocidad(self._velocidad_de_motor(m))
         self._aplicar_volumen()
+
+    def _af_de_motor(self, m):
+        dj = getattr(self, "dj", None)
+        return dj.af_de(m) if dj is not None else None
+
+    def _velocidad_de_motor(self, m):
+        """La del usuario, salvo el motor que el DJ lleva a otro tempo (mezcla o vuelta a su tempo)."""
+        dj = getattr(self, "dj", None)
+        v = dj.velocidad_de(m, self.velocidad) if dj is not None else None
+        return self.velocidad if v is None else v
 
     def _vol(self):
         """Volumen que de verdad llega a mpv (el temporizador lo va bajando)."""
         return self.volumen * self._factor_suave
 
     def _aplicar_volumen(self):
+        if self._fundido and self._fundido.get("fino"):
+            # mezcla fina: los faders están en los filtros; las dos van al volumen del usuario
+            for m in (self._fundido["saliente"], self._fundido["entrante"]):
+                m.fijar_volumen(self._vol())
+            return
         if self._fundido:
             return
         actual = self.motor_actual()
@@ -1065,7 +1159,7 @@ class Reproductor(QObject):
     def fijar_velocidad(self, v, guardar=True):
         self.velocidad = max(0.25, min(3.0, float(v)))
         for m in self._todos():
-            m.fijar_velocidad(self.velocidad)
+            m.fijar_velocidad(self._velocidad_de_motor(m))
         if guardar:
             self.ajustes["velocidad"] = self.velocidad
             self.ajustes.guardar()
@@ -1392,7 +1486,9 @@ class Reproductor(QObject):
             return
         if self.cast.activo:
             return self.cast.alternar()
-        m.pausar(not m.en_pausa())
+        si = not m.en_pausa()
+        m.pausar(si)
+        self.dj.pausa(si)
 
     def pausar(self):
         if self.cast.activo:
@@ -1400,6 +1496,7 @@ class Reproductor(QObject):
         m = self.motor_actual()
         if m:
             m.pausar(True)
+            self.dj.pausa(True)          # en plena mezcla se pausan las dos
 
     def reanudar(self):
         if self.cast.activo and self.actual and self.estado != "parado":
@@ -1410,6 +1507,7 @@ class Reproductor(QObject):
                 self._cargar(self.actual, inicio=self._posicion)
             else:
                 m.pausar(False)
+                self.dj.pausa(False)
 
     def detener(self):
         if self.cast.activo:
@@ -1425,6 +1523,7 @@ class Reproductor(QObject):
             return self.cast.ir_a(segundos)
         if self._traspaso:
             self._terminar_traspaso(True)
+        self.dj.al_buscar()              # mover la barra deja la mezcla preparada (o en marcha)
         m = self.motor_actual()
         if m:
             m.buscar(segundos)
@@ -1664,6 +1763,7 @@ class Reproductor(QObject):
                 copia = self.coleccion.copia_local(pista["video_id"], querer_video)
                 if copia:
                     local = copia[0]
+        local = self._archivo_ensayo(pista) or local      # Modo ensayo: sus partes separadas (ver fijar_ensayo)
 
         if local:
             fuente = {"archivo": local, "titulo": self._titulo_medio(pista),
@@ -1997,7 +2097,7 @@ class Reproductor(QObject):
             self._reintentos = 0
         # saltar lo que no es musica
         dj = self.ajustes["transicion_dj"] and self.modo == "audio"
-        for ini, fin, cat in self._segmentos:
+        for ini, fin, cat in ([] if self.dj.en_mezcla() else self._segmentos):   # en plena mezcla no se salta
             if dj and cat == "music_offtopic" and fin >= (self._duracion or 0) - 2.0 \
                     and ini > (self._duracion or 0) * 0.5:
                 continue        # el final sin musica lo resuelve la transicion DJ
@@ -2021,8 +2121,11 @@ class Reproductor(QObject):
         if self._apagar_al_final and self.ajustes["apagado_suave"] and self._duracion > 0:
             quedan = (self._fin_musica() or self._duracion) - self._posicion
             self._poner_factor_suave(min(1.0, quedan / APAGADO_SUAVE_SEG))
-        # fundido con la siguiente (con la transicion DJ, antes del silencio final)
-        if dj:
+        # fundido con la siguiente (con la transicion DJ, antes del silencio final). Si las dos tienen el
+        # pulso medido, la unión la lleva el DJ fino (dj_vivo.py): a golpe y sin el fundido de siempre
+        if not self._fundido and self.dj.vigilar(m):
+            pass
+        elif dj:
             self._vigilar_final_dj(m)
         elif (self.modo == "audio" and not self._fundido and not self._apagar_al_final
                 and self._duracion > 20 and self.repetir != "una"
@@ -2295,9 +2398,14 @@ class Reproductor(QObject):
         pista = pista if pista is not None else self.actual
         clave = mezcla_dj._clave_de(pista or {})
         paso = self.plan_mezcla.get(clave) if clave else None
-        return mezcla_dj.configuracion_paso(
+        p = mezcla_dj.configuracion_paso(
             paso, self.ajustes["mezcla_dj"], self.ajustes["mezcla_dj_seg"],
             self.ajustes["mezcla_dj_graves"], self.ajustes["crossfade"], self._duracion)
+        if p is None and getattr(self, "dj", None) is not None and self.dj.en_vivo:
+            # DJ en vivo sin el pulso de alguna de las dos (o sin tiempo de prepararla): fundido limpio
+            p = mezcla_dj.normalizar_paso({"entra": 8, "dur": 8, "tipo": "fundido", "curva": "suave"},
+                                          self._duracion)
+        return p
 
     def config_fundido(self, pista=None):
         """(disparo, dur, graves) del fundido de esta canción hacia la siguiente."""
@@ -2338,7 +2446,10 @@ class Reproductor(QObject):
         eligió para esta canción en el Mezclador (si lo hay)."""
         partes = mezcla_dj.filtros_eq(self._marcas_de(pista).get("eq"))
         # el del Mezclador va antes de la ganancia y del limitador: así tampoco satura
-        return self.cadena_filtros(pista, extra=partes)
+        cadena = self.cadena_filtros(pista, extra=partes)
+        # si se va a mezclar a golpe, el bloque @dj (neutro: suena igual) va desde que se abre la canción
+        dj = getattr(self, "dj", None)
+        return dj.con_bloque(pista, cadena) if dj is not None else cadena
 
     def _poner_af(self, m, cadena):
         """Cambia los filtros de un motor solo si de verdad son otros (cada cambio
@@ -2372,6 +2483,25 @@ class Reproductor(QObject):
                 t = mezcla_dj.disparo_alineado(t, an)
         return t
 
+    def _fuente_lista(self, sig):
+        """La fuente de la siguiente si ya se puede abrir al instante (en disco o con su audio
+        ya resuelto por la precarga), o None."""
+        local = sig.get("archivo") if sig.get("archivo") and os.path.exists(sig["archivo"]) else None
+        if not local and self.ajustes["preferir_descargado"]:
+            copia = self.coleccion.copia_local(sig.get("video_id"))
+            local = copia[0] if copia else None
+        if local:
+            return {"archivo": local, "titulo": self._titulo_medio(sig), "local": True}
+        objetivo = sig.get("video_id")
+        clave = (f"https://www.youtube.com/watch?v={objetivo}", "audio",
+                 str(self.ajustes["calidad_audio"]), self.ajustes["codec_video"])
+        guardado = catalogo._cache_streams.get(clave) if objetivo else None
+        if guardado:
+            fuente = dict(guardado[1])
+            fuente["titulo"] = self._titulo_medio(sig)
+            return fuente
+        return None
+
     def _debe_fundir_ya(self):
         d = self.config_fundido()[0]
         return d > 0 and self._posicion >= self._t_disparo(self._fin_musica(), d)
@@ -2388,21 +2518,7 @@ class Reproductor(QObject):
         if duracion:            # saltar un silencio sin fundido elegido: corto y sencillo
             tipo, curva, tempo = "fundido", "suave", False
         # solo si la siguiente ya esta lista (en disco o precargada)
-        local = sig.get("archivo") if sig.get("archivo") and os.path.exists(sig["archivo"]) else None
-        if not local and self.ajustes["preferir_descargado"]:
-            copia = self.coleccion.copia_local(sig.get("video_id"))
-            local = copia[0] if copia else None
-        fuente = None
-        if local:
-            fuente = {"archivo": local, "titulo": self._titulo_medio(sig), "local": True}
-        else:
-            objetivo = sig.get("video_id")
-            clave = (f"https://www.youtube.com/watch?v={objetivo}", "audio",
-                     str(self.ajustes["calidad_audio"]), self.ajustes["codec_video"])
-            guardado = catalogo._cache_streams.get(clave) if objetivo else None
-            if guardado:
-                fuente = dict(guardado[1])
-                fuente["titulo"] = self._titulo_medio(sig)
+        fuente = self._fuente_lista(sig)
         if fuente is None:
             return
 
@@ -2489,6 +2605,9 @@ class Reproductor(QObject):
         f = self._fundido
         if not f:
             return
+        if f.get("fino"):
+            self.dj.cancelar()           # la mezcla fina se deshace en su sitio (dj_vivo.py)
+            return
         f["saliente"].detener()
         self._fundido = None
         self._pasos_fundido.stop()
@@ -2513,6 +2632,9 @@ class Reproductor(QObject):
             QTimer.singleShot(int(700 * i), lambda i=i: paso(i))
 
     def _cortar_fundido(self):
+        dj = getattr(self, "dj", None)
+        if dj is not None and dj.fase:
+            dj.cancelar()                # también lo preparado (la siguiente abierta en pausa)
         if self._fundido:
             self._cerrar_fundido(completo=False)
 

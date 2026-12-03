@@ -181,7 +181,15 @@ class _Silencio:
 def mensaje_amable(texto, plataforma):
     t = (texto or "").lower()
     clave = getattr(plataforma, "clave", "")
-    if "sign in" in t or "log in" in t or "login required" in t or "rate-limit" in t or "cookies" in t:
+    from .catalogo import tipo_error
+    tipo = tipo_error(texto)
+    if tipo == "edad":
+        return ("Video con restriccion de edad: YouTube solo lo da con sesion. En Ajustes › Tu cuenta "
+                "de YouTube elige Firefox o un archivo de cookies.")
+    if tipo == "bot":
+        return ("YouTube freno un rato las peticiones de esta conexion. Espera unos minutos y vuelve "
+                "a intentarlo; no hace falta iniciar sesion.")
+    if "sign in" in t or "log in" in t or "login required" in t or "cookies" in t:
         return ("El contenido es privado o el sitio pide iniciar sesion. En Ajustes activa "
                 "'Usar cookies del navegador' y vuelve a intentarlo.")
     if "unsupported url" in t:
@@ -537,18 +545,35 @@ class TrabajoDescarga(QRunnable):
 
         t = self.tarea
         opciones, carpeta = self._opciones(carpeta)
-        with yt_dlp.YoutubeDL(opciones) as ydl:
-            formato_musica = getattr(self, "_formato_musica", None)
-            if formato_musica:
-                try:
-                    pp = _pp_sonoridad(formato_musica)
-                    ydl.add_post_processor(pp, when="post_process")
-                    # que mida antes de la extracción de audio (que ya está en la lista)
-                    lista = ydl._pps["post_process"]
-                    lista.insert(0, lista.pop(lista.index(pp)))
-                except Exception:  # noqa: BLE001 - sin medir queda el filtro de respaldo
-                    pass
-            info = ydl.extract_info(t.url, download=True)
+
+        def _bajar(opc):
+            with yt_dlp.YoutubeDL(opc) as ydl:
+                formato_musica = getattr(self, "_formato_musica", None)
+                if formato_musica:
+                    try:
+                        pp = _pp_sonoridad(formato_musica)
+                        ydl.add_post_processor(pp, when="post_process")
+                        # que mida antes de la extracción de audio (que ya está en la lista)
+                        lista = ydl._pps["post_process"]
+                        lista.insert(0, lista.pop(lista.index(pp)))
+                    except Exception:  # noqa: BLE001 - sin medir queda el filtro de respaldo
+                        pass
+                return ydl.extract_info(t.url, download=True)
+
+        try:
+            info = _bajar(opciones)
+        except (Cancelado, KeyboardInterrupt):
+            raise
+        except Exception as e:  # noqa: BLE001 - YouTube frenó esta conexión: otro cliente sin cuenta
+            from .catalogo import tipo_error, CLIENTES_RESPALDO
+            es_yt = "youtube.com/" in t.url or "youtu.be/" in t.url
+            if not es_yt or tipo_error(f"{e} {self.registro.ultimo_error or ''}") != "bot":
+                raise
+            self._comprobar_corte()
+            self.registro.ultimo_error = ""
+            alt = dict(opciones)
+            alt["extractor_args"] = {"youtube": {"player_client": list(CLIENTES_RESPALDO)}}
+            info = _bajar(alt)
 
         if info and info.get("_type") == "playlist":
             entradas = [e for e in (info.get("entries") or []) if e]

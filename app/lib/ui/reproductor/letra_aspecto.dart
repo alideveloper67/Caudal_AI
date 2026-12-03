@@ -275,6 +275,7 @@ class LineaLetraActiva extends StatelessWidget {
     this.adelanto = 250,
     this.alinear = TextAlign.start,
     this.hecho = Colors.white,
+    this.palabras,
   });
 
   final LetraAspecto aspecto;
@@ -282,6 +283,9 @@ class LineaLetraActiva extends StatelessWidget {
   final TextStyle estilo;
   final int inicio, fin;
   final Reproductor r;
+
+  /// El tiempo de cada palabra (ms de la canción), si la letra lo trae: se llena palabra a palabra.
+  final List<(int, int)>? palabras;
 
   /// Color de lo que falta por cantar (Clásica y Neón).
   final Color porVenir;
@@ -303,6 +307,8 @@ class LineaLetraActiva extends StatelessWidget {
         fin: fin,
         r: r,
         adelanto: adelanto,
+        texto: texto,
+        palabras: palabras,
         hacer: (p) => TextoDiseno(
             diseno: aspecto.estilo, texto: texto, estilo: s, progreso: p, acento: acento, alinear: alinear),
       );
@@ -310,7 +316,8 @@ class LineaLetraActiva extends StatelessWidget {
     switch (aspecto.estilo) {
       case 'nitida':
         return LineaActivaKaraoke(
-            texto: texto, estilo: s, inicio: inicio, fin: fin, r: r, acento: acento, adelanto: adelanto, alinear: alinear);
+            texto: texto, estilo: s, inicio: inicio, fin: fin, r: r, acento: acento, adelanto: adelanto, alinear: alinear,
+            palabras: palabras);
       case 'simple':
         return Text(texto, textAlign: alinear, style: s.copyWith(color: Colors.white));
       case 'neon':
@@ -324,11 +331,12 @@ class LineaLetraActiva extends StatelessWidget {
           falta: porVenir,
           adelanto: adelanto,
           alineacion: alinear,
+          palabras: palabras,
         );
       default:
         return LineaKaraoke(
             texto: texto, estilo: s, inicio: inicio, fin: fin, r: r, hecho: hecho, falta: porVenir,
-            adelanto: adelanto, alineacion: alinear);
+            adelanto: adelanto, alineacion: alinear, palabras: palabras);
     }
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'catalogo.dart';
 import 'coleccion.dart';
 import 'cotejo_audio.dart';
+import 'palabras_letra.dart' show palabrasDeLetra;
 
 /// Las líneas con tiempo de una letra: `[[ms, texto], ...]` -> `(ms, texto)`.
 List<(int, String)> lineasConTiempo(Map<String, dynamic>? l) => [
@@ -140,12 +141,18 @@ class LetrasCache {
     final lineas = [for (final x in lineasConTiempo(letra)) [x.$1, x.$2]];
     final texto = '${letra['texto'] ?? ''}';
     final ajustables = [for (final x in lineasConTiempo({'lineas': letra['ajustables']})) [x.$1, x.$2]];
+    // el tiempo de cada palabra (palabras_letra.dart), solo si es de estas mismas líneas
+    final palabras = palabrasDeLetra({'lineas': lineas, 'palabras': letra['palabras']});
     _mem.remove(clave);
     _antes.remove(clave);
     _mem[clave] = {
       'lineas': lineas,
       'texto': texto.isNotEmpty ? texto : [for (final x in lineas) x[1]].join('\n'),
       if (ajustables.isNotEmpty) 'ajustables': ajustables,
+      if (palabras != null)
+        'palabras': [
+          for (final p in palabras) p == null ? null : [for (final (a, b) in p) [a, b]]
+        ],
       if (letra['elegida'] == true) 'elegida': true,
       // pendiente de comparar el sonido con la canción oficial
       if ('${letra['ref'] ?? ''}'.isNotEmpty && letra['elegida'] != true) 'ref': '${letra['ref']}',

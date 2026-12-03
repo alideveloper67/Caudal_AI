@@ -323,12 +323,15 @@ class Progreso:
         self.archivo = archivo or (carpeta_perfil() / "modo_gamer_progreso.json")
         self._hoy = hoy or date.today
         self.d = {"xp": 0, "racha": 0, "mejor_racha": 0, "ultimo_activo": "", "dia": "",
-                  "cont": {}, "cobradas": [], "resto": 0.0, "minutos_total": 0, "dias": []}
-        # lo que aportan los OTROS equipos de la cuenta (solo en memoria, lo trae la nube)
+                  "cont": {}, "cobradas": [], "resto": 0.0, "minutos_total": 0, "dias": [],
+                  # lo último que se supo de los OTROS equipos de la cuenta: {dispositivo: {xp, minutos,
+                  # dias}}. Se guarda para que al abrir (o sin red) el nivel no «baje» a solo lo de esta PC.
+                  "otros": {}}
         self.nube_xp = 0
         self.nube_minutos = 0
         self.nube_dias = set()
         self._cargar()
+        self._sumar_otros()
         self._girar_dia()
 
     def _cargar(self):
@@ -398,22 +401,56 @@ class Progreso:
                 "dias": sorted(self.d["dias"])[-120:]}
 
     def aplicar_otros(self, filas, mi_dispositivo):
-        """Toma las filas de la nube de los OTROS equipos (snapshot: reemplaza lo anterior).
-        Ignora la fila de este equipo y las filas mal formadas."""
-        xp = minutos = 0
-        dias = set()
+        """Junta las filas de la nube con lo que ya se sabía. Nunca baja nada: la XP de un equipo solo
+        sube, así que de cada uno se queda con lo mayor (una respuesta vacía o a medias no quita nivel).
+        Si la fila de ESTE equipo trae más que lo guardado aquí (se perdieron los datos de la PC), se
+        recupera. Las filas mal formadas se ignoran. Devuelve True si algo cambió."""
+        otros = self.d["otros"]
+        cambio = False
         for fila in filas or []:
             try:
-                if not isinstance(fila, dict) or fila.get("dispositivo") == mi_dispositivo:
+                if not isinstance(fila, dict) or not isinstance(fila.get("dispositivo"), str):
                     continue
-                fx, fm = int(fila.get("xp") or 0), int(fila.get("minutos") or 0)
+                fx, fm = max(0, int(fila.get("xp") or 0)), max(0, int(fila.get("minutos") or 0))
                 lista = fila.get("dias")
                 fd = {d for d in (lista if isinstance(lista, list) else []) if isinstance(d, str)}
             except (TypeError, ValueError):
                 continue
-            xp += fx
-            minutos += fm
-            dias |= fd
+            disp = fila["dispositivo"]
+            if disp == mi_dispositivo:
+                if fx > self.d["xp"]:
+                    self.d["xp"] = fx
+                    cambio = True
+                if fm > self.d["minutos_total"]:
+                    self.d["minutos_total"] = fm
+                    cambio = True
+                continue
+            previo = otros.get(disp) or {}
+            dias = sorted(set(previo.get("dias") or []) | fd)[-120:]
+            nuevo = {"xp": max(int(previo.get("xp") or 0), fx), "minutos": max(int(previo.get("minutos") or 0), fm),
+                     "dias": dias}
+            if nuevo != previo:
+                otros[disp] = nuevo
+                cambio = True
+        self._sumar_otros()
+        if cambio:
+            self.guardar()
+        return cambio
+
+    def _sumar_otros(self):
+        otros = self.d["otros"] if isinstance(self.d.get("otros"), dict) else {}
+        self.d["otros"] = otros
+        xp = minutos = 0
+        dias = set()
+        for v in otros.values():
+            if not isinstance(v, dict):
+                continue
+            try:
+                xp += max(0, int(v.get("xp") or 0))
+                minutos += max(0, int(v.get("minutos") or 0))
+            except (TypeError, ValueError):
+                continue
+            dias |= {d for d in v.get("dias") or [] if isinstance(d, str)}
         self.nube_xp, self.nube_minutos, self.nube_dias = xp, minutos, dias
 
     def contador(self, nombre):

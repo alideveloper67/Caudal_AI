@@ -102,6 +102,39 @@ const muchos = Array.from({ length: 500 }, (_, i) => '2025-' + String(1 + (i % 1
 r = await guardar({}, muchos, [], {});
 comprobar('se guardan como mucho 400 días', r.dias.length === 400, String(r.dias.length));
 
+console.log('Aportes por equipo (lo de la PC y el teléfono se suma)');
+await como('amiga');
+const aporte = (c, eqp, ap, plat = []) => uno(
+  `select logros_guardar($1::jsonb, '{}'::text[], $2::text[], '{}'::jsonb, null, $3, $4::jsonb)`,
+  [JSON.stringify(c), plat, eqp, JSON.stringify(ap)]);
+// lo de antes de estrenar los aportes (lo dejó una versión vieja): queda como base
+r = await guardar({ segundos: 5000, noche: 3 }, ['2026-10-01'], ['android'], {});
+await admin();
+await q(`update logros set base = contadores where user_id = $1`, [personas.amiga]);   // como hace la migración
+await como('amiga');
+r = await aporte({ segundos: 5000 }, 'pc-0000001', { c: { segundos: 600, noche: 1 }, d: { '2026-12-01': 30 } }, ['windows']);
+comprobar('PC: base + su aporte', r.contadores.segundos === 5600 && r.contadores.noche === 4, JSON.stringify(r.contadores));
+r = await aporte({ segundos: 5600 }, 'tel-000001', { c: { segundos: 900 }, d: { '2026-12-01': 40 } }, ['web_movil']);
+comprobar('teléfono: se suma, no gana el mayor', r.contadores.segundos === 6500, JSON.stringify(r.contadores));
+comprobar('un día repartido (30 s + 40 s) cuenta para la racha', r.dias.includes('2026-12-01'), JSON.stringify(r.dias));
+comprobar('el día con más música suma los equipos', r.contadores.dia_max === 70, JSON.stringify(r.contadores));
+comprobar('web en el teléfono se guarda', r.plataformas.includes('web_movil') && r.plataformas.includes('windows'));
+r = await aporte({}, 'pc-0000001', { c: { segundos: 100 }, d: { '2026-12-01': 10 } });
+comprobar('un aporte menor no le quita a la cuenta', r.contadores.segundos === 6500 && r.contadores.dia_max === 70,
+  JSON.stringify(r.contadores));
+r = await aporte({}, 'pc-0000001', { c: { segundos: 1200 } });
+comprobar('el mismo equipo reemplaza su aporte (no se suma dos veces)', r.contadores.segundos === 7100,
+  JSON.stringify(r.contadores));
+r = await guardar({ segundos: 1 }, [], [], {});
+comprobar('una versión vieja (sin equipo) sigue funcionando y no baja nada', r.contadores.segundos === 7100,
+  JSON.stringify(r.contadores));
+await falla('un equipo con nombre raro no entra', () => aporte({}, 'x', { c: {} }), /no válidos/);
+for (let i = 0; i < 14; i++) await aporte({}, 'equipo-' + String(i).padStart(4, '0'), { c: { juntos: 1 } });
+await admin();
+comprobar('como mucho 12 equipos guardados', (await uno(
+  `select count(*)::int from logros, jsonb_object_keys(equipos) where user_id = $1`, [personas.amiga])) === 12);
+await como('ana');
+
 console.log('Permisos');
 comprobar('logros_mios devuelve lo mío', (await uno(`select logros_mios()`)).contadores.canciones === 90);
 await falla('nadie escribe la tabla directamente', () => q(`update logros set contadores = '{"segundos": 999999}'`), /permission|denied/);

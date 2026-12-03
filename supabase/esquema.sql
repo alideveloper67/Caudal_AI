@@ -87,7 +87,7 @@ create table if not exists public.lista_items (
 -- ---------- albumes, listas de YouTube y artistas guardados
 create table if not exists public.guardados (
     user_id    uuid not null references auth.users (id) on delete cascade default auth.uid(),
-    tipo       text not null check (tipo in ('album', 'lista', 'artista')),
+    tipo       text not null check (tipo in ('album', 'lista', 'artista', 'lista_inteligente')),
     id         text not null,
     datos      jsonb not null default '{}',
     fecha      timestamptz not null default now(),

@@ -4,6 +4,7 @@ import '../../nucleo/recomendador.dart';
 import '../../nucleo/catalogo.dart';
 import '../../nucleo/coleccion.dart';
 import '../../nucleo/listas_compartidas.dart';
+import '../../nucleo/seleccion.dart';
 import '../comunes.dart';
 import '../menu_hoja.dart';
 import '../hoja_portada.dart';
@@ -34,6 +35,44 @@ class _ColeccionPaginaState extends State<ColeccionPagina> {
   Coleccion? _col;
   bool _salido = false;
   int _vuelta = 0;
+  SeleccionPistas? _sel;
+
+  /// Lo que esta pantalla le da al modo selección: sus canciones (para «Todas») y lo propio de cada
+  /// tipo (quitar de la lista, de Tus me gusta, borrar del teléfono).
+  late final ListaSeleccionable _listaSel = ListaSeleccionable(
+    visibles: () => _visibles,
+    extras: [
+      if (_tipo == 'mi_lista')
+        AccionSel(Icons.remove_circle_outline_rounded, 'Quitar',
+            (_, ps) async {
+              final id = _idLista;
+              return id != null && await Caudal.leer(context).quitarSeleccionDeLista(id, ps);
+            }, peligro: true),
+      if (_tipo == 'me_gusta')
+        AccionSel(Icons.heart_broken_rounded, 'Quitar',
+            (_, ps) => Caudal.leer(context).quitarSeleccionDeMeGusta(ps), peligro: true),
+      if (_tipo == 'descargados')
+        AccionSel(Icons.delete_outline_rounded, 'Borrar',
+            (ctx, ps) => Caudal.leer(context).borrarSeleccionDeDescargas(ctx, ps), peligro: true),
+    ],
+    todasEnOrden: () => _pistas,
+    reordenar: _reordenar,
+    listaPropia: _tipo == 'mi_lista' ? _idLista : null,
+  );
+
+  /// «Ordenar» de la barra: en tu lista el orden se guarda (con «Deshacer»); en lo demás solo
+  /// cambia lo que se ve aquí.
+  Future<void> _reordenar(List<Json> nueva) async {
+    final s = Caudal.leer(context);
+    final id = _idLista;
+    if (_tipo == 'mi_lista' && id != null) {
+      final antes = [for (final p in _pistas) '${p['clave']}'];
+      await s.coleccion.moverEnLista(id, [for (final p in nueva) '${p['clave']}']);
+      s.avisar('Lista ordenada', deshacer: () => s.coleccion.moverEnLista(id, antes));
+      return;
+    }
+    if (mounted) setState(() => _pistas = nueva);
+  }
 
   String get _tipo => '${widget.elemento['tipo']}';
   int? get _idLista => Servicios.idLista(widget.elemento['id']);
@@ -43,6 +82,7 @@ class _ColeccionPaginaState extends State<ColeccionPagina> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _sel = Caudal.leer(context).seleccion;
       _col = Caudal.leer(context).coleccion;
       if (_local) _col!.addListener(_cargar);
       _cargar();
@@ -53,6 +93,9 @@ class _ColeccionPaginaState extends State<ColeccionPagina> {
   @override
   void dispose() {
     _col?.removeListener(_cargar);
+    // si se estaba eligiendo en esta pantalla, la selección se va con ella (fuera del cuadro de borrado del árbol)
+    final sel = _sel;
+    if (sel != null) Future.microtask(() => sel.salirSiEs(_listaSel));
     super.dispose();
   }
 
@@ -323,6 +366,12 @@ class _ColeccionPaginaState extends State<ColeccionPagina> {
                           icon: const Icon(Icons.auto_awesome_rounded, color: C.texto2, size: 26),
                           onPressed: _enriquecer,
                         ),
+                      if (_pistas.isNotEmpty)
+                        IconButton(
+                          tooltip: 'Seleccionar canciones',
+                          icon: const Icon(Icons.checklist_rounded, color: C.texto2, size: 26),
+                          onPressed: () => s.seleccion.entrar(_pistas.first, lista: _listaSel),
+                        ),
                       IconButton(
                         icon: const Icon(Icons.more_vert_rounded, color: C.texto2),
                         onPressed: _menu,
@@ -402,6 +451,7 @@ class _ColeccionPaginaState extends State<ColeccionPagina> {
               final p = visibles[i];
               return Entrada(indice: 1 + i, desplazamiento: 10, child: FilaPista(
                 pista: p,
+                listaSel: _listaSel,
                 numero: _tipo == 'album' ? i + 1 : null,
                 mostrarPortada: _tipo != 'album',
                 alPulsar: () => s.reproducirLista(context, visibles, inicio: i, contexto: _contexto),

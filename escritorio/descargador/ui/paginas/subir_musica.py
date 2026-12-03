@@ -23,7 +23,7 @@ TEXTO_DERECHOS = "Declaro que esta música es mía o tengo permiso para comparti
 class PaginaSubirMusica(Pagina):
     progreso = Signal(float, str)
 
-    def __init__(self, ctx, padre=None):
+    def __init__(self, ctx, padre=None, precarga=None):
         super().__init__(ctx, padre)
         self.titulo = "Subir música"
         self.social = S.social_de(ctx)
@@ -50,7 +50,26 @@ class PaginaSubirMusica(Pagina):
         self.caja_mias.setSpacing(8)
         col.addLayout(self.caja_mias)
         self.cuerpo.addStretch(1)
+        if precarga:
+            self.precargar(precarga)
         self._cargar_mias()
+
+    def precargar(self, datos):
+        """Rellena el formulario (p. ej. con un mashup recién hecho): audio, carátula, título, artista, álbum y una
+        nota. La casilla de derechos queda sin marcar: la marca la persona."""
+        datos = dict(datos or {})
+        if datos.get("ruta_audio"):
+            self._poner_audio(datos["ruta_audio"])
+        if datos.get("ruta_portada"):
+            self._poner_portada(datos["ruta_portada"])
+        for campo, clave in ((self.titulo_c, "titulo"), (self.artista, "artista"), (self.album, "album")):
+            if datos.get(clave):
+                campo.setText(str(datos[clave]))
+        if datos.get("nota"):
+            self._decir(str(datos["nota"]))
+            self.estado.setStyleSheet(f"background:transparent;color:{C['aviso']};font-size:12.5px;"
+                                      "font-weight:600;")
+        self._revisar()
 
     # ------------------------------------------------------------ formulario
     def _formulario(self):
@@ -122,6 +141,9 @@ class PaginaSubirMusica(Pagina):
                                                S.FILTRO_AUDIO)
         if not ruta:
             return
+        self._poner_audio(ruta)
+
+    def _poner_audio(self, ruta):
         try:
             _ext, _tipo, tam = S.revisar_audio(ruta)
         except S.ErrorNube as e:
@@ -146,6 +168,9 @@ class PaginaSubirMusica(Pagina):
         ruta, _f = QFileDialog.getOpenFileName(self, "Elige la carátula", "", S.FILTRO_IMAGEN)
         if not ruta:
             return
+        self._poner_portada(ruta)
+
+    def _poner_portada(self, ruta):
         try:
             img = S.recortar_cuadrado(S._cargar_imagen(ruta), 300)
         except S.ErrorNube as e:

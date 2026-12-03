@@ -10,6 +10,8 @@ import '../../nucleo/ritmo.dart';
 import '../comunes.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import 'mashup_aviso.dart';
+import 'platos_pagina.dart';
 
 /// La mesa del Mezclador: se arma un set con canciones de la cola, de Tus me
 /// gusta o de tus listas, se ordena (a mano o «como un DJ»), y por cada paso se
@@ -279,14 +281,17 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
     }
   }
 
-  /// Las canciones de la mesa que aun no tienen el ritmo analizado.
+  /// Las canciones de la mesa que aun no tienen el ritmo analizado (o lo tienen del
+  /// analisis de antes, sin tonalidad ni frases: se repite).
   List<Json> get _sinRitmo {
     final a = _analizador;
     return [
       for (final it in _items)
-        if (a?.de('${it.paso.pista['clave']}')?.valido != true) it.paso.pista
+        if (!_completo(a?.de('${it.paso.pista['clave']}'))) it.paso.pista
     ];
   }
+
+  static bool _completo(AnalisisRitmo? r) => r != null && r.valido && !r.necesitaAnalisis;
 
   Future<void> _analizarTodo() => _analizarPistas(_sinRitmo);
 
@@ -306,7 +311,7 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
         ..addAll([for (final p in nuevo) porPaso[p]!]);
       _abierto = null;
     });
-    s.avisar('Set ordenado por tempo y energía');
+    s.avisar('Set ordenado por tempo, tono y energía');
   }
 
   Future<void> _mezclarAuto(PerfilMezcla perfil) async {
@@ -390,6 +395,11 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
         title: const Text('Mezclador'),
         actions: [
           IconButton(
+            tooltip: 'Platos: mezclar a mano',
+            icon: const Icon(Icons.album_outlined),
+            onPressed: () => PlatosPagina.abrir(context),
+          ),
+          IconButton(
             tooltip: 'Cómo funciona',
             icon: Icon(_ayuda ? Icons.help_rounded : Icons.help_outline_rounded),
             onPressed: () => setState(() => _ayuda = !_ayuda),
@@ -455,6 +465,7 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
             destacado: true,
             alPulsar: () => _anadir(fuente: 'lista', mezclar: true),
           ),
+          const MashupEnPc(), // se crea en el PC; aquí se explica y se escucha desde la Comunidad
           const SizedBox(height: Esp.m),
           Center(
             child: FilledButton.icon(
@@ -846,6 +857,13 @@ class _FilaPaso extends StatelessWidget {
                         Text('${bpm.bpm.round()} BPM',
                             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
                       ]),
+                      // la tonalidad en Camelot (solo si es fiable)
+                      if (bpm.camelotFiable.isNotEmpty)
+                        Tooltip(
+                          message: bpm.tono,
+                          child: Text(bpm.camelotFiable,
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: C.acento)),
+                        ),
                       Row(mainAxisSize: MainAxisSize.min, children: [
                         for (var k = 0; k < 5; k++)
                           Container(
@@ -961,9 +979,9 @@ class _CambioState extends State<_Cambio> {
       };
 
   String get _textoEncaje => switch (widget.encaje) {
-        Encaje.bueno => 'Tempos parecidos: encajan bien',
-        Encaje.regular => 'Tempos algo distintos',
-        Encaje.choca => 'Tempos que chocan: mejor un filtro o un fundido largo',
+        Encaje.bueno => 'Tempo y tono compatibles: encajan bien',
+        Encaje.regular => 'Tempo o tono algo distintos',
+        Encaje.choca => 'Chocan en tempo o en tono: mejor un filtro o un fundido largo',
         Encaje.desconocido => 'Sin tempo: se mezcla por duración',
       };
 

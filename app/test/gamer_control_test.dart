@@ -170,12 +170,12 @@ void main() {
       expect(g.progreso.xp, 3);
     });
 
-    test('con el modo apagado no cuenta nada', () async {
+    test('con el modo apagado también cuenta (como en la PC: el nivel de la cuenta cuadra)', () async {
       await crear();
       g.alReproductor(true, pista('a'));
       ahora = ahora.add(const Duration(minutes: 5));
       g.alReproductor(false, pista('a'));
-      expect(g.progreso.xp, 0);
+      expect(g.progreso.xp, 2); // 5 min de golpe se cuentan como mucho 2 (el teléfono pudo dormir)
     });
 
     test('canción y artista cuentan al pasar de 20 s; cambiar antes no cuenta', () async {

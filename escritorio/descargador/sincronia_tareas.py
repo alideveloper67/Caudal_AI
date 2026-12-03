@@ -5,7 +5,7 @@ ayudante (ayudante.py) para que la interfaz no se entere. Todo lo que entra y sa
 
 import difflib
 
-from . import cotejo_audio, sincronia_letra
+from . import cotejo_audio, palabras_letra, sincronia_letra
 
 MIN_VERSOS_TEXTO = 6          # con menos versos no se ponen tiempos
 ANCLAS_MIN = 0.45             # parte de los versos que hay que reconocer para fiarse
@@ -191,11 +191,49 @@ def _largo(duracion):
 
 
 def sincronizar_texto(texto, fuente, duracion):
-    """Le pone tiempos a una letra que solo es texto, escuchando la canción entera. {"lineas": […]} o {}."""
+    """Le pone tiempos a una letra que solo es texto, escuchando la canción entera: {"lineas": […],
+    "palabras": […]} (cada verso y cada palabra con su tiempo) o {}."""
     versos = [v for v in (texto or "").splitlines() if v.strip()]
-    palabras = sincronia_letra.escuchar(fuente, 0.0, _largo(duracion), sincronia_letra.idioma_de(versos))
-    lineas = tiempos_de_texto(versos, palabras, float(duracion or 0))
-    return {"lineas": lineas} if lineas else {}
+    oidas = sincronia_letra.escuchar_palabras(fuente, 0.0, _largo(duracion), sincronia_letra.idioma_de(versos))
+    return tiempos_y_palabras(versos, oidas, duracion)
+
+
+def tiempos_y_palabras(versos, oidas, duracion=0.0):
+    """Lo puro de `sincronizar_texto`: primero el tiempo de cada verso y luego el de cada palabra."""
+    lineas = tiempos_de_texto(versos, [(a, w) for a, _b, w in oidas or []], float(duracion or 0))
+    if not lineas:
+        return {}
+    r = palabras_letra.tiempos_palabras(lineas, oidas, corregir=False)
+    salida = {"lineas": lineas}
+    if any(p is not None for p in r["palabras"]):
+        salida["palabras"] = r["palabras"]
+    return salida
+
+
+# ------------------------------------------------------------------ letra con tiempos por verso: por palabra
+
+PALABRAS_MIN = 6               # con menos palabras reconocidas no se fía
+PARTE_MIN = 0.25               # parte de las palabras de la letra que hay que reconocer
+
+
+def palabras_de_cancion(lineas, fuente, duracion, seguir=None):
+    """Escucha la canción entera y le pone tiempo a cada palabra de una letra que ya tiene un tiempo por verso.
+    {"lineas", "palabras", "corrimiento_ms"} o {} si lo oído no se parece a la letra (otra versión, música
+    sin voz…)."""
+    versos = [tx for _ms, tx in lineas or []]
+    oidas = sincronia_letra.escuchar_palabras(fuente, 0.0, _largo(duracion), sincronia_letra.idioma_de(versos),
+                                              seguir=seguir)
+    return palabras_de_oidas(lineas, oidas)
+
+
+def palabras_de_oidas(lineas, oidas):
+    """Lo puro de `palabras_de_cancion`."""
+    if not oidas or not lineas:
+        return {}
+    r = palabras_letra.tiempos_palabras(lineas, oidas)
+    if r["casadas"] < max(PALABRAS_MIN, PARTE_MIN * r["total"]):
+        return {}
+    return {"lineas": r["lineas"], "palabras": r["palabras"], "corrimiento_ms": r["corrimiento_ms"]}
 
 
 # ------------------------------------------------------------------ ninguna letra en ningún sitio
@@ -214,28 +252,46 @@ def lineas_de_segmentos(oido):
     dichas = sum(len(s["texto"].split()) for s in buenos)
     if oido.get("idioma_prob", 0) < 0.55 or dichas < 40 or len(buenos) < 0.6 * len(segs):
         return {}
-    lineas, anterior, repes = [], None, 0
+    lineas, palabras, anterior, repes = [], [], None, 0
     for s in buenos:
-        for t0, verso in _partir_segmento(s):
+        for grupo in _grupos_segmento(s):
+            verso = " ".join(w.strip() for _a, _b, w in grupo).strip()
             n = sincronia_letra.normalizar(verso)
             repes = repes + 1 if n == anterior else 0
             anterior = n
             if n and repes < 4:                 # el reconocedor se queda en bucle con la música
-                lineas.append((int(t0 * 1000), verso))
+                if len(grupo) == 1 and grupo[0][2] == verso and grupo[0][1] is None:      # frase sin palabras
+                    lineas.append((int(grupo[0][0] * 1000), verso))
+                    palabras.append(None)
+                    continue
+                ls, ps = palabras_letra.de_transcripcion([grupo])
+                lineas.extend(ls)
+                palabras.extend(ps)
     distintos = {sincronia_letra.normalizar(t) for _m, t in lineas}
     if len(lineas) < 8 or len(distintos) < 0.35 * len(lineas):
         return {}
-    return {"lineas": lineas}
+    salida = {"lineas": lineas}
+    if any(p is not None for p in palabras):
+        salida["palabras"] = palabras
+    return salida
 
 
-def _partir_segmento(s, tope=8):
-    """Un segmento largo, en versos de hasta `tope` palabras (cortando en comas y pausas)."""
-    palabras = s.get("palabras") or []
-    if not palabras:
-        return [(s["desde"], s["texto"].strip())]
+def _grupos_segmento(s, tope=8):
+    """Un segmento largo, en versos de hasta `tope` palabras (cortando en comas y pausas): [[(desde, hasta,
+    palabra)]]. Las palabras pueden venir sin su fin (desde, palabra): acaba donde empieza la siguiente."""
+    crudas = s.get("palabras") or []
+    if not crudas:
+        return [[(s["desde"], None, s["texto"].strip())]]
+    palabras = []
+    for i, o in enumerate(crudas):
+        if len(o) >= 3:
+            palabras.append((float(o[0]), float(o[1]), o[2]))
+        else:
+            sig = float(crudas[i + 1][0]) if i + 1 < len(crudas) else float(o[0]) + 0.4
+            palabras.append((float(o[0]), max(float(o[0]) + 0.05, min(sig, float(o[0]) + 1.2)), o[1]))
     grupos, grupo = [], []
-    for i, (t, w) in enumerate(palabras):
-        grupo.append((t, w))
+    for i, (t, t1, w) in enumerate(palabras):
+        grupo.append((t, t1, w))
         pausa = i + 1 < len(palabras) and palabras[i + 1][0] - t > 0.9
         if len(grupo) >= tope or pausa or (len(grupo) >= 4 and w.strip().endswith((",", ".", "?", "!"))):
             grupos.append(grupo)
@@ -245,7 +301,12 @@ def _partir_segmento(s, tope=8):
             grupos[-1] += grupo
         else:
             grupos.append(grupo)
-    return [(g[0][0], " ".join(w.strip() for _t, w in g).strip()) for g in grupos]
+    return grupos
+
+
+def _partir_segmento(s, tope=8):
+    """Un segmento largo, en versos de hasta `tope` palabras: [(segundo, verso)]."""
+    return [(g[0][0], " ".join(w.strip() for _a, _b, w in g).strip()) for g in _grupos_segmento(s, tope)]
 
 
 # ------------------------------------------------------------------ lo que se le puede pedir al ayudante
@@ -270,6 +331,9 @@ def tarea(nombre, d):
         return sincronizar_texto(d["texto"], d["fuente"], d.get("duracion") or 0)
     if nombre == "transcribir":
         return transcribir(d["fuente"], d.get("duracion") or 0)
+    if nombre == "palabras":
+        lineas = [(int(a), str(b)) for a, b in d.get("lineas") or []]
+        return palabras_de_cancion(lineas, d["fuente"], d.get("duracion") or 0)
     if nombre == "hola":
         return {"hola": True}
     raise ValueError(f"tarea desconocida: {nombre}")

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../nucleo/coleccion.dart';
 import '../../reproduccion/cola_ops.dart';
 import '../comunes.dart';
+import '../dj_en_vivo_boton.dart';
 import '../plataforma.dart';
 import '../servicios.dart';
 import '../tema.dart';
@@ -69,7 +70,7 @@ class ColaLista extends StatelessWidget {
               Haptico.toque();
               alQuitar();
             },
-            child: FilaPista(pista: pista, alPulsar: alPulsar),
+            child: FilaPista(pista: pista, alPulsar: alPulsar, seleccionable: false),
           ),
         ),
         ReorderableDragStartListener(
@@ -105,7 +106,7 @@ class ColaLista extends StatelessWidget {
               ]),
             )),
             if (r.actual != null)
-              SliverToBoxAdapter(child: FilaPista(pista: r.actual!, alPulsar: r.alternar)),
+              SliverToBoxAdapter(child: FilaPista(pista: r.actual!, alPulsar: r.alternar, seleccionable: false)),
             if (r.proximas.isNotEmpty) ...[
               SliverToBoxAdapter(child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 14, 8, 4),
@@ -165,9 +166,11 @@ class ColaLista extends StatelessWidget {
                   child: Text('Canciones parecidas para que la música no pare.', style: estiloSecundario))),
               SliverList.builder(itemCount: auto.length, itemBuilder: (_, k) {
                 final i = auto[k];
-                return FilaPista(pista: siguientes[i], alPulsar: () => r.saltarA(r.pos + 1 + i));
+                return FilaPista(pista: siguientes[i], alPulsar: () => r.saltarA(r.pos + 1 + i), seleccionable: false);
               }),
             ],
+            // «DJ en vivo»: toda la cola suena como un set (dj_en_vivo_boton.dart); al final, para no mover la cola
+            const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(8, 14, 8, 0), child: DjEnVivoCola())),
             // por encima del indicador de inicio del iPhone
             SliverToBoxAdapter(child: SizedBox(height: 30 + MediaQuery.paddingOf(context).bottom)),
           ]);

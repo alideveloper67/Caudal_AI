@@ -16,8 +16,25 @@ hiddenimports = ['descargador.juntos', 'descargador.ui.letra_viva', 'descargador
                  'descargador.ayudante', 'descargador.sincronia_tareas', 'descargador.letras_fuentes', 'descargador.letras_cache',
                  'descargador.disco', 'descargador.fluidez', 'descargador.cookies_navegador', 'descargador.karaoke_audio', 'descargador.ui.karaoke_escenario', 'descargador.soundcloud',
                  'descargador.ui.panel_mas',
-                 'descargador.grupos', 'descargador.notas_voz', 'descargador.ui.paginas.grupos']
-for paquete in ('yt_dlp', 'ytmusicapi', 'faster_whisper', 'ctranslate2', 'tokenizers'):
+                 'descargador.grupos', 'descargador.notas_voz', 'descargador.ui.paginas.grupos',
+                 # 02/12: DJ armónico, biblioteca, resumen del año, modo ensayo y letras con idiomas
+                 'descargador.armonia', 'descargador.huella_acustica', 'descargador.rasgos_biblioteca',
+                 'descargador.listas_inteligentes', 'descargador.busqueda_animo', 'descargador.etiquetas_musicbrainz',
+                 'descargador.orden_pistas', 'descargador.resumen_comunidad', 'descargador.resumen_anual',
+                 'descargador.separacion', 'descargador.ensayo_audio', 'descargador.pronunciacion',
+                 'descargador.palabras_letra', 'descargador.palabras_aprendidas',
+                 'descargador.ui.anio_caudal', 'descargador.ui.anio_caudal_pintor', 'descargador.ui.ensayo',
+                 'descargador.ui.letra_idiomas', 'descargador.ui.paginas.duplicados',
+                 'descargador.ui.paginas.lista_inteligente', 'descargador.ui.paginas.etiquetas',
+                 'descargador.ui.paginas.biblioteca_rutas',
+                 # Platos de DJ (dos platos a mano, efectos, MIDI y grabar el set)
+                 'descargador.platos_dsp', 'descargador.platos_motor', 'descargador.platos_grabar',
+                 'descargador.platos_preparar', 'descargador.platos_midi',
+                 'descargador.ui.paginas.platos', 'descargador.ui.paginas.platos_controles',
+                 # Súper DJ: transiciones a golpe, DJ en vivo, mashup; selección múltiple y anuncio del año
+                 'descargador.transicion_dj', 'descargador.dj_vivo', 'descargador.mashup',
+                 'descargador.ui.mashup_ui', 'descargador.ui.seleccion', 'descargador.ui.anuncio_anio']
+for paquete in ('yt_dlp', 'ytmusicapi', 'faster_whisper', 'ctranslate2', 'tokenizers', 'numpy'):
     tmp_ret = collect_all(paquete)
     datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 

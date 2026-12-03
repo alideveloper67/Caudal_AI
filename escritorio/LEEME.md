@@ -45,6 +45,16 @@ derecha) → Cerrar sesión.
   **Guardar**; Cancelar o cerrar lo deja como estaba.
 - Quitar algo de una lista, de Tus me gusta o de la cola se puede **deshacer**
   desde el aviso.
+- **Modo selección** en cualquier lista de canciones (Biblioteca, tus listas,
+  búsqueda, álbumes, descargas): **Ctrl+clic** en una canción, *Seleccionar
+  varias…* en su menú o el botón ✓ de la lista. Después, clic para marcar,
+  **Mayús+clic** para un tramo, *Todas / Ninguna* y **Esc** para salir. La
+  barra de abajo reproduce, descarga (un solo formato para todas), guarda en
+  una lista nueva o existente, las lleva a la cola, a *Tus me gusta* o al
+  **DJ de Caudal** (remix con estilo Suave, Club o Rápida, o solo llevarlas al
+  Mezclador). Según dónde estés suma *Quitar de la lista*, *Quitar de Tus me
+  gusta* o *Borrar del disco*, con un solo «Deshacer» (borrar del disco no se
+  puede deshacer y pide confirmar una vez).
 - Aleatorio, repetir (todo / una), **fundido entre canciones** (0–12 s),
   **normalizar volumen** (-14 LUFS), **ecualizador de 10 bandas** con 14
   ajustes listos, velocidad sin cambiar el tono, **temporizador para dormir**.
@@ -165,6 +175,7 @@ escritorio/
 │       ├── ventana.py          paneles, navegación, bandeja, atajos
 │       ├── contexto.py         acciones compartidas y menús de clic derecho
 │       ├── componentes.py      filas, tarjetas, carruseles, cabeceras
+│       ├── seleccion.py        barra flotante del modo selección (actúa sobre ListaPistas.elegidas)
 │       ├── barra_reproduccion.py, panel_lateral.py, panel_derecho.py
 │       ├── video.py            vista de video y mini reproductor
 │       ├── acceso.py           pantalla de iniciar sesión / crear cuenta

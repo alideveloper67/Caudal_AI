@@ -33,6 +33,10 @@ class Ajustes extends ChangeNotifier {
     'crossfade': 0,
     'normalizar': true,
     'traducir_letra': true, // la traduccion bajo cada linea de la letra
+    // qué más se ve en la letra (ui/reproductor/letra_idiomas.dart); mismas claves que en el escritorio
+    'letra_ver_original': true, // la letra tal cual (se puede dejar solo la pronunciación o la traducción)
+    'letra_pronunciacion': false, // en letras latinas bajo cada línea (romaji, coreano, pinyin, cirílico)
+    'letra_aprender': false, // modo aprender: tocar una palabra enseña qué significa
     // cómo se ve la letra (ui/reproductor/letra_aspecto.dart): clasica | nitida | neon | simple
     'estilo_letra': 'clasica',
     'fuente_letra': 'predeterminada', // la tipografía de la letra (LetraAspecto.fuentes)
@@ -84,6 +88,8 @@ class Ajustes extends ChangeNotifier {
     'mezcla_dj': false,
     'mezcla_dj_seg': 8,
     'mezcla_dj_graves': true,
+    // «DJ en vivo»: la cola y la reproducción automática suenan como un set (al compás, ver transicion_dj.dart)
+    'dj_en_vivo': false,
     // el temporizador para dormir baja el volumen los ultimos 30 s
     'apagado_suave': true,
     // quita animaciones y adornos para equipos lentos; el sonido no cambia
