@@ -73,5 +73,7 @@ def test_edad_no_reintenta_y_explica(monkeypatch):
     with pytest.raises(ErrorCatalogo) as e:
         catalogo._extraer_con_respaldo("https://www.youtube.com/watch?v=x", {})
     assert len(_Falso.llamadas) == 1
-    assert "edad" in str(e.value)
-    assert "Cuenta de YouTube" not in str(e.value) or "Tu cuenta de YouTube" in str(e.value)
+    # el reproductor busca otra versión por el tipo; el texto nunca pide cuenta ni sesión
+    assert e.value.tipo == "edad"
+    assert "cuenta" not in str(e.value).lower()
+    assert "sesi" not in str(e.value).lower()

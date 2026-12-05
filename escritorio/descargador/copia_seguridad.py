@@ -54,7 +54,7 @@ AJUSTES_FUERA = {
     "sesion_token", "sesion_usuario", "mantener_sesion", "recordar_sesion", "spotify_id",
     "spotify_secreto", "soundcloud_id", "soundcloud_secreto", "navegador_cookies", "archivo_cookies", "proxy", "geometria",
     "version_novedades_vista", "presentacion_mascotas_vista", "cumple_celebrado",
-    "aviso_regalo_visto", "segundo_plano",
+    "aviso_regalo_visto", "segundo_plano", "resumen_perfil_semana",
 }
 # lo que se guarda en el «estado» de la colección y vale la pena llevarse
 ESTADO_COPIABLE = ("saltos", "mezclas_dj", "mezclador_borrador")

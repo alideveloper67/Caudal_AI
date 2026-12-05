@@ -211,6 +211,9 @@ DEFECTOS = {
     "version_novedades_vista": "",   # ultima version cuyo aviso de novedades grande ya se vio
     "presentacion_mascotas_vista": "",   # la presentacion de la 2.4.2 (mascotitas y fondos) ya se vio
     "cumple_celebrado": "",          # el dia (aaaa-mm-dd) en que ya salio la pantalla de «Feliz cumpleaños»
+    # --- perfil social (perfil_social.py)
+    "presentaciones_suenan_solas": True,   # al abrir un perfil ajeno suena unos segundos su presentacion
+    "resumen_perfil_semana": {},           # cuenta -> semana («2026-W49») en que ya salio el aviso semanal
 }
 
 

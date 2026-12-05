@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """«Escuchar juntos»: crear una sala o entrar con un código, ver quién está,
-quién pone la música, y mandar reacciones que flotan por la pantalla.
+quién pone la música, cambiar la canción (cualquiera, si el anfitrión no puso
+«Solo yo») y mandar reacciones que flotan por la pantalla.
 
 La sala vive en el GestorJuntos (uno por aplicación): sigue sonando aunque se
 cierre esta ventana, hasta que se pulsa «Salir de la sala».
@@ -10,16 +11,19 @@ import getpass
 import random
 
 from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPoint, QPropertyAnimation,
-                            Qt, QObject, Signal)
+                            Qt, QObject, QTimer, Signal)
 import time
 
 from PySide6.QtGui import QFont, QGuiApplication, QIcon
-from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QMenu, QPushButton, QScrollArea,
-                               QStackedWidget, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsOpacityEffect, QGridLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+                               QPushButton, QScrollArea, QStackedWidget, QToolButton, QVBoxLayout,
+                               QWidget, QWidgetAction)
 
+from ... import catalogo
 from ... import colores_nombre
 from ... import juntos as J
+from ...hilos import en_segundo_plano
 from .. import iconos
 from ..componentes import Portada, _borrar_layout
 from ..estilos import C, hoja
@@ -224,7 +228,8 @@ class PaginaJuntos(QWidget):
         t1 = QLabel("Crear una sala")
         t1.setObjectName("titulo_seccion")
         caja1.addWidget(t1)
-        d1 = QLabel("Tú pones la música. Te damos un código para pasárselo a los demás.")
+        d1 = QLabel("Te damos un código para pasárselo a los demás. Todos oyen lo mismo "
+                    "y cualquiera puede elegir la canción.")
         d1.setWordWrap(True)
         d1.setObjectName("ayuda")
         caja1.addWidget(d1)
@@ -313,6 +318,12 @@ class PaginaJuntos(QWidget):
         self.et_artista = QLabel("")
         self.et_artista.setStyleSheet(f"color:{C['texto2']};font-size:14px;background:transparent;")
         vt.addWidget(self.et_artista)
+        # quién puso la canción («Puesta por Ana»)
+        self.et_por = QLabel("")
+        self.et_por.setStyleSheet(f"color:{C['acento']};font-size:11.5px;font-weight:700;"
+                                  f"background:rgba(255,255,255,0.07);border-radius:9px;padding:2px 9px;")
+        self.et_por.hide()
+        vt.addWidget(self.et_por, 0, Qt.AlignLeft)
         vt.addStretch(1)
         self.et_estado = QLabel("")
         self.et_estado.setWordWrap(True)
@@ -320,6 +331,35 @@ class PaginaJuntos(QWidget):
         vt.addWidget(self.et_estado)
         ht.addLayout(vt, 1)
         izq.addWidget(tarjeta)
+
+        # el mando: lo usa cualquiera de la sala (si quien pone la música no puso «Solo yo»)
+        mando = QHBoxLayout()
+        mando.setSpacing(8)
+        self.bt_anterior = self._boton_mando("⏮", "Anterior (para todos)", lambda: self._cambiar("anterior"))
+        self.bt_pausa = self._boton_mando("⏸", "Pausar para todos", self._alternar)
+        self.bt_siguiente = self._boton_mando("⏭", "Siguiente (para todos)", lambda: self._cambiar("siguiente"))
+        for b in (self.bt_anterior, self.bt_pausa, self.bt_siguiente):
+            mando.addWidget(b)
+        self.bt_elegir = QPushButton("Elegir canción")
+        self.bt_elegir.setObjectName("principal")
+        self.bt_elegir.setCursor(Qt.PointingHandCursor)
+        self.bt_elegir.setToolTip("Busca una canción y suena para todos")
+        self.bt_elegir.clicked.connect(self._elegir_cancion)
+        mando.addWidget(self.bt_elegir)
+        self.et_mando = QLabel("")
+        self.et_mando.setObjectName("ayuda")
+        self.et_mando.setWordWrap(True)
+        mando.addWidget(self.et_mando, 1)
+        izq.addLayout(mando)
+        self.ck_todos = QCheckBox("Todos pueden cambiar la canción")
+        self.ck_todos.setCursor(Qt.PointingHandCursor)
+        self.ck_todos.setToolTip("Si lo quitas, solo tú eliges qué suena")
+        self.ck_todos.toggled.connect(self._al_todos)
+        izq.addWidget(self.ck_todos)
+        self._aviso_mostrado = None
+        self._apagar_aviso = QTimer(self)
+        self._apagar_aviso.setSingleShot(True)
+        self._apagar_aviso.timeout.connect(self._ocultar_aviso)
 
         # código de la sala, compacto
         caja = self._caja(izq)
@@ -513,6 +553,61 @@ class PaginaJuntos(QWidget):
             QGuiApplication.clipboard().setText(s.enlace)
             self.ctx.aviso.emit("Enlace copiado: ábrelo en el teléfono con Caudal")
 
+    # ------------------------------------------------------------ mando
+    def _boton_mando(self, texto, ayuda, f):
+        b = QPushButton(texto)
+        b.setFixedSize(46, 40)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setToolTip(ayuda)
+        b.setAccessibleName(ayuda)
+        b.setFont(_fuente_emoji(14))
+        b.setStyleSheet(f"QPushButton{{background:{C['superficie2']};border:none;border-radius:12px;}}"
+                        f"QPushButton:hover{{background:{C['superficie3']};}}"
+                        f"QPushButton:disabled{{color:{C['texto3']};}}")
+        b.clicked.connect(f)
+        return b
+
+    def _cambiar(self, accion, pista=None, pos_ms=None):
+        s = self.g.sala
+        if not s:
+            return
+        no = s.cambiar(accion, pista=pista, pos_ms=pos_ms)
+        if no:
+            self.ctx.aviso.emit(no)
+        self._pintar()
+
+    def _alternar(self):
+        s = self.g.sala
+        if s:
+            self._cambiar("pausa" if s.sala_suena else "seguir")
+
+    def _al_todos(self, v):
+        s = self.g.sala
+        if s and s.soy_anfitrion:
+            s.fijar_todos_pueden(v)
+
+    def _elegir_cancion(self):
+        s = self.g.sala
+        if not s:
+            return
+        d = DialogoElegirCancion(self.window())
+        if d.exec() == QDialog.Accepted and d.elegida:
+            p = d.elegida
+            no = s.cambiar("pista", pista=p)
+            if no:
+                self.ctx.aviso.emit(no)
+            else:
+                self.ctx.aviso.emit(("Suena «" if s.soy_anfitrion else "Pediste «")
+                                    + (p.get("titulo") or "") + "»")
+            self._pintar()
+
+    def _ocultar_aviso(self):
+        self.et_aviso.hide()
+        s = self.g.sala
+        if s and s.aviso == self._aviso_mostrado:
+            s.aviso = None
+        self._aviso_mostrado = None
+
     def _menu_miembro(self, caja, pos, mid, nombre):
         s = self.g.sala
         if not s or not s.soy_anfitrion or mid == s.mi_id:
@@ -549,8 +644,11 @@ class PaginaJuntos(QWidget):
             estado = "Sin conexión con la sala: reconectando…"
         elif s.soy_anfitrion:
             estado = "🎧 Tú pones la música: los demás oyen lo mismo que tú."
+        elif anf is not None and s.puedo_cambiar:
+            estado = (f"🎧 Pone la música {anf.nombre}. Puedes elegir, pausar o saltar: "
+                      "lo oyen todos.")
         elif anf is not None:
-            estado = f"🎧 Pone la música {anf.nombre}. Si tocas pausa o la barra, vuelves a su punto."
+            estado = f"🎧 Pone la música {anf.nombre}. Solo {anf.nombre} cambia la canción."
         else:
             estado = "Esperando a quien pone la música…"
         self.et_estado.setText(estado)
@@ -565,8 +663,37 @@ class PaginaJuntos(QWidget):
             self.et_titulo.setText("Ahora no suena nada")
             self.et_artista.setText("Quien pone la música elige qué suena")
             self.portada.set_url("")
-        self.et_aviso.setText(s.aviso or "")
-        self.et_aviso.setVisible(bool(s.aviso))
+        por = s.texto_puesta_por
+        self.et_por.setText(por or "")
+        self.et_por.setVisible(bool(por))
+        puede = s.puedo_cambiar and s.conectado
+        hay = bool(p)
+        for b in (self.bt_anterior, self.bt_pausa, self.bt_siguiente):
+            b.setEnabled(puede and hay)
+        self.bt_elegir.setEnabled(puede)
+        suena = s.sala_suena
+        self.bt_pausa.setText("⏸" if suena else "▶")
+        self.bt_pausa.setToolTip("Pausar para todos" if suena else "Seguir para todos")
+        if s.esperando_cambio:
+            self.et_mando.setText("Enviando tu cambio…")
+        elif not s.puedo_cambiar:
+            self.et_mando.setText(f"Ahora solo {anf.nombre if anf else 'quien pone la música'} "
+                                  "cambia la canción.")
+        else:
+            self.et_mando.setText("" if s.soy_anfitrion else "Lo que cambies lo oyen todos.")
+        self.ck_todos.setVisible(s.soy_anfitrion)
+        if self.ck_todos.isChecked() != s.todos_pueden:
+            self.ck_todos.blockSignals(True)
+            self.ck_todos.setChecked(s.todos_pueden)
+            self.ck_todos.blockSignals(False)
+        # avisos breves («Beto puso «Flores»»): se ven unos segundos
+        if s.aviso and s.aviso != self._aviso_mostrado:
+            self._aviso_mostrado = s.aviso
+            self.et_aviso.setText(s.aviso)
+            self.et_aviso.show()
+            self._apagar_aviso.start(6000)
+        elif not s.aviso:
+            self.et_aviso.hide()
         self.et_ceder.setVisible(s.soy_anfitrion and len(s.miembros) > 1)
         _borrar_layout(self.lay_miembros)
         for i, m in enumerate(s.miembros):
@@ -603,6 +730,103 @@ class PaginaJuntos(QWidget):
         col.addWidget(sub)
         h.addLayout(col, 1)
         return caja
+
+
+class DialogoElegirCancion(QDialog):
+    """Buscar una canción (la misma búsqueda de Caudal) para que suene en la sala."""
+
+    def __init__(self, padre=None):
+        super().__init__(padre)
+        self.elegida = None
+        self._peticion = 0
+        self._resultados = []
+        self.setWindowTitle("Elegir canción")
+        self.setMinimumSize(480, 520)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(22, 18, 22, 16)
+        v.setSpacing(10)
+        t = QLabel("Elegir canción")
+        t.setObjectName("titulo_seccion")
+        v.addWidget(t)
+        sub = QLabel("Sonará para todos los de la sala.")
+        sub.setObjectName("secundario")
+        v.addWidget(sub)
+        self.campo = QLineEdit()
+        self.campo.setPlaceholderText("Canción o artista")
+        self.campo.setClearButtonEnabled(True)
+        self.campo.setAccessibleName("Buscar canción")
+        self.campo.textEdited.connect(self._al_escribir)
+        self.campo.returnPressed.connect(self._buscar)
+        v.addWidget(self.campo)
+        self.estado = QLabel("Escribe qué quieres oír.")
+        self.estado.setObjectName("ayuda")
+        v.addWidget(self.estado)
+        self.lista = QListWidget()
+        self.lista.setFont(_fuente_emoji(10.5))
+        self.lista.setStyleSheet(f"QListWidget{{background:{C['superficie']};border:1px solid {C['borde']};"
+                                 "border-radius:12px;padding:4px;}"
+                                 "QListWidget::item{padding:8px 6px;border-radius:8px;}"
+                                 f"QListWidget::item:hover{{background:{C['superficie2']};}}")
+        self.lista.itemActivated.connect(self._elegir)
+        self.lista.itemClicked.connect(self._elegir)
+        v.addWidget(self.lista, 1)
+        fila = QHBoxLayout()
+        fila.addStretch(1)
+        cerrar = QPushButton("Cerrar")
+        cerrar.setObjectName("contorno")
+        cerrar.setCursor(Qt.PointingHandCursor)
+        cerrar.clicked.connect(self.reject)
+        fila.addWidget(cerrar)
+        v.addLayout(fila)
+        self._espera = QTimer(self)
+        self._espera.setSingleShot(True)
+        self._espera.setInterval(450)
+        self._espera.timeout.connect(self._buscar)
+
+    def _al_escribir(self, _t):
+        self._espera.start()
+
+    def _buscar(self):
+        self._espera.stop()
+        texto = self.campo.text().strip()
+        self._peticion += 1
+        n = self._peticion
+        if not texto:
+            self._mostrar([], "Escribe qué quieres oír.")
+            return
+        self.estado.setText("Buscando…")
+        en_segundo_plano(catalogo.buscar, texto, "canciones", 25,
+                         ok=lambda r, n=n: self._llegan(n, r),
+                         error=lambda _e, n=n: self._llegan(n, None), dueno=self)
+
+    def _llegan(self, n, resultados):
+        if n != self._peticion:
+            return
+        if resultados is None:
+            self._mostrar([], "No se pudo buscar. Revisa tu conexión a internet.")
+            return
+        canciones = [p for p in resultados if isinstance(p, dict) and p.get("video_id")]
+        self._mostrar(canciones, "" if canciones else "Sin resultados.")
+
+    def _mostrar(self, canciones, texto):
+        self._resultados = canciones
+        self.lista.clear()
+        for p in canciones:
+            dur = J._entero(p.get("duracion"))
+            extra = f"  ·  {dur // 60}:{dur % 60:02d}" if dur else ""
+            artista = p.get("artista") or ""
+            it = QListWidgetItem(f"{p.get('titulo') or 'Sin título'}"
+                                 + (f"  —  {artista}" if artista else "") + extra)
+            it.setData(Qt.UserRole, p)
+            self.lista.addItem(it)
+        self.estado.setText(texto)
+        self.estado.setVisible(bool(texto))
+
+    def _elegir(self, item):
+        p = item.data(Qt.UserRole) if item is not None else None
+        if p:
+            self.elegida = p
+            self.accept()
 
 
 def _html(t):

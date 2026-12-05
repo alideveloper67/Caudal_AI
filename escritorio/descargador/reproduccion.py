@@ -1233,19 +1233,20 @@ class Reproductor(QObject):
         self._cargar(a, inicio=arranque)
         self.cola_cambio.emit()
 
-    def probar_tramo(self, pista, inicio, segundos=12.0):
+    def probar_tramo(self, pista, inicio, segundos=12.0, contexto=None, aviso_fin="Fin de la prueba de la mezcla"):
         """Suena `segundos` de una canción desde `inicio` (para probar un punto de
-        entrada o de salida) y se calla."""
+        entrada o de salida, o la canción de presentación de un perfil) y se calla.
+        `aviso_fin` vacío = se calla sin avisar."""
         if not pista:
             return
         self.plan_mezcla, self.plan_marcas, self.plan_analisis = {}, {}, {}
-        prueba = {"tramo": True}
+        prueba = {"tramo": True, "aviso": aviso_fin}
         self._prueba = prueba
         self.aleatorio = False
         self.original = [pista]
         self.secuencia = [pista]
         self.pos = 0
-        self.contexto = {"tipo": "mezcla", "id": "prueba", "titulo": "Prueba de mezcla"}
+        self.contexto = contexto or {"tipo": "mezcla", "id": "prueba", "titulo": "Prueba de mezcla"}
         self._poner_modo("audio")
         self._cargar(pista, inicio=max(0.0, float(inicio or 0)))
         self.cola_cambio.emit()
@@ -1258,7 +1259,49 @@ class Reproductor(QObject):
         self.plan_mezcla, self.plan_marcas, self.plan_analisis = {}, {}, {}
         if self.estado == "sonando":
             self.pausar()
-            self.aviso.emit("Fin de la prueba de la mezcla")
+            aviso = prueba.get("aviso", "Fin de la prueba de la mezcla") if isinstance(prueba, dict) else ""
+            if aviso:
+                self.aviso.emit(aviso)
+
+    def soltar_tramo(self):
+        """Olvida el tramo de prueba en curso (su reloj ya no pausará nada). True si había uno."""
+        if isinstance(self._prueba, dict) and self._prueba.get("tramo"):
+            self._prueba = None
+            return True
+        return False
+
+    def recordar_cola(self):
+        """Lo que había en la cola antes de un tramo de prueba (p. ej. la canción de presentación de un
+        perfil), para devolverlo al terminar con `devolver_cola` y no pisar lo que la persona tenía."""
+        return {"secuencia": list(self.secuencia), "original": list(self.original), "pos": self.pos,
+                "proximas": list(self.proximas), "contexto": self.contexto, "aleatorio": self.aleatorio,
+                "actual": self.actual, "posicion": self._posicion, "duracion": self._duracion,
+                "modo": self.modo}
+
+    def devolver_cola(self, foto):
+        """Para el tramo y deja la cola como estaba (parada, en su punto, como al abrir la app)."""
+        self._prueba = None
+        if not foto or not foto.get("secuencia") or not foto.get("actual"):
+            self.pausar()                 # no había nada: el fragmento se queda en pausa
+            return
+        self.detener()
+        if foto.get("modo") in ("audio", "video"):
+            self._poner_modo(foto["modo"])
+        self.secuencia = list(foto.get("secuencia") or [])
+        self.original = list(foto.get("original") or self.secuencia)
+        self.proximas = list(foto.get("proximas") or [])
+        self.contexto = foto.get("contexto")
+        self.aleatorio = bool(foto.get("aleatorio"))
+        self.pos = max(0, min(int(foto.get("pos") or 0), max(0, len(self.secuencia) - 1)))
+        self.actual = foto["actual"]
+        self._posicion = float(foto.get("posicion") or 0)
+        self._duracion = float(foto.get("duracion") or 0)
+        self.estado = "parado"
+        self.pista_cambio.emit(self.actual)
+        self.duracion_cambio.emit(self._duracion)
+        self._emitir_posicion(forzar=True)
+        self.estado_cambio.emit("parado")
+        self.cola_cambio.emit()
 
     def reproducir_pista(self, pista, contexto=None, modo=None, con_radio=True):
         """Una cancion suelta: suena y detras viene su radio, como en YouTube Music."""
@@ -1807,9 +1850,12 @@ class Reproductor(QObject):
                 self.error.emit(f"No se pudo abrir el video: {e}")
                 return
             # «video no disponible»: se busca otra subida de la misma cancion antes de rendirse
+            # el aviso de catalogo ya viene traducido: cuenta su tipo (antes la restricción de
+            # edad nunca buscaba otra versión y acababa pidiendo la cuenta de YouTube)
             if (original and original not in self._video_alterno
-                    and re.search(r"unplayable|unavailable|not available|no disponible|private|privado|restricted|sign in|confirm your age",
-                                  str(e), re.I)):
+                    and (getattr(e, "tipo", "") in ("edad", "bot", "no_disponible")
+                         or re.search(r"unplayable|unavailable|not available|no disponible|private|privado|restricted|sign in|confirm your age",
+                                      str(e), re.I))):
                 self._video_alterno[original] = ""      # solo se intenta una vez
 
                 def hallado(otro):

@@ -29,16 +29,17 @@ def _dialogo_base(dialogo, titulo, ancho=560):
 class DialogoElegirCancion(QDialog):
     """Busca en el catálogo y elige una canción (con su carátula) como favorita."""
 
-    def __init__(self, ctx, padre=None):
+    def __init__(self, ctx, padre=None, titulo="Elige tu canción favorita", ventana="Canción favorita"):
         super().__init__(padre)
-        _dialogo_base(self, "Canción favorita", 520)
+        _dialogo_base(self, ventana, 520)
         self.ctx = ctx
         self.elegida = None
+        self.duracion = 0              # segundos de la elegida, si el buscador los sabe
         self._buscando = ""
         v = QVBoxLayout(self)
         v.setContentsMargins(22, 18, 22, 16)
         v.setSpacing(10)
-        t = QLabel("Elige tu canción favorita")
+        t = QLabel(titulo)
         t.setStyleSheet("font-size:20px;font-weight:900;")
         v.addWidget(t)
         self.campo = QLineEdit()
@@ -125,6 +126,10 @@ class DialogoElegirCancion(QDialog):
         self.elegida = {"video_id": vid, "titulo": (p.get("titulo") or "")[:120],
                         "artista": (p.get("artista") or "")[:120],
                         "miniatura": p.get("miniatura") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"}
+        try:
+            self.duracion = int(p.get("duracion") or 0)
+        except (TypeError, ValueError):
+            self.duracion = 0
         self.accept()
 
 
@@ -279,6 +284,11 @@ class DialogoEditarPerfil(QDialog):
         self.chk_top = QCheckBox("Mostrar mis estadísticas (artistas del mes e insignias)")
         self.chk_top.setChecked(bool(perfil.get("mostrar_top", True)))
         c.addWidget(self.chk_top)
+        # lo social nuevo (esconder mis visitas, mi mural, presentaciones): se guarda al momento
+        from ... import perfil_social as PS
+        from .perfil_social_ui import AjustesPerfilSocial
+        self.ajustes_sociales = AjustesPerfilSocial(ctx, PS.api_de(ctx), perfil.get("usuario") or "")
+        c.addWidget(self.ajustes_sociales)
         c.addStretch(1)
 
         # ---- pie

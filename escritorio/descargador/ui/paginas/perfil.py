@@ -2,12 +2,17 @@
 """Perfil de una persona (el tuyo o el de otra): portada teñida con su color, notas,
 insignias, top del mes, afinidad, me gusta, amistad y su música subida.
 
+Lo social nuevo (perfil_social.py, igual que en la app): nota musical sobre la foto, Aro Caudal, racha,
+ánimo, canción de presentación, vitrina musical, mural, visitas, «completa tu perfil» y cumpleaños.
+Si la nube aún no tiene esas funciones, esas partes no salen y el perfil se ve como antes.
+
     PaginaPerfil(ctx, usuario=None)    # usuario=None -> mi perfil
 """
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget
 
+from ... import perfil_social as PS
 from ... import social as S
 from ...hilos import en_segundo_plano
 from .. import iconos
@@ -15,6 +20,7 @@ from ..componentes import Pagina, Portada, SinResultados
 from ..estilos import C
 from ..premium_estilos import nombre_efecto
 from . import perfil_comun as PC
+from . import perfil_social_ui as PSU
 
 
 class PaginaPerfil(Pagina):
@@ -24,7 +30,13 @@ class PaginaPerfil(Pagina):
         mio = ((getattr(ctx, "cuenta", None) or {}).get("usuario") or "").lower()
         self.usuario = (usuario or mio or "").strip().lstrip("@").lower()
         self.social = S.social_de(ctx)
+        self.api = PS.api_de(ctx) if self.social is not None else None
         self.p = None
+        self.ps = None                 # lo social nuevo (None: la nube aún no lo tiene o no se puede ver)
+        self.actividad = None          # mi semana (solo en el mío)
+        self.franja = None
+        self._visita_hecha = False     # la visita se anota una vez por cada vez que se abre
+        self._presentacion_sonada = False
         self._ocupado = False
         self.lienzo.alto_degradado = 380
         if self.social is None or not self.usuario:
@@ -41,17 +53,67 @@ class PaginaPerfil(Pagina):
         self.cuerpo.addStretch(1)
 
     def cargar(self):
+        self._callar_presentacion()
         self.vaciar()
         self.cargando("", "filas")
-        en_segundo_plano(self.social.ver_perfil, self.usuario, ok=self._pintar,
+        en_segundo_plano(self._traer, self.usuario, ok=self._llego,
                          error=self._fallo, dueno=self, urgente=True)
+
+    def _traer(self, usuario):
+        """El perfil y, a la vez, lo social nuevo. Si lo social falla, el perfil sale igual."""
+        from concurrent.futures import ThreadPoolExecutor
+        api = self.api
+        mio = usuario == ((getattr(self.ctx, "cuenta", None) or {}).get("usuario") or "").lower()
+
+        def social():
+            if api is None:
+                return None, None
+            try:
+                if mio:
+                    api.revisar_completo()     # por si lo completó desde «Editar perfil»
+                ps = api.de(usuario)
+            except Exception:  # noqa: BLE001
+                return None, None
+            act = None
+            if ps is not None and ps["es_mio"]:
+                try:
+                    act = api.actividad(7)
+                except Exception:  # noqa: BLE001
+                    act = None
+            return ps, act
+        with ThreadPoolExecutor(max_workers=1) as hilo:
+            futuro = hilo.submit(social)
+            p = self.social.ver_perfil(usuario)
+            ps, act = futuro.result()
+        return p, ps, act
+
+    def _llego(self, r):
+        p, ps, act = r
+        self.ps, self.actividad = ps, act
+        self._pintar(p)
+        if p is not None and not p["es_mio"] and not self._visita_hecha and self.api is not None:
+            self._visita_hecha = True
+            en_segundo_plano(self.api.registrar_visita, p["usuario"], urgente=True)
 
     def _fallo(self, e):
         self.error(S.explicar(e, "cargar este perfil"), self.cargar)
 
     # ------------------------------------------------------------ pintar
+    def _ps_visible(self, p):
+        """Lo social que se puede enseñar: nada si es privado y no es el mío (igual que en la app)."""
+        if self.ps is None or p is None or (p["privado"] and not p["es_mio"]):
+            return None
+        return self.ps
+
     def _pintar(self, p):
+        sonador = self.franja.sonador if self.franja is not None else None
+        self.franja = None
+        self.mural = None
         self.vaciar()
+        if sonador is not None and (p is None or p["privado"] or self._ps_visible(p) is None):
+            sonador.al_terminar = None
+            sonador.callar()
+            sonador = None
         if p is None:
             self.cuerpo.addWidget(SinResultados(
                 "usuario", "No encontramos este perfil",
@@ -60,10 +122,13 @@ class PaginaPerfil(Pagina):
             return
         self.p = p
         self.titulo = "Mi perfil" if p["es_mio"] else S.nombre_visible(p)
+        ps = self._ps_visible(p)
         color = PC.color_de(p)
+        if ps is not None and ps["animo"]:
+            color = PS.color_con_animo(color, ps["animo"])      # el ánimo tiñe el perfil
         self.set_color(PC.tinte(color, 0.30))
         col = PC.columna_central(self.cuerpo, 920)
-        col.addWidget(self._hero(p, color))
+        col.addWidget(self._hero(p, color, ps))
         if p["privado"]:
             col.addWidget(self._aviso_privado(p))
             self.cuerpo.addStretch(1)
@@ -73,6 +138,8 @@ class PaginaPerfil(Pagina):
         def poner(w):
             col.addWidget(w)
             tarjetas.append(w)
+        if ps is not None:
+            self._social_arriba(p, ps, color, poner, sonador)
         est = self._estadisticas(p, color)
         poner(est)
         if p["afinidad"] is not None:
@@ -83,16 +150,23 @@ class PaginaPerfil(Pagina):
             poner(self._invitar_a_completar())
         if p["cancion_fav"]:
             poner(self._favorita(p, color))
+        if ps is not None:
+            poner(self._vitrinas(p, ps, color))
         if p["insignias"]:
             poner(self._insignias(p))
         if p["top_artistas"] or p["top_canciones"]:
             poner(self._top(p, color))
         poner(self._listas(p))
+        if ps is not None and self.api is not None:
+            from .perfil_mural import SeccionMural
+            self.mural = SeccionMural(self.ctx, self.api, p["usuario"], S.nombre_visible(p), p["es_mio"], color,
+                                      al_cambiar_abierto=self._cambiar_mural if p["es_mio"] else None)
+            col.addWidget(self.mural)
         poner(self._subidas(p))
         self.cuerpo.addStretch(1)
         PC.entrada(tarjetas)
 
-    def _hero(self, p, color):
+    def _hero(self, p, color, ps=None):
         """Imagen de fondo a todo el ancho, un panel de cristal con el nombre encima y la foto
         grande solapada con el borde del fondo."""
         alto_fondo = 270
@@ -131,6 +205,8 @@ class PaginaPerfil(Pagina):
         cv.addWidget(PC.etiqueta("  ·  ".join(datos), f"color:{C['texto2']};font-size:13px;font-weight:600;"))
         if p["frase"]:
             cv.addWidget(PC.etiqueta(f"“{p['frase']}”", f"color:{C['texto']};font-size:14px;font-style:italic;"))
+        if ps is not None:
+            self._chips_sociales(p, ps, cv)
         fl.addWidget(cristal)
         v.addWidget(self.fondo)
         fila_acc = QHBoxLayout()
@@ -138,11 +214,220 @@ class PaginaPerfil(Pagina):
         fila_acc.addLayout(self._acciones(p))
         v.addLayout(fila_acc)
         v.addStretch(1)
+        animar = not PSU.quieto(self.ctx)
+        if ps is not None and ps["cumple_hoy"]:
+            self.fiesta = PSU.FiestaCumple(animar, padre=self.fondo)
+            self.fiesta.setGeometry(0, 0, 2000, alto_fondo)
+            self.fiesta.raise_()
+        self.aro = None
+        if ps is not None and ps["aro"] and _sin_marco(marco):
+            self.aro = PSU.AroCaudal(148, 4, animar, padre=cont)
+            self.aro.move(26 - self.aro.margen, alto_fondo - 78 - self.aro.margen)
+            self.aro.raise_()
         av = PC.Avatar(148, S.nombre_visible(p), color, p["foto_url"], anillo=C["panel"], padre=cont,
                        animar=True, marco=marco, marco_siempre=True, persona_id=p.get("id"))
         av.move(26, alto_fondo - 78)
         av.raise_()
+        self.burbuja = None
+        if ps is not None and (ps["nota"] is not None or p["es_mio"]):
+            b = PSU.BurbujaNota(ps["nota"], invitar=p["es_mio"], color=color, ancho=164, animar=animar, padre=cont)
+            b.pulsado.connect(self._tocar_nota)
+            b.move(max(4, 26 + 74 - b.width() // 2), max(4, alto_fondo - 78 - b.height() + 18))
+            b.raise_()
+            self.burbuja = b
         return cont
+
+    # ------------------------------------------------------------ lo social nuevo
+    def _chips_sociales(self, p, ps, cv):
+        """En el cristal, bajo el nombre: el ánimo y la racha."""
+        mio = p["es_mio"]
+        hay_animo = ps["animo"] is not None or mio
+        racha = ps["racha"]
+        hay_racha = racha is not None and (racha["actual"] > 0 or mio)
+        if not (hay_animo or hay_racha):
+            return
+        fila = QHBoxLayout()
+        fila.setContentsMargins(0, 4, 0, 0)
+        fila.setSpacing(8)
+        self.chip_animo = None
+        if hay_animo:
+            self.chip_animo = PSU.ChipAnimo(ps["animo"], mio, self._elegir_animo if mio else None)
+            fila.addWidget(self.chip_animo)
+        self.llama = None
+        if hay_racha:
+            self.llama = PSU.LlamaRacha(racha, animar=not PSU.quieto(self.ctx))
+            fila.addWidget(self.llama)
+        fila.addStretch(1)
+        cv.addLayout(fila)
+
+    def _social_arriba(self, p, ps, color, poner, sonador=None):
+        """Bajo la cabecera: cumpleaños, «completa tu perfil», mi semana y la canción de presentación."""
+        mio = p["es_mio"]
+        animar = not PSU.quieto(self.ctx)
+        if not mio and ps["cumple_hoy"] and ps["puedo_escribir_mural"]:
+            poner(PSU.BotonCumple(S.nombre_visible(p), self._dedicar_cumple))
+        if mio:
+            pasos = ps["pasos"]
+            if ps["completo"] or pasos:
+                self.progreso = PSU.ProgresoPerfil(pasos, ps["completo"], ps["usar_aro_completo"], animar)
+                self.progreso.paso.connect(self._paso)
+                self.progreso.cambiar_aro.connect(self._cambiar_aro)
+                poner(self.progreso)
+            if self.actividad is not None:
+                vis = PSU.TarjetaVisitas(self.actividad, color)
+                vis.pulsado.connect(lambda: PSU.DialogoVisitas(self.ctx, self.actividad, self).exec())
+                poner(vis)
+        if ps["presentacion"] is not None or mio:
+            suena = not self._presentacion_sonada
+            self._presentacion_sonada = True       # una vez por cada vez que se abre el perfil
+            self.franja = PSU.FranjaPresentacion(self.ctx, ps["presentacion"], p["usuario"], color, self.api,
+                                                 propia=mio, al_editar=self._editar_presentacion if mio else None,
+                                                 sonar_sola=suena, sonador=sonador)
+            poner(self.franja)
+        elif sonador is not None:
+            sonador.al_terminar = None
+            sonador.callar()
+
+    def _vitrinas(self, p, ps, color):
+        """La vitrina musical y, al lado, la de logros."""
+        caja = QWidget()
+        h = QHBoxLayout(caja)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(12)
+        mio = p["es_mio"]
+        self.vitrina = PSU.VitrinaMusical(ps["vitrina"], color, mio, self._editar_vitrina if mio else None)
+        self.vitrina.abrir.connect(self._abrir_pieza)
+        h.addWidget(self.vitrina, 3)
+        try:
+            from ..logros_ui import VitrinaLogros
+            self.vitrina_logros = VitrinaLogros(self.ctx, p["usuario"], mio)
+            h.addWidget(self.vitrina_logros, 2)
+        except Exception:  # noqa: BLE001
+            self.vitrina_logros = None
+        caja.setVisible(self.vitrina.isVisibleTo(caja) or self.vitrina_logros is not None)
+        return caja
+
+    def _abrir_pieza(self, x):
+        if x["tipo"] == "cancion":
+            pista = PS.pista_de_cancion(x["cancion"])
+            if pista:
+                self.ctx.reproducir_pista(pista)
+            return
+        self._abrir_lista({"id": x["id"], "nombre": x.get("nombre")}, self.p["es_mio"])
+
+    def _guardar_social(self, funcion, *args, que="guardar eso", aviso=None):
+        if self.api is None:
+            return
+
+        def listo(ps):
+            if ps is not None:
+                self.ps = ps
+            if aviso:
+                PC.aviso(self.ctx, aviso)
+            self._pintar(self.p)
+        en_segundo_plano(funcion, *args, ok=listo,
+                         error=lambda e: PC.aviso(self.ctx, S.explicar(e, que)), dueno=self, urgente=True)
+
+    def _tocar_nota(self):
+        ps = self.ps
+        if ps is None or self.api is None:
+            return
+        p = self.p
+        nota = ps["nota"]
+        if nota is None:
+            if p["es_mio"]:
+                d = PSU.DialogoPublicarNota(self.ctx, self.api, p["publico"], None, self)
+                if d.exec() and d.nota is not None:
+                    self._nota_cambio(d.nota, "Tu nota ya está arriba de tu foto durante 24 horas.")
+            return
+        d = PSU.DialogoVerNota(self.ctx, self.api, nota, usuario=p["usuario"], nombre=S.nombre_visible(p),
+                               puede_reaccionar=p["relacion"] == "amigo", publico=p["publico"], padre=self)
+        d.cambio.connect(self._nota_cambio)
+        d.exec()
+
+    def _nota_cambio(self, nota, aviso=None):
+        if self.ps is None:
+            return
+        self.ps = dict(self.ps)
+        self.ps["nota"] = nota
+        if self.ps.get("pasos") is not None and nota is not None:
+            self.ps["pasos"] = dict(self.ps["pasos"], nota=True)
+        if aviso:
+            PC.aviso(self.ctx, aviso)
+        self._pintar(self.p)
+
+    def _elegir_animo(self):
+        d = PSU.DialogoAnimo((self.ps or {}).get("animo"), self)
+        if d.exec() != QDialog.Accepted:
+            return
+        self._guardar_social(self.api.guardar_animo, None if d.quitar else d.resultado, que="guardar tu ánimo")
+
+    def _editar_presentacion(self):
+        d = PSU.DialogoPresentacion(self.ctx, (self.ps or {}).get("presentacion"), self)
+        if d.exec() != QDialog.Accepted:
+            return
+        self._guardar_social(self.api.guardar_presentacion, None if d.quitar else d.resultado,
+                             que="guardar tu presentación")
+
+    def _editar_vitrina(self):
+        def abrir(listas):
+            d = PSU.DialogoVitrina(self.ctx, (self.ps or {}).get("vitrina") or [], listas or [], self)
+            if d.exec() == QDialog.Accepted and d.resultado is not None:
+                self._guardar_social(self.api.guardar_vitrina, d.resultado, que="guardar tu vitrina")
+        en_segundo_plano(self.social.listas_de_perfil, self.usuario, ok=abrir, error=lambda _e: abrir([]),
+                         dueno=self, urgente=True)
+
+    def _cambiar_aro(self, si):
+        self._guardar_social(self.api.guardar, {"usar_aro_completo": bool(si)}, que="cambiar el aro")
+
+    def _cambiar_mural(self, abrir, recargar=None):
+        def listo(ps):
+            if ps is not None:
+                self.ps = ps
+            PC.aviso(self.ctx, "Tu mural está abierto." if abrir else "Cerraste tu mural.")
+            if recargar:
+                recargar()
+        en_segundo_plano(self.api.guardar, {"mural_abierto": bool(abrir)}, ok=listo,
+                         error=lambda e: PC.aviso(self.ctx, S.explicar(e, "cambiar tu mural")),
+                         dueno=self, urgente=True)
+
+    def _paso(self, k):
+        """Un paso de «completa tu perfil»: lleva a donde se hace."""
+        if k in ("foto", "descripcion"):
+            self._editar()
+        elif k == "nota":
+            self._tocar_nota()
+        elif k == "vitrina":
+            self._editar_vitrina()
+        elif k == "presentacion":
+            self._editar_presentacion()
+        elif k == "animo":
+            self._elegir_animo()
+
+    def _dedicar_cumple(self):
+        from .perfil_mural import dedicar
+        if dedicar(self.ctx, self.api, self.p["usuario"], S.nombre_visible(self.p), True, self):
+            m = getattr(self, "mural", None)
+            if m is not None:
+                try:
+                    m.cargar()
+                except RuntimeError:
+                    pass
+
+    def _callar_presentacion(self):
+        f = self.franja
+        if f is not None:
+            try:
+                f.salir()
+            except RuntimeError:
+                pass
+
+    def hideEvent(self, e):
+        # al dejar el perfil el fragmento se calla; al minimizar la ventana, no
+        ventana = self.window()
+        if ventana is None or not ventana.isMinimized():
+            self._callar_presentacion()
+        super().hideEvent(e)
 
     def _premium_de(self, p):
         """(marco, efecto) de esta persona. En mi perfil se ve al instante lo que acabo de elegir."""
@@ -220,7 +505,7 @@ class PaginaPerfil(Pagina):
 
     def _compartir(self):
         from .perfil_compartir import DialogoCompartirPerfil
-        DialogoCompartirPerfil(self.ctx, self.p, self).exec()
+        DialogoCompartirPerfil(self.ctx, self.p, self, social=self._ps_visible(self.p)).exec()
 
     def _etiqueta_estado(self, texto, ayuda=""):
         et = QLabel(texto)
@@ -565,6 +850,12 @@ class PaginaPerfil(Pagina):
             PC.reproducir_subidas(self.ctx, self.social, pub, pub.index(s), self)
         else:
             PC.reproducir_subidas(self.ctx, self.social, [s], 0, self)
+
+
+def _sin_marco(marco):
+    """¿Sin marco de donador? (el Aro Caudal solo se pone si no lleva otro)."""
+    from ...premium_datos import NINGUNO
+    return not marco or marco == NINGUNO
 
 
 def _h(t):

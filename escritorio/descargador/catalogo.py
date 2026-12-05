@@ -32,7 +32,12 @@ _local = threading.local()
 
 
 class ErrorCatalogo(Exception):
-    pass
+    """`tipo`: el de `tipo_error` ('edad', 'bot', 'no_disponible', 'red', 'otro') o ''.
+    El reproductor lo mira para buscar otra subida de la canción: el texto ya va traducido."""
+
+    def __init__(self, mensaje="", tipo=""):
+        super().__init__(mensaje)
+        self.tipo = tipo
 
 
 def _yt():
@@ -1358,19 +1363,19 @@ def _extraer_con_respaldo(url, o):
             time.sleep(1.0)
     texto = str(ultimo)
     tipo = tipo_error(texto)
+    # escuchar música nunca pide cuenta: ninguno de estos avisos manda a iniciar sesión
     if tipo == "edad":
-        raise ErrorCatalogo("Este video tiene restricción de edad y YouTube solo lo muestra con "
-                            "sesión iniciada. En Ajustes › Tu cuenta de YouTube elige Firefox o un "
-                            "archivo de cookies (Chrome, Edge y Brave no dejan leer la suya).") from ultimo
+        raise ErrorCatalogo("YouTube no deja abrir este videoclip por aquí y no hay otra versión "
+                            "de la canción.", "edad") from ultimo
     if tipo == "bot":
         raise ErrorCatalogo("YouTube frenó un rato las peticiones de esta conexión. Caudal ya "
-                            "probó otra vía sin éxito: espera unos minutos y vuelve a darle.") from ultimo
+                            "probó otra vía sin éxito: espera unos minutos y vuelve a darle.", "bot") from ultimo
     if tipo == "no_disponible":
-        raise ErrorCatalogo("Este contenido ya no está disponible.") from ultimo
+        raise ErrorCatalogo("Este contenido ya no está disponible.", "no_disponible") from ultimo
     if tipo == "red":
         raise ErrorCatalogo("No se pudo conectar con YouTube. Revisa tu internet y vuelve a "
-                            "intentarlo.") from ultimo
-    raise ErrorCatalogo("No se pudo abrir: " + texto.replace("ERROR:", "").strip()[:200]) from ultimo
+                            "intentarlo.", "red") from ultimo
+    raise ErrorCatalogo("No se pudo abrir: " + texto.replace("ERROR:", "").strip()[:200], "otro") from ultimo
 
 
 _en_vuelo = {}            # lo que se está resolviendo ahora: quien pida lo mismo espera ese y no lo repite

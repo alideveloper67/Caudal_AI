@@ -11,6 +11,9 @@ en supabase/JUNTOS.md: la PC y el telefono pueden estar en la misma sala.
 - Cada invitado mide la diferencia entre su reloj y el del anfitrion con
   ping/pong y salta a su posicion si se aleja mas de 1,5 s.
 - Si el anfitrion se va, lo es el miembro que lleva mas tiempo en la sala.
+- Cualquiera de la sala puede cambiar la cancion (si el anfitrion no puso «Solo
+  yo»): se lo pide al anfitrion con `pedir`, el lo hace en su reproductor y su
+  `estado` lo lleva a todos. Asi sigue habiendo una sola fuente de verdad.
 
 Hilos: el websocket vive en un hilo propio. Todo lo que llega se entrega con
 `despachar(funcion)`, que debe ejecutarla en el hilo del dueno (en la app, el
@@ -129,6 +132,90 @@ def _entero(v, defecto=0):
         return int(v)
     except (TypeError, ValueError):
         return defecto
+
+
+# ======================================================== cambiar la cancion
+
+# Lo que cualquiera de la sala puede pedirle al anfitrion (evento `pedir`).
+ACCIONES_PEDIR = ("pista", "siguiente", "anterior", "pausa", "seguir", "ir")
+INTERVALO_PEDIDOS_MS = 2000          # lo minimo entre dos cambios de una persona (quien pide)
+INTERVALO_ANFITRION_MS = 1800        # el anfitrion admite algo menos: la red junta pedidos
+ESPERA_PEDIDO_MS = 4000              # sin `estado` con el cambio en este tiempo: no se aplico
+
+
+def pedido_valido(d):
+    """Un pedido limpio, o None si no sirve. Una cancion pedida debe estar en
+    internet (`video_id`): un archivo de quien pide no le sirve a nadie mas."""
+    if not isinstance(d, dict):
+        return None
+    accion = str(d.get("accion") or "")
+    if accion not in ACCIONES_PEDIR:
+        return None
+    de = str(d.get("de") or "")
+    n = str(d.get("n") or "")
+    if not de or not n or len(n) > 64:
+        return None
+    nombre = str(d.get("nombre") or "").strip()[:40] or "Alguien"
+    r = {"de": de, "n": n, "accion": accion, "nombre": nombre,
+         "a": str(d.get("a") or ""), "desde": str(d.get("desde") or "")}
+    if accion == "pista":
+        p = d.get("pista")
+        if not isinstance(p, dict):
+            return None
+        limpia = pista_para_compartir(p)
+        if not str(limpia.get("video_id") or ""):
+            return None
+        r["pista"] = limpia
+    if accion == "ir":
+        pos = d.get("pos")
+        if isinstance(pos, bool) or not isinstance(pos, (int, float)) or pos < 0:
+            return None
+        r["pos"] = int(round(pos))
+    return r
+
+
+def texto_cambio(ult):
+    """Lo que ve la sala cuando alguien cambia algo («Ana puso «Flores».»)."""
+    quien = str((ult or {}).get("nombre") or "").strip() or "Alguien"
+    accion = str((ult or {}).get("accion") or "")
+    if accion == "pista":
+        t = str(ult.get("titulo") or "").strip()
+        return f"{quien} puso «{t}»." if t else f"{quien} cambió la canción."
+    if accion == "siguiente":
+        return f"{quien} pasó a la siguiente canción."
+    if accion == "anterior":
+        return f"{quien} volvió a la canción anterior."
+    if accion == "pausa":
+        return f"{quien} pausó la música."
+    if accion == "seguir":
+        return f"{quien} reanudó la música."
+    if accion == "ir":
+        s = _entero(ult.get("pos")) // 1000
+        return f"{quien} movió la canción a {s // 60}:{s % 60:02d}."
+    return f"{quien} cambió la canción."
+
+
+class FiltroPedidos:
+    """El anfitrion no aplica dos veces el mismo pedido (mismo `n`) ni mas de
+    uno cada `intervalo_ms` de una misma persona: sin bucles ni dobles cambios."""
+
+    def __init__(self, intervalo_ms=INTERVALO_ANFITRION_MS, recordar=200):
+        self.intervalo_ms = intervalo_ms
+        self.recordar = recordar
+        self._vistos = {}        # n -> None, en orden de llegada
+        self._ultimo = {}
+
+    def admitir(self, n, de, ahora):
+        if n in self._vistos:
+            return False
+        self._vistos[n] = None
+        if len(self._vistos) > self.recordar:
+            del self._vistos[next(iter(self._vistos))]
+        u = self._ultimo.get(de)
+        if u is not None and ahora - u < self.intervalo_ms:
+            return False
+        self._ultimo[de] = ahora
+        return True
 
 
 class ErrorJuntos(Exception):
@@ -424,6 +511,28 @@ class Control:
     def reanudar(self):
         raise NotImplementedError
 
+    def tocar_ahora(self, pista):
+        """El anfitrion pone ya esta cancion (lo que tenia en la cola sigue detras)."""
+        self.cargar(pista)
+
+    def siguiente(self):
+        raise NotImplementedError
+
+    def anterior(self):
+        raise NotImplementedError
+
+
+def _pista_local(pista):
+    """La pista que llega por la sala, como la que usa el Reproductor de la app."""
+    from .catalogo import nueva_pista
+    vid = str(pista.get("video_id") or "")
+    artista = str(pista.get("artista") or "")
+    return nueva_pista(vid, str(pista.get("titulo") or ""),
+                       [{"nombre": a.strip(), "id": ""} for a in artista.split(",") if a.strip()],
+                       duracion=_entero(pista.get("duracion")),
+                       miniatura=str(pista.get("miniatura") or ""),
+                       es_video=bool(pista.get("es_video")))
+
 
 class ControlReproductor(Control):
     """El Reproductor de la app visto como Control (hilo de la interfaz)."""
@@ -449,14 +558,7 @@ class ControlReproductor(Control):
         return self.r.estado == "cargando"
 
     def cargar(self, pista, inicio_ms=0, pausado=False):
-        from .catalogo import nueva_pista
-        vid = str(pista.get("video_id") or "")
-        artista = str(pista.get("artista") or "")
-        p = nueva_pista(vid, str(pista.get("titulo") or ""),
-                        [{"nombre": a.strip(), "id": ""} for a in artista.split(",") if a.strip()],
-                        duracion=_entero(pista.get("duracion")),
-                        miniatura=str(pista.get("miniatura") or ""),
-                        es_video=bool(pista.get("es_video")))
+        p = _pista_local(pista)
         r = self.r
         r.original = [p]
         r.secuencia = [p]
@@ -474,6 +576,22 @@ class ControlReproductor(Control):
 
     def reanudar(self):
         self.r.reanudar()
+
+    def tocar_ahora(self, pista):
+        p = _pista_local(pista)
+        r = self.r
+        if r.actual is None:
+            r.reproducir_lista([p], 0, {"tipo": "juntos", "id": "", "titulo": self.titulo})
+            return
+        # suena ya y lo que estaba en la cola sigue detras
+        r.proximas[0:0] = [p]
+        r.saltar_a_proxima(0)
+
+    def siguiente(self):
+        self.r.siguiente()
+
+    def anterior(self):
+        self.r.anterior()
 
 
 # ======================================================================= sala
@@ -549,6 +667,27 @@ class SalaJuntos:
         self._env_forzado = 0
         self._proximo_ping = 0
         self._espera_anfitrion = 0
+        self._aplicando = False
+        # --- cambiar la cancion entre todos (evento `pedir`)
+        self.todos_pueden = True          # ajuste del anfitrion: True = todos, False = «Solo yo»
+        self._filtro = FiltroPedidos()
+        self._ult_pedido = None           # ultimo pedido aplicado: viaja en `estado` como `ult`
+        self._por = None                  # quien puso la cancion que suena {de, nombre}
+        self._por_clave = ""
+        self._por_esperado = None         # (clave, {de, nombre}) de la que se esta poniendo
+        self._contador_pedidos = 0
+        self._ultimo_pedido_en = 0
+        self._pendiente = None            # el pedido mandado que espera su `estado`
+        self._ult_vistos = {}
+        self._estado_visto = False
+        # lo ultimo visto en el reproductor del invitado (para notar lo que toca el usuario)
+        self._clave_local = ""
+        self._sonando_local = False
+        self._clave_tic = ""
+        self._pos_local = 0
+        self._pos_local_en = 0
+        self._cargaba_local = False
+        self._accion_propia_en = 0
 
     # ------------------------------------------------------------ datos
     @property
@@ -577,6 +716,45 @@ class SalaJuntos:
             return self.control.pista
         p = (self.ultimo_estado or {}).get("pista")
         return p if isinstance(p, dict) else None
+
+    @property
+    def puedo_cambiar(self):
+        """El anfitrion siempre; los demas si el no puso «Solo yo»."""
+        return self.soy_anfitrion or (self.ultimo_estado or {}).get("todos") is not False
+
+    @property
+    def sala_suena(self):
+        if self.soy_anfitrion:
+            return bool(self.control.sonando)
+        return (self.ultimo_estado or {}).get("sonando") is True
+
+    @property
+    def esperando_cambio(self):
+        return self._pendiente is not None
+
+    @property
+    def por_sala(self):
+        """Quien puso la cancion que suena: {de, nombre} o None."""
+        if self.soy_anfitrion:
+            return self._por
+        p = (self.ultimo_estado or {}).get("por")
+        return p if isinstance(p, dict) else None
+
+    @property
+    def texto_puesta_por(self):
+        """«Puesta por Ana» / «La pusiste tú», o None."""
+        p = self.por_sala
+        if not p or not self.pista_sala:
+            return None
+        if p.get("de") == self.mi_id:
+            return "La pusiste tú"
+        n = str(p.get("nombre") or "").strip()
+        return f"Puesta por {n}" if n else None
+
+    @property
+    def _nombre_anfitrion(self):
+        a = self.anfitrion
+        return a.nombre if a is not None else "quien pone la música"
 
     def _avisar(self):
         if self.al_cambio:
@@ -651,7 +829,30 @@ class SalaJuntos:
         self._reiniciar_reloj()
         if nuevo.id == self.mi_id:
             self.aviso = "Ahora eres quien pone la música."
+            self._heredar_sala()
             self._mandar_estado()
+        self._avisar()
+
+    def _heredar_sala(self):
+        """Al pasar a poner la musica se sigue con el ajuste de la sala y con
+        quien puso lo que suena."""
+        self._pendiente = None
+        e = self.ultimo_estado
+        if not e:
+            return
+        if isinstance(e.get("todos"), bool):
+            self.todos_pueden = e["todos"]
+        p = e.get("pista")
+        self._por_clave = clave_pista(p if isinstance(p, dict) else None)
+        self._por = e.get("por") if isinstance(e.get("por"), dict) else None
+
+    def fijar_todos_pueden(self, v):
+        """Anfitrion: «Todos pueden cambiar la canción» (True) o «Solo yo» (False)."""
+        v = bool(v)
+        if not self.soy_anfitrion or self.todos_pueden == v:
+            return
+        self.todos_pueden = v
+        self._mandar_estado()
         self._avisar()
 
     def _reiniciar_reloj(self):
@@ -671,7 +872,10 @@ class SalaJuntos:
         self._avisar()
 
     def al_cambiar_reproductor(self):
-        if not self.abierta or self.cerrada or not self.soy_anfitrion:
+        if not self.abierta or self.cerrada:
+            return
+        if not self.soy_anfitrion:
+            self._vigilar_invitado()
             return
         if (clave_pista(self.control.pista) != self._env_clave
                 or self.control.sonando != self._env_sonando):
@@ -687,10 +891,217 @@ class SalaJuntos:
         self._env_pos = int(self.control.posicion_ms)
         self._env_en = ahora
         self._seq += 1
+        # quien puso lo que suena: el que lo pidio, o el anfitrion si lo puso el
+        if self._env_clave != self._por_clave:
+            self._por_clave = self._env_clave
+            esperado, self._por_esperado = self._por_esperado, None
+            if not p:
+                self._por = None
+            elif esperado and esperado[0] == self._env_clave:
+                self._por = esperado[1]
+            else:
+                self._por = {"de": self.mi_id, "nombre": self.nombre}
+            cambio_por = True
+        else:
+            cambio_por = False
         self.canal.difundir("estado", {
             "de": self.mi_id, "rango": self._rango_anfitrion, "seq": self._seq,
             "pista": pista_para_compartir(p) if p else None,
-            "pos": self._env_pos, "sonando": self._env_sonando, "t": ahora})
+            "pos": self._env_pos, "sonando": self._env_sonando, "t": ahora,
+            # campos nuevos (las versiones viejas los ignoran)
+            "todos": self.todos_pueden, "por": self._por, "ult": self._ult_pedido})
+        if cambio_por:
+            self._avisar()       # la pantalla muestra quien la puso
+
+    # ------------------------------------------------------------ cambiar la cancion
+    def cambiar(self, accion, pista=None, pos_ms=None):
+        """Cambia lo que suena en la sala (`accion` de ACCIONES_PEDIR). Quien pone
+        la musica lo hace en su reproductor; los demas se lo piden y su `estado`
+        lo trae a todos. Devuelve un texto si no se pudo, o None si salio."""
+        if self.cerrada or not self.abierta or accion not in ACCIONES_PEDIR:
+            return None
+        if self.soy_anfitrion:
+            if accion == "pista" and not pista:
+                return None
+            p = {"accion": accion, "de": self.mi_id, "nombre": self.nombre}
+            if pista:
+                p["pista"] = dict(pista)
+            if pos_ms is not None:
+                p["pos"] = int(pos_ms)
+            self._aplicar(p, propio=True)
+            return None
+        no = self._motivo_no_pedir(accion, pista)
+        if no:
+            return no
+        self._enviar_pedido(accion, pista=pista, pos_ms=pos_ms, local=False)
+        return None
+
+    def _motivo_no_pedir(self, accion, pista):
+        if self.anfitrion_id is None:
+            return "Aún no hay nadie poniendo la música. Espera un momento."
+        if not self.puedo_cambiar:
+            return f"En esta sala solo {self._nombre_anfitrion} cambia la canción."
+        if accion == "pista" and not str((pista or {}).get("video_id") or ""):
+            return ("Esa canción está solo en tu aparato: los demás no la pueden oír. "
+                    "Elige una de internet.")
+        if ahora_ms() - self._ultimo_pedido_en < INTERVALO_PEDIDOS_MS:
+            return "Espera un momento antes de volver a cambiar la canción."
+        return None
+
+    def _enviar_pedido(self, accion, pista=None, pos_ms=None, local=False):
+        ahora = ahora_ms()
+        self._contador_pedidos += 1
+        n = f"{self.mi_id}-{self._contador_pedidos}"
+        desde = clave_pista(self.pista_sala)
+        limpia = pista_para_compartir(pista) if pista else None
+        d = {"de": self.mi_id, "a": self.anfitrion_id, "accion": accion,
+             "nombre": self.nombre, "n": n, "desde": desde}
+        if limpia is not None:
+            d["pista"] = limpia
+        if pos_ms is not None:
+            d["pos"] = max(0, int(pos_ms))
+        self.canal.difundir("pedir", d)
+        self._ultimo_pedido_en = ahora
+        self._pendiente = {"n": n, "accion": accion, "en": ahora, "desde": desde,
+                           "local": local, "clave": clave_pista(limpia)}
+        self._avisar()
+
+    def _al_pedir(self, d):
+        """Anfitrion: llega un pedido de alguien de la sala."""
+        if not self.soy_anfitrion:
+            return
+        p = pedido_valido(d)
+        if p is None or p["de"] == self.mi_id:
+            return
+        if p["a"] and p["a"] != self.mi_id:
+            return
+        if not self.todos_pueden:
+            return
+        if not self._filtro.admitir(p["n"], p["de"], ahora_ms()):
+            return
+        # pedido sobre una cancion que ya no suena (p. ej. acabo a la vez): se ignora
+        if (p["accion"] != "pista" and p["desde"]
+                and p["desde"] != clave_pista(self.control.pista)):
+            return
+        self._aplicar(p)
+
+    def _aplicar(self, p, propio=False):
+        """Hace en el reproductor propio lo pedido y lo anuncia con un `estado`
+        (que lleva `ult`)."""
+        accion = p["accion"]
+        pista = p.get("pista") if isinstance(p.get("pista"), dict) else None
+        if not propio:
+            self._ult_pedido = {"n": p["n"], "de": p["de"], "nombre": p["nombre"],
+                                "accion": accion}
+            if pista:
+                self._ult_pedido["titulo"] = str(pista.get("titulo") or "")
+            if p.get("pos") is not None:
+                self._ult_pedido["pos"] = p["pos"]
+            self.aviso = texto_cambio(self._ult_pedido)
+            self._avisar()
+        c = self.control
+        try:
+            if accion == "pista":
+                if not pista:
+                    return
+                self._por_esperado = (clave_pista(pista),
+                                      {"de": p["de"], "nombre": p["nombre"]})
+                c.tocar_ahora(pista)
+            elif accion == "siguiente":
+                c.siguiente()
+            elif accion == "anterior":
+                c.anterior()
+            elif accion == "pausa":
+                c.pausar()
+            elif accion == "seguir":
+                c.reanudar()
+            elif accion == "ir":
+                c.buscar(_entero(p.get("pos")))
+        except Exception:  # noqa: BLE001 - un fallo del reproductor no tumba la sala
+            self._por_esperado = None
+        # siempre: asi quien lo pidio sabe que llego (aunque no cambiara nada)
+        self._mandar_estado()
+
+    # --- invitado: lo que el usuario toca en su reproductor se pide, no se deshace
+    def _vigilar_invitado(self):
+        c = self.control
+        clave = clave_pista(c.pista)
+        sonando = bool(c.sonando)
+        clave_antes, sonaba_antes = self._clave_local, self._sonando_local
+        self._clave_local, self._sonando_local = clave, sonando
+        e = self.ultimo_estado
+        if not e or self.soy_anfitrion or self.cerrada or self.anfitrion_id is None:
+            return
+        if (self._aplicando or self._cargando_clave
+                or ahora_ms() - self._accion_propia_en < 1500):
+            return
+        if self._pendiente and self._pendiente["local"]:
+            return
+        sala_p = e.get("pista") if isinstance(e.get("pista"), dict) else None
+        clave_sala = clave_pista(sala_p)
+        # la cancion de la sala acabo sola en este aparato: no es un cambio del usuario
+        if self._cerca_del_final(sala_p):
+            return
+        if clave != clave_antes and clave and clave != clave_sala:
+            p = c.pista or {}
+            accion = "siguiente" if p.get("_auto") and clave_antes == clave_sala else "pista"
+            self._pedir_desde_reproductor(accion, pista=p if accion == "pista" else None)
+        elif clave == clave_sala and clave and clave == clave_antes and not c.cargando:
+            sala_suena = e.get("sonando") is True
+            if sonaba_antes and not sonando and sala_suena:
+                self._pedir_desde_reproductor("pausa")
+            elif not sonaba_antes and sonando and not sala_suena:
+                self._pedir_desde_reproductor("seguir")
+
+    def _cerca_del_final(self, p):
+        dur = _entero((p or {}).get("duracion")) * 1000
+        return dur > 0 and self._pos_local >= dur - 4000
+
+    def _vigilar_salto(self, ahora):
+        """Invitado: el usuario movio la barra de su reproductor (cada 0,5 s)."""
+        c = self.control
+        clave = clave_pista(c.pista)
+        pos = int(c.posicion_ms)
+        sonando = bool(c.sonando)
+        antes, antes_en = self._pos_local, self._pos_local_en
+        misma = clave == self._clave_tic
+        cargaba = self._cargaba_local
+        self._clave_tic, self._pos_local, self._pos_local_en = clave, pos, ahora
+        self._cargaba_local = bool(c.cargando)
+        e = self.ultimo_estado
+        if (not e or not misma or not antes_en or cargaba or c.cargando or self._aplicando
+                or self._cargando_clave or ahora - self._ultimo_salto < 2500
+                or ahora - self._accion_propia_en < 1500):
+            return
+        if self._pendiente and self._pendiente["local"]:
+            return
+        sala_p = e.get("pista") if isinstance(e.get("pista"), dict) else None
+        if not clave or clave != clave_pista(sala_p):
+            return
+        avance = pos - antes
+        esperado = ahora - antes_en if sonando else 0
+        # un corte de red solo frena la cancion (avance ~0): un salto la mueve de golpe
+        if avance > esperado + 3000 or avance < -2000:
+            self._pedir_desde_reproductor("ir", pos_ms=pos)
+
+    def _pedir_desde_reproductor(self, accion, pista=None, pos_ms=None):
+        no = self._motivo_no_pedir(accion, pista)
+        if no:
+            # no se puede: el siguiente paso de _seguir lo deja como en la sala
+            self.aviso = no
+            self._avisar()
+            return
+        self._enviar_pedido(accion, pista=pista, pos_ms=pos_ms, local=True)
+
+    def _texto_sin_respuesta(self):
+        e = self.ultimo_estado or {}
+        quien = self._nombre_anfitrion
+        if self.ultimo_estado is not None and "todos" not in e:
+            return (f"{quien} tiene una versión de Caudal que aún no deja a los demás "
+                    "cambiar la canción. Pídele que actualice la app.")
+        if e.get("todos") is False:
+            return f"En esta sala solo {quien} cambia la canción."
+        return f"Tu cambio no llegó a {quien}. Inténtalo otra vez."
 
     def tic(self):
         """Cada 0,5 s desde el hilo del dueno."""
@@ -712,6 +1123,14 @@ class SalaJuntos:
                 self._env_forzado = 0
                 self._mandar_estado()
         else:
+            pend = self._pendiente
+            if pend and ahora - pend["en"] > ESPERA_PEDIDO_MS:
+                # no volvio: version vieja del anfitrion, «Solo yo» o se perdio
+                self._pendiente = None
+                self.aviso = self._texto_sin_respuesta()
+                self._avisar()
+            self._vigilar_invitado()
+            self._vigilar_salto(ahora)
             self._seguir()
 
     # ------------------------------------------------------------ invitados
@@ -720,6 +1139,8 @@ class SalaJuntos:
             return
         if ev == "estado":
             self._al_estado(d)
+        elif ev == "pedir":
+            self._al_pedir(d)
         elif ev == "hola":
             # alguien entro: que reciba ya lo que suena (y lo ultimo del chat)
             if self.soy_anfitrion:
@@ -752,6 +1173,7 @@ class SalaJuntos:
             self._reiniciar_reloj()
             if self.soy_anfitrion:
                 self.aviso = "Te pasaron el mando: ahora pones la música."
+                self._heredar_sala()
                 self._mandar_estado()
             self._avisar()
         elif ev == "reaccion":
@@ -776,8 +1198,32 @@ class SalaJuntos:
         self._espera_anfitrion = 0
         self.ultimo_estado = d
         self._recibido_en = ahora_ms()
+        self._al_ultimo_cambio(d)
         self._seguir()
         self._avisar()
+
+    def _al_ultimo_cambio(self, d):
+        """Invitado: el `estado` trae el ultimo cambio pedido (`ult`): si es el
+        mio, ya llego; si es de otro, se avisa. Lo que habia al entrar no."""
+        ult = d.get("ult")
+        pend = self._pendiente
+        if isinstance(ult, dict):
+            n = str(ult.get("n") or "")
+            if n and n not in self._ult_vistos:
+                self._ult_vistos[n] = None
+                if len(self._ult_vistos) > 200:
+                    del self._ult_vistos[next(iter(self._ult_vistos))]
+                if pend and pend["n"] == n:
+                    self._pendiente = None
+                elif self._estado_visto and ult.get("de") != self.mi_id:
+                    self.aviso = texto_cambio(ult)
+        p = d.get("pista")
+        clave = clave_pista(p if isinstance(p, dict) else None)
+        if self._pendiente:
+            # la sala ya paso a otra cosa: lo pedido sobre la anterior ya no cuenta
+            if (clave == pend["clave"]) if pend["accion"] == "pista" else (clave != pend["desde"]):
+                self._pendiente = None
+        self._estado_visto = True
 
     def _medir_reloj(self):
         if self.soy_anfitrion or self.anfitrion_id is None or self.cerrada:
@@ -804,9 +1250,14 @@ class SalaJuntos:
     def _seguir(self):
         """Lleva el reproductor local a lo que dice el anfitrion."""
         e = self.ultimo_estado
-        if e is None or self.soy_anfitrion or self.cerrada:
+        if e is None or self.soy_anfitrion or self.cerrada or self._aplicando:
+            return
+        # lo que toco el usuario espera su respuesta (max. ESPERA_PEDIDO_MS) sin deshacerse
+        if self._pendiente and self._pendiente["local"]:
             return
         c = self.control
+        self._aplicando = True
+        actuo = False        # lo que se hace aqui no es del usuario (ver _vigilar_invitado)
         try:
             pista = e.get("pista") if isinstance(e.get("pista"), dict) else None
             sonando = e.get("sonando") is True
@@ -817,6 +1268,7 @@ class SalaJuntos:
                 t - self._recibido_en if self._mejor_ida is None else self.diferencia_reloj)
             if pista is None:
                 if c.sonando:
+                    actuo = True
                     c.pausar()
                 return
             clave = clave_pista(pista)
@@ -832,6 +1284,7 @@ class SalaJuntos:
                     return
                 self._cargando_clave = clave
                 self._cargando_desde = ahora_ms()
+                actuo = True
                 c.cargar(dict(pista), inicio_ms=esperada, pausado=not sonando)
                 self._ultimo_salto = 0
                 return
@@ -839,17 +1292,26 @@ class SalaJuntos:
             if c.cargando:
                 return
             if sonando and not c.sonando:
+                actuo = True
                 c.reanudar()
             elif not sonando and c.sonando:
+                actuo = True
                 c.pausar()
             desfase = abs(c.posicion_ms - esperada)
             ahora = ahora_ms()
             if desfase > DESFASE_MAXIMO_MS and ahora - self._ultimo_salto > 2000:
                 self._ultimo_salto = ahora
+                actuo = True
                 # un poco por delante: el salto tarda en hacerse
                 c.buscar(esperada + (150 if sonando else 0))
         except Exception:  # noqa: BLE001 - un fallo del reproductor no tumba la sala
             self._cargando_clave = ""
+        finally:
+            self._aplicando = False
+            if actuo:
+                self._accion_propia_en = ahora_ms()
+                self._clave_local = clave_pista(c.pista)
+                self._sonando_local = bool(c.sonando)
 
     # ------------------------------------------------------------ reacciones
     def reaccionar(self, emoji):

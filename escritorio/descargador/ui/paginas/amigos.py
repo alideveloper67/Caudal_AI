@@ -425,6 +425,13 @@ class PaginaAmigos(QWidget):
         v.addWidget(t)
         v.addWidget(PC.etiqueta("Solo se puede escribir a quien es tu amigo: primero envía una solicitud "
                                 "y espera a que la acepte.", f"color:{C['texto2']};"))
+        # las notas musicales de mis amigos (y la mía o «+ Tu nota»); sin el SQL nuevo no sale
+        from ... import perfil_social as PS
+        from .notas_fila import FilaNotas
+        cuenta = getattr(ctx, "cuenta", None) or {}
+        self.notas = FilaNotas(ctx, PS.api_de(ctx), mi_nombre=cuenta.get("nombre") or cuenta.get("usuario") or "",
+                               mi_foto=cuenta.get("foto_url"), mostrar_vacia=True)
+        v.addWidget(self.notas)
         barra = QHBoxLayout()
         barra.setSpacing(0)
         self.botones = {}

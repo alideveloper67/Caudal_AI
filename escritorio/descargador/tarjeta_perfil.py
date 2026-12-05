@@ -9,13 +9,14 @@ si falta algo no se dejan huecos.
     img, info = generar_con_info(...)      # info: escala usada, cajas de texto, bloques (para pruebas)
 
 `perfil` es lo que devuelve Social.ver_perfil (ya limpio). `imagenes` es un diccionario de QImage
-con las claves «foto», «banner», «cancion» y «top0».. «top2»; lo que falte se dibuja sin imagen.
+con las claves «foto», «banner», «cancion», «nota» y «top0».. «top2»; lo que falte se dibuja sin imagen.
+Con `social` (perfil_social.py) suma la nota musical, el ánimo, la racha y el Aro Caudal.
 """
 
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import (QColor, QFont, QFontMetrics, QImage, QLinearGradient, QPainter,
+from PySide6.QtGui import (QColor, QConicalGradient, QFont, QFontMetrics, QImage, QLinearGradient, QPainter,
                            QPainterPath, QPen, QPolygonF, QRadialGradient)
 
 from . import social as S
@@ -258,9 +259,22 @@ class Lienzo:
             p.setPen(Qt.NoPen)
             p.setBrush(g)
             p.drawEllipse(QPointF(cx, cy), d * 0.95, d * 0.95)
-            # aro del color del perfil
+            # aro del color del perfil (o el Aro Caudal, si completó el perfil y no lleva marco de donador)
             aro = max(6, self.s(10))
-            p.setBrush(col)
+            if self._con_aro():
+                from .perfil_social import COLORES_ARO
+                cg = QConicalGradient(QPointF(cx, cy), 90)
+                for i, c in enumerate(COLORES_ARO):
+                    cg.setColorAt(i / (len(COLORES_ARO) - 1), QColor(c))
+                for extra, alfa in ((self.s(26), 0.10), (self.s(16), 0.16), (self.s(8), 0.24)):
+                    halo = QConicalGradient(QPointF(cx, cy), 90)
+                    for i, c in enumerate(COLORES_ARO):
+                        halo.setColorAt(i / (len(COLORES_ARO) - 1), _alfa(c, alfa))
+                    p.setBrush(halo)
+                    p.drawEllipse(QPointF(cx, cy), d / 2 + extra / 2, d / 2 + extra / 2)
+                p.setBrush(cg)
+            else:
+                p.setBrush(col)
             p.drawEllipse(QPointF(cx, cy), d / 2, d / 2)
             sep = max(4, self.s(7))
             p.setBrush(self.pal["hueco"])
@@ -282,6 +296,100 @@ class Lienzo:
                 p.setFont(_fuente(r * 0.95, QFont.Black))
                 p.drawText(QRectF(cx - r, cy - r, 2 * r, 2 * r), int(Qt.AlignCenter), ini)
         return d
+
+    # --- lo social nuevo (nota, ánimo, racha, Aro Caudal): llega en perfil["_social"]
+    def _social(self):
+        return self.d.get("_social") or {}
+
+    def _con_aro(self):
+        marco = str(self.d.get("marco") or "").strip().lower()
+        return bool(self._social().get("aro")) and marco in ("", "ninguno")
+
+    def b_nota(self, y):
+        """La burbuja de la nota musical, encima de la foto (como en el perfil)."""
+        n = self._social().get("nota")
+        if not n:
+            return 0
+        f1 = _fuente(self.s(34), QFont.Bold)
+        f2 = _fuente(self.s(25), QFont.DemiBold)
+        fm1, fm2 = QFontMetrics(f1), QFontMetrics(f2)
+        lado = self.s(70)
+        pad = self.s(22)
+        texto = _limpiar(n.get("texto")) or _limpiar(n["cancion"]["titulo"])
+        max_txt = int(ANCHO_UTIL * 0.78) - lado - 3 * pad
+        lineas = envolver(texto, fm1, max_txt, 2) or [""]
+        cancion = fm2.elidedText("♪ " + _limpiar(n["cancion"]["titulo"]), Qt.ElideRight, max_txt)
+        ancho_txt = max([fm1.horizontalAdvance(l) for l in lineas] + [fm2.horizontalAdvance(cancion)])
+        w = lado + ancho_txt + 3 * pad
+        alto_txt = fm1.height() * len(lineas) + fm2.height()
+        h = max(lado, alto_txt) + 2 * pad
+        cola = self.s(34)
+        if self.dibujar:
+            p = self.p
+            x = (ANCHO - w) / 2
+            r = QRectF(x, y, w, h)
+            p.setPen(Qt.NoPen)
+            for extra, alfa in ((self.s(22), 0.10), (self.s(12), 0.16)):
+                p.setBrush(_alfa(self.color, alfa))
+                p.drawRoundedRect(r.adjusted(-extra, -extra / 2, extra, extra), h / 2 + extra, h / 2 + extra)
+            blanco = QColor(255, 255, 255, 245)
+            p.setBrush(blanco)
+            p.drawRoundedRect(r, h / 2, h / 2)
+            cx = ANCHO / 2 - w * 0.12
+            p.drawEllipse(QPointF(cx, y + h + self.s(10)), self.s(12), self.s(12))
+            p.drawEllipse(QPointF(cx - self.s(14), y + h + self.s(28)), self.s(7), self.s(7))
+            # la carátula en su aro del color
+            c = QPointF(x + pad + lado / 2, y + h / 2)
+            ruta = QPainterPath()
+            ruta.addEllipse(c, lado / 2, lado / 2)
+            img = self.imgs.get("nota")
+            if img is not None and not img.isNull():
+                self.imagen_en(img, ruta, c.x() - lado / 2, c.y() - lado / 2, lado, lado)
+            else:
+                g = QLinearGradient(c.x() - lado / 2, c.y() - lado / 2, c.x() + lado / 2, c.y() + lado / 2)
+                g.setColorAt(0, self.color)
+                g.setColorAt(1, QColor("#111318"))
+                p.setBrush(g)
+                p.drawPath(ruta)
+            p.setPen(QPen(self.color, max(2, self.s(4))))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(c, lado / 2, lado / 2)
+            tx = x + 2 * pad + lado
+            ty = y + (h - alto_txt) / 2
+            for i, l in enumerate(lineas):
+                self.texto(tx, ty + i * fm1.height(), ancho_txt + 4, l, f1, QColor("#111318"), Qt.AlignLeft)
+            self.texto(tx, ty + len(lineas) * fm1.height(), ancho_txt + 4, cancion, f2, QColor(17, 19, 24, 160),
+                       Qt.AlignLeft)
+        return h + cola
+
+    def b_animo_racha(self, y):
+        """Las pastillas «😊  Feliz» y «🔥  12 días seguidos»."""
+        from .perfil_social import nombre_animo, texto_racha
+        so = self._social()
+        partes = []
+        a = so.get("animo")
+        if a:
+            partes.append((f"{a['emoji']}  {nombre_animo(a)}", QColor(a.get("color") or self.color)))
+        r = so.get("racha")
+        if r and r.get("actual", 0) > 0:
+            partes.append((f"🔥  {texto_racha(r)}", QColor("#FF9A3C")))
+        if not partes:
+            return 0
+        alto = self.s(58)
+        f = _fuente(self.s(28), QFont.Bold)
+        fm = QFontMetrics(f)
+        elementos = []
+        for txt, tono in partes:
+            w = fm.horizontalAdvance(txt) + self.s(48)
+            elementos.append((w, lambda x, yy, t=txt, c=tono, w=w: self._pastilla(x, yy, w, alto, t, c, f)))
+        return self.fila_centrada(elementos, y, self.s(14), alto, 2)
+
+    def _pastilla(self, x, y, w, h, txt, tono, f):
+        p = self.p
+        p.setPen(QPen(_alfa(tono, 0.65), 1.8))
+        p.setBrush(_alfa(tono, 0.22 if not self.pal["claro"] else 0.16))
+        p.drawRoundedRect(QRectF(x, y, w, h), h / 2, h / 2)
+        self.texto(x, y + (h - QFontMetrics(f).height()) / 2, w, txt, f, self.pal["texto"])
 
     def b_nombre(self, y):
         nombre = S.nombre_visible(self.d)
@@ -647,7 +755,7 @@ def _fondo(p, pal, estilo, color, banner, y_avatar):
 
 # ------------------------------------------------------------------ composición
 
-BLOQUES = ["avatar", "nombre", "chips", "frase", "bio", "numeros", "cancion", "artista_fav", "top",
+BLOQUES = ["nota", "avatar", "nombre", "animo_racha", "chips", "frase", "bio", "numeros", "cancion", "artista_fav", "top",
            "generos", "insignias"]
 
 
@@ -685,12 +793,19 @@ def planificar(perfil, pal, imagenes):
     return k, pos
 
 
-def generar_con_info(perfil, estilo="color", imagenes=None):
+def generar_con_info(perfil, estilo="color", imagenes=None, social=None):
+    """`social`: lo de perfil_social (nota, ánimo, racha, aro); sin él la tarjeta es la de siempre."""
     estilo = estilo if estilo in ESTILOS else "color"
     perfil = dict(perfil or {})
+    if social is not None:
+        perfil["_social"] = social
+    so = perfil.get("_social") or {}
     color = QColor(perfil.get("color_perfil") or "#22D3EE")
     if not color.isValid():
         color = QColor("#22D3EE")
+    if so.get("animo"):
+        from .perfil_social import color_con_animo     # el ánimo tiñe la tarjeta igual que el perfil
+        color = QColor(color_con_animo(color.name(), so["animo"]))
     perfil["color_perfil"] = color.name()
     imagenes = imagenes or {}
     pal = paleta(estilo, color)
@@ -712,8 +827,8 @@ def generar_con_info(perfil, estilo="color", imagenes=None):
     return img.convertToFormat(QImage.Format_RGB32), info
 
 
-def generar(perfil, estilo="color", imagenes=None):
-    return generar_con_info(perfil, estilo, imagenes)[0]
+def generar(perfil, estilo="color", imagenes=None, social=None):
+    return generar_con_info(perfil, estilo, imagenes, social)[0]
 
 
 # ------------------------------------------------------------------ imágenes del perfil
@@ -732,6 +847,9 @@ def urls_de(perfil):
     for i, a in enumerate([a for a in (perfil.get("top_artistas") or []) if a.get("nombre")][:3]):
         if a.get("portada"):
             u[f"top{i}"] = a["portada"]
+    nota = (perfil.get("_social") or {}).get("nota") or {}
+    if (nota.get("cancion") or {}).get("miniatura"):
+        u["nota"] = nota["cancion"]["miniatura"]
     return {k: v for k, v in u.items() if v}
 
 

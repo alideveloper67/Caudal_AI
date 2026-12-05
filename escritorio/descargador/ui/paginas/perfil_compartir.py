@@ -34,10 +34,12 @@ def carpeta_sugerida():
 
 
 class DialogoCompartirPerfil(QDialog):
-    def __init__(self, ctx, perfil, padre=None, imagenes=None):
+    def __init__(self, ctx, perfil, padre=None, imagenes=None, social=None):
         super().__init__(padre)
         self.ctx = ctx
-        self.p = perfil
+        # con lo social nuevo (nota, ánimo, racha, Aro Caudal) la tarjeta lo luce también
+        self.p = dict(perfil, _social=social) if social is not None else perfil
+        perfil = self.p
         self.imagenes = imagenes
         self.estilo = "color"
         self.imagen = None

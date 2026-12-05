@@ -225,3 +225,61 @@ def test_barra_real_lleva_el_boton(app, monkeypatch):
     barra.bt_juntos.click()
     assert abiertas == [ctx] and barra.bt_juntos.toolTip() == "Escuchar juntos"
     PJ.gestor(ctx).cambio.emit()
+
+
+def test_mando_de_la_sala_sin_red(app):
+    """El mando, «Puesta por», el ajuste «Todos pueden…» y el aviso de un cambio ajeno."""
+    from descargador.ui.paginas.juntos import DialogoElegirCancion, PaginaJuntos, gestor
+    from pruebas.test_juntos_cambiar import A, B, Bus, CanalBus
+    ctx = CtxFalso()
+    pag = PaginaJuntos(ctx)
+    pag.resize(900, 640)
+    g = gestor(ctx)
+    bus = Bus()
+    a = ReproductorFalso(demora_carga=0)
+    a.poner(A, 30000)
+    sq = J.SalaQt(None, "Ana", control=a, padre=g)
+    sq.sala.canal = CanalBus(bus, sq.sala)
+    sq.sala.al_cambio = g.cambio.emit
+    g.sala_qt = sq
+    sq.sala.abrir()
+    sq.sala._al_abierto(None)
+    bus.entregar()
+    app.processEvents()
+    assert pag.pilas.currentIndex() == 1
+    assert pag.bt_elegir.isEnabled() and pag.bt_siguiente.isEnabled()
+    assert not pag.ck_todos.isHidden() and pag.ck_todos.isChecked()
+    assert pag.et_por.text() == "La pusiste tú"
+
+    # un invitado pide otra canción: suena y se avisa
+    b = ReproductorFalso(demora_carga=0)
+    inv = J.SalaJuntos(sq.sala.codigo, b, "Beto")
+    inv.canal = CanalBus(bus, inv)
+    inv.abrir()
+    inv._al_abierto(None)
+    bus.entregar()
+    sq.sala._env_forzado = 1
+    sq.sala.tic()
+    bus.entregar()
+    assert inv.anfitrion_id == sq.sala.mi_id
+    assert inv.cambiar("pista", pista=B) is None
+    bus.entregar()
+    app.processEvents()
+    assert a.pista["video_id"] == B["video_id"]
+    assert pag.et_aviso.text() == "Beto puso «Otra»." and not pag.et_aviso.isHidden()
+    assert pag.et_por.text() == "Puesta por Beto"
+
+    # «Solo yo» desde la casilla
+    pag.ck_todos.setChecked(False)
+    bus.entregar()
+    assert sq.sala.todos_pueden is False and not inv.puedo_cambiar
+
+    # el cuadro de buscar: los resultados sin video_id no salen y elegir cierra
+    d = DialogoElegirCancion()
+    d._peticion = 1
+    d._llegan(1, [dict(B), {"titulo": "archivo"}])
+    assert d.lista.count() == 1
+    d._elegir(d.lista.item(0))
+    assert d.elegida["video_id"] == B["video_id"]
+    g.salir()
+    inv.salir()

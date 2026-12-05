@@ -30,6 +30,11 @@ class ReproductorFalso(J.Control):
         self.demora = demora_carga
         self.cargas = 0
         self.saltos = 0
+        self.tocadas = 0
+        self.siguientes = 0
+        self.anteriores = 0
+        self.cola = []          # lo que sigue en el anfitrion
+        self.sonaron = []
         self._cerrojo = threading.Lock()
 
     @staticmethod
@@ -78,6 +83,26 @@ class ReproductorFalso(J.Control):
         with self._cerrojo:
             self._desde = self._ahora()
             self._sonando = True
+
+    def tocar_ahora(self, pista):
+        self.tocadas += 1
+        if self.pista:
+            self.sonaron.append(self.pista)
+        self.poner(pista, 0)
+
+    def siguiente(self):
+        self.siguientes += 1
+        if self.cola:
+            if self.pista:
+                self.sonaron.append(self.pista)
+            self.poner(self.cola.pop(0), 0)
+
+    def anterior(self):
+        self.anteriores += 1
+        if self.sonaron:
+            self.poner(self.sonaron.pop(), 0)
+        else:
+            self.buscar(0)
 
     def poner(self, pista, en_ms):
         """Lo que haria el usuario del anfitrion."""
