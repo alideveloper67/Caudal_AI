@@ -385,8 +385,9 @@ def portada_inteligente(widget):
         ruta = QPainterPath()
         ruta.addRoundedRect(r, 6, 6)
         g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, QColor("#7C5CFF"))
-        g.setColorAt(1, QColor("#22D3EE"))
+        from ..estilos import C                    # sale del color elegido en Aspecto
+        g.setColorAt(0, QColor(C["violeta"]))
+        g.setColorAt(1, QColor(C["acento"]))
         p.fillPath(ruta, g)
         lado = int(widget.width() * 0.34)
         p.drawPixmap(int((widget.width() - lado) / 2), int((widget.height() - lado) / 2),

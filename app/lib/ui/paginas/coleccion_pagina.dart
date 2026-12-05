@@ -187,7 +187,7 @@ class _ColeccionPaginaState extends State<ColeccionPagina> {
           if (mounted) setState(() => _color = c);
         });
       } else if (d['especial'] == true) {
-        setState(() => _color = _tipo == 'me_gusta' ? const Color(0xFF3F2CB8) : const Color(0xFF0E5E73));
+        setState(() => _color = _tipo == 'me_gusta' ? C.degradadoAcento.first : C.acentoHondo);
       }
     } catch (e) {
       if (mounted && vuelta == _vuelta) setState(() => _error = '$e');

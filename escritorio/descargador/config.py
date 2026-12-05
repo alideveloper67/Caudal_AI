@@ -137,6 +137,7 @@ DEFECTOS = {
     "letra_palabra_a_palabra": True,  # Caudal escucha la cancion para resaltar la letra palabra a palabra
     "acento": "cian",                # color de la app (estilos.ACENTOS)
     "fondo": "oscuro",               # fondo de la app (estilos.FONDOS)
+    "adornos_temporada": True,       # gorro de Navidad, sombrero de bruja... sobre las fotos (ui/adorno_temporada.py)
     "tamano_personaje": 124,         # alto del personaje del fondo con personaje (se cambia con el ratón)
     "personaje_x": -1,               # dónde está el personaje: fracción 0..1 de la ventana; -1 = su esquina
     "personaje_y": -1,

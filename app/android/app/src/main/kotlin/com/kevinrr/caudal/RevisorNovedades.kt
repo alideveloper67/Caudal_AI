@@ -13,7 +13,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
@@ -29,10 +31,10 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Cada 15 minutos (minimo de Android), con internet y aunque Caudal este
- * cerrada, revisa tres cosas en Supabase:
+ * cerrada, revisa en Supabase:
  *  - avisos del equipo de Caudal (tabla "avisos"),
- *  - solicitudes de amistad nuevas para este dispositivo,
- *  - mensajes nuevos en los chats de este dispositivo.
+ *  - lo social de este dispositivo (mensajes, solicitudes, me gusta, nota, mural,
+ *    grupos y resumen semanal): ProcesadorNovedades en Novedades.kt.
  *
  * Cada aviso o novedad se notifica una sola vez. La primera vez que corre no
  * notifica avisos viejos: solo guarda el ultimo id visto.
@@ -46,38 +48,54 @@ class RevisorNovedades(contexto: Context, parametros: WorkerParameters) : Worker
         } catch (_: Exception) {
             // sin red o respuesta rara: se intenta en la siguiente pasada
         }
-        try {
-            revisarNovedades(ctx)
+        // lo social (mensajes, amigos, tu perfil, grupos): Novedades.kt. Si no hubo red, se repite al volver.
+        val ok = try {
+            ProcesadorNovedades.revisar(ctx)
         } catch (_: Exception) {
+            false
         }
+        if (!ok && AjustesAviso.token(ctx) != null && tags.contains(ETIQUETA_PERIODICA)) revisarYa(ctx)
         return Result.success()
     }
 
     companion object {
         private const val TRABAJO = "caudal_revisar_novedades"
         private const val PREFS = "caudal_novedades"
-        private const val PREFS_FLUTTER = "FlutterSharedPreferences"
-        private const val CLAVE_TOKEN = "flutter.caudal_token_aviso"
 
-        private const val BASE = "https://nztirmwqykbxadidpzzt.supabase.co/rest/v1/"
-        private const val CLAVE = "sb_publishable_ga4gKRk0czj044G-xPptSQ_BZ_sTZLl"
+        const val BASE = "https://nztirmwqykbxadidpzzt.supabase.co/rest/v1/"
+        const val CLAVE = "sb_publishable_ga4gKRk0czj044G-xPptSQ_BZ_sTZLl"
         private const val URL_AVISOS =
             BASE + "avisos?select=id,titulo,texto,plataformas,activo,caduca&activo=eq.true&order=id.desc&limit=5"
-        private const val URL_RPC = BASE + "rpc/novedades_dispositivo"
 
         private const val CANAL_AVISOS = "app.caudal.avisos"
-        private const val CANAL_AMIGOS = "app.caudal.amigos"
-        private const val CANAL_MENSAJES = "app.caudal.mensajes"
 
-        private const val MAX_SOLICITUDES_GUARDADAS = 50
 
         /** Se llama al abrir la app: si ya estaba programado, no lo duplica. */
         fun programar(contexto: Context) {
             val pedido = PeriodicWorkRequestBuilder<RevisorNovedades>(15, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .addTag(ETIQUETA_PERIODICA)
                 .build()
             WorkManager.getInstance(contexto)
                 .enqueueUniquePeriodicWork(TRABAJO, ExistingPeriodicWorkPolicy.KEEP, pedido)
+        }
+
+        private const val TRABAJO_YA = "caudal_revisar_ya"
+        private const val ETIQUETA_PERIODICA = "caudal_periodica"
+
+        /**
+         * Una revision suelta en cuanto haya internet: al irse la app a segundo plano y cuando una revision
+         * fallo por falta de red (asi se revisa justo al volver la conexion, aunque Caudal este cerrada).
+         */
+        fun revisarYa(contexto: Context) {
+            try {
+                val pedido = OneTimeWorkRequestBuilder<RevisorNovedades>()
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .build()
+                WorkManager.getInstance(contexto)
+                    .enqueueUniqueWork(TRABAJO_YA, ExistingWorkPolicy.REPLACE, pedido)
+            } catch (_: Exception) {
+            }
         }
 
         // ---------- avisos ----------
@@ -149,83 +167,9 @@ class RevisorNovedades(contexto: Context, parametros: WorkerParameters) : Worker
             return ms == null || ms > System.currentTimeMillis()
         }
 
-        // ---------- solicitudes y mensajes ----------
-
-        private fun revisarNovedades(ctx: Context) {
-            val token = ctx.getSharedPreferences(PREFS_FLUTTER, Context.MODE_PRIVATE)
-                .getString(CLAVE_TOKEN, null)
-                ?.takeIf { it.isNotBlank() }
-                ?: return
-
-            val cuerpo = JSONObject().put("p_token", token).toString()
-            val respuestaTexto = peticion(URL_RPC, "POST", cuerpo)?.trim() ?: return
-            if (respuestaTexto.isEmpty() || respuestaTexto == "null") return
-            val respuesta = JSONObject(respuestaTexto)
-
-            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val editor = prefs.edit()
-
-            // solicitudes de amistad: una notificacion por id, sin repetir
-            val solicitudes = respuesta.optJSONArray("solicitudes") ?: JSONArray()
-            val yaAvisadas = HashSet(prefs.getStringSet("solicitudes_avisadas", emptySet()) ?: emptySet())
-            for (i in 0 until solicitudes.length()) {
-                val s = solicitudes.getJSONObject(i)
-                val id = s.optLong("id", 0L)
-                if (id <= 0L) continue
-                val clave = id.toString()
-                if (yaAvisadas.contains(clave)) continue
-                yaAvisadas.add(clave)
-                val nombre = s.optString("nombre").ifBlank { "Alguien" }
-                notificar(
-                    ctx,
-                    CANAL_AMIGOS,
-                    CANAL_AMIGOS_NOMBRE,
-                    NotificationManager.IMPORTANCE_DEFAULT,
-                    (20000 + (id and 0x3FFF)).toInt(),
-                    "Nueva solicitud de amistad",
-                    "$nombre quiere ser tu amigo en Caudal"
-                )
-            }
-            val conservar = yaAvisadas.mapNotNull { it.toLongOrNull() }
-                .sorted()
-                .takeLast(MAX_SOLICITUDES_GUARDADAS)
-                .map { it.toString() }
-                .toSet()
-            editor.putStringSet("solicitudes_avisadas", conservar)
-
-            // mensajes: una notificacion por chat, que se reemplaza
-            val mensajes = respuesta.optJSONArray("mensajes") ?: JSONArray()
-            for (i in 0 until mensajes.length()) {
-                val m = mensajes.getJSONObject(i)
-                val chat = m.optString("chat")
-                if (chat.isBlank()) continue
-                val ultimo = m.optLong("ultimo", 0L)
-                val clave = "chat_$chat"
-                val previo = prefs.getLong(clave, 0L)
-                if (ultimo <= previo) continue
-                editor.putLong(clave, ultimo)
-                val cuantos = m.optInt("cuantos", 1)
-                val texto1 = m.optString("texto")
-                val cuerpoMensaje = if (cuantos > 1) "$texto1 (+${cuantos - 1} más)" else texto1
-                notificar(
-                    ctx,
-                    CANAL_MENSAJES,
-                    CANAL_MENSAJES_NOMBRE,
-                    NotificationManager.IMPORTANCE_HIGH,
-                    9000 + (chat.hashCode() and 0x3FF),
-                    m.optString("nombre").ifBlank { "Caudal" },
-                    cuerpoMensaje
-                )
-            }
-
-            editor.apply()
-        }
-
         // ---------- notificaciones ----------
 
         private const val CANAL_AVISOS_NOMBRE = "Avisos de Caudal"
-        private const val CANAL_AMIGOS_NOMBRE = "Solicitudes de amistad"
-        private const val CANAL_MENSAJES_NOMBRE = "Mensajes"
 
         private fun permitido(ctx: Context): Boolean =
             Build.VERSION.SDK_INT < 33 ||
@@ -275,7 +219,7 @@ class RevisorNovedades(contexto: Context, parametros: WorkerParameters) : Worker
         // ---------- red ----------
 
         /** Devuelve el cuerpo de la respuesta, o null si no es 2xx. Timeouts de 10 s. */
-        private fun peticion(url: String, metodo: String, cuerpo: String?): String? {
+        fun peticion(url: String, metodo: String, cuerpo: String?): String? {
             val c = URL(url).openConnection() as HttpURLConnection
             c.connectTimeout = 10000
             c.readTimeout = 10000

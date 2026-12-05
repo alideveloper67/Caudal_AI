@@ -158,6 +158,11 @@ class PaginaAjustes(Pagina):
         self.selector_aspecto.aplicar.connect(self._aplicar_aspecto)
         self.selector_aspecto.cambio.connect(self._mascota_del_fondo)
         s.v.addWidget(self.selector_aspecto)
+        self.adornos = _interruptor(a["adornos_temporada"] is not False)
+        self._conectar(self.adornos, "adornos_temporada", self._adornos_cambio)
+        s.fila("Adornos de temporada en las fotos",
+               "Gorro de Navidad, sombrero de bruja en Halloween, flor en la Canción Criolla… sobre las "
+               "fotos de perfil mientras dura cada fecha.", self.adornos)
         self.cuerpo.addWidget(s)
         yield
 
@@ -449,6 +454,10 @@ class PaginaAjustes(Pagina):
         sec_discord = seccion_discord(ctx)
         if sec_discord is not None:
             self.cuerpo.addWidget(sec_discord)
+        # notificaciones de Windows: mensajes, amigos, tu perfil, grupos (ui/notificaciones_ajuste.py)
+        from ..notificaciones_ajuste import seccion_notificaciones
+        self.seccion_notificaciones = seccion_notificaciones(ctx)
+        self.cuerpo.addWidget(self.seccion_notificaciones)
 
         # ---------------- descargas
         s = Seccion("Descargas")
@@ -791,6 +800,15 @@ class PaginaAjustes(Pagina):
         gestor = getattr(self.ctx, "mascota", None)
         if gestor is not None and es_tema(fondo):
             gestor.elegir(fondo)
+
+    def _adornos_cambio(self):
+        """Enciende o apaga los adornos de temporada y repinta las fotos que se ven."""
+        from PySide6.QtWidgets import QApplication
+        from .. import adorno_temporada
+        adorno_temporada.poner_activos(self.adornos.isChecked())
+        for w in QApplication.allWidgets():
+            if hasattr(w, "rect_foto"):
+                w.update()
 
     def _aplicar_aspecto(self):
         premium = getattr(self.ctx, "premium", None)

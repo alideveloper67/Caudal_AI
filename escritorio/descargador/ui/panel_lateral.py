@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineE
 
 from . import dialogo_portada, iconos, imagenes
 from .componentes import MIME_PISTAS, BotonIcono, _borrar_layout, fuente
-from .estilos import C
+from .estilos import C, colores_especial
 from .panel_mas import FichaMas, PanelMas
 
 
@@ -99,7 +99,9 @@ class ItemBiblioteca(QWidget):
         w, h = self.width(), self.height()
         if self._soltando:
             p.setPen(QColor(C["acento"]))
-            p.setBrush(QColor(34, 211, 238, 30))
+            suave = QColor(C["acento"])
+            suave.setAlpha(30)
+            p.setBrush(suave)
             p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 6, 6)
         elif self.activo:
             p.setPen(Qt.NoPen)
@@ -116,8 +118,7 @@ class ItemBiblioteca(QWidget):
             ruta = QPainterPath()
             ruta.addRoundedRect(QRectF(r), 4, 4)
             grad = QLinearGradient(r.topLeft(), r.bottomRight())
-            colores = {"me_gusta": ("#5B3DF5", "#22D3EE"), "musica": ("#0E7490", "#22D3EE"),
-                       "videos": ("#7C2D12", "#F97316")}[especial]
+            colores = colores_especial(especial)
             grad.setColorAt(0, QColor(colores[0]))
             grad.setColorAt(1, QColor(colores[1]))
             p.fillPath(ruta, grad)
@@ -205,6 +206,15 @@ class PanelLateral(QWidget):
                ("estudio", "Modo estudio", "graduado"),
                ("gamer", "Modo gamer", "mando")]
 
+    def repintar_marca(self):
+        """El logo y «Caudal» con el color del tema (al construir y al cambiar el color en Aspecto)."""
+        from .estilos import texto_marca
+        from .logo_tema import logo
+        self.logo.setPixmap(logo(28))
+        self.nombre_marca.setStyleSheet(f"font-size:19px;font-weight:900;letter-spacing:-0.4px;"
+                                        f"color:{texto_marca()};")
+        self.update()
+
     def __init__(self, ctx, padre=None):
         super().__init__(padre)
         self.ctx = ctx
@@ -222,14 +232,14 @@ class PanelLateral(QWidget):
         marca = QHBoxLayout()
         marca.setContentsMargins(10, 0, 0, 8)
         marca.setSpacing(10)
-        logo = QLabel()
-        logo.setPixmap(iconos.icono_app(28))
-        marca.addWidget(logo)
-        nombre = QLabel("Caudal")
-        nombre.setStyleSheet("font-size:19px;font-weight:900;letter-spacing:-0.4px;")
-        marca.addWidget(nombre)
+        # el logo y «Caudal» con el color elegido (Ajustes › Aspecto); se recolorean al cambiarlo
+        self.logo = QLabel()
+        marca.addWidget(self.logo)
+        self.nombre_marca = QLabel("Caudal")
+        marca.addWidget(self.nombre_marca)
         marca.addStretch(1)
         vn.addLayout(marca)
+        self.repintar_marca()
         self.grupo = QButtonGroup(self)
         self.grupo.setExclusive(True)
         self.botones = {}

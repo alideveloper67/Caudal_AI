@@ -11,6 +11,7 @@ import '../servicios.dart';
 import '../tema.dart';
 import 'mensajes_pagina.dart';
 import '../../nucleo/perfil_social.dart';
+import '../../nucleo/historias.dart' show HistoriasApi;
 import 'notas_fila.dart';
 import 'perfil_comun.dart';
 
@@ -416,6 +417,7 @@ class _AmigosVistaState extends State<AmigosVista> {
                 Padding(
                   padding: const EdgeInsets.only(top: Esp.s),
                   child: FilaNotas(api: PerfilSocialApi.de(ctl.social!.sesion), mostrarVacia: true,
+                      historiasApi: HistoriasApi.de(ctl.social!.sesion),
                       miNombre: Caudal.leer(context).cuenta.usuario),
                 ),
               _buscador(),

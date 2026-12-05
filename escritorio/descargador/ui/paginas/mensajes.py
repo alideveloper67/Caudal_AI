@@ -18,6 +18,7 @@ from ..componentes import Portada, _borrar_layout
 from ..estilos import C
 from ..premium_estilos import nombre_efecto
 from .amigos import PanelAmigos, PanelSolicitudes
+from . import chat_musical as CM
 from .juntos import _fuente_emoji, menu_emojis
 from .perfil_comun import Avatar
 
@@ -375,10 +376,14 @@ class PaginaMensajes(QWidget):
         self.bt_mezcla.setIcon(iconos.icono("estrella", 16, C["texto"]))
         self.bt_mezcla.setObjectName("contorno")
         self.bt_mezcla.setCursor(Qt.PointingHandCursor)
-        self.bt_mezcla.setToolTip("Una lista con lo que escuchan los dos")
+        self.bt_mezcla.setToolTip("Lo que los dos aman y una mezcla con lo que escuchan los dos")
         self.bt_mezcla.clicked.connect(self._mezcla)
         cab2.addWidget(self.bt_mezcla)
         vp.addLayout(cab2)
+        # «Escuchando ahora» de con quién hablas (se llena sola)
+        self.caja_escuchando = QVBoxLayout()
+        self.caja_escuchando.setContentsMargins(0, 0, 0, 0)
+        vp.addLayout(self.caja_escuchando)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
@@ -418,7 +423,12 @@ class PaginaMensajes(QWidget):
         self.bt_suena.setCursor(Qt.PointingHandCursor)
         self.bt_suena.setStyleSheet(f"QToolButton{{background:{C['superficie2']};border:none;border-radius:10px;"
                                     f"padding:7px;}}QToolButton:hover{{background:{C['superficie3']};}}")
-        self.bt_suena.clicked.connect(self._enviar_suena)
+        self.bt_suena.setPopupMode(QToolButton.InstantPopup)
+        self.bt_suena.setStyleSheet(self.bt_suena.styleSheet() + "QToolButton::menu-indicator{image:none;}")
+        menu_musica = QMenu(self.bt_suena)
+        menu_musica.addAction("Enviar la canción que suena", self._enviar_suena)
+        menu_musica.addAction("Enviar un fragmento (hasta 30 s)", self._enviar_fragmento)
+        self.bt_suena.setMenu(menu_musica)
         fila.addWidget(self.bt_suena)
         self.bt_lista = QToolButton()
         self.bt_lista.setIcon(iconos.icono("lista", 18, C["acento"]))
@@ -462,6 +472,8 @@ class PaginaMensajes(QWidget):
         if r is not None and hasattr(r, "pista_cambio"):
             r.pista_cambio.connect(self._al_cambiar_pista)
         self._al_cambiar_pista(getattr(r, "actual", None))
+        self._datos_lista = None
+        CM.escuchando(ctx).cambio.connect(self._al_escuchando)
         self._pestana("chats")
         pend = getattr(ctx, "chat_pendiente", None)
         if pend and self.chat is not None:
@@ -570,6 +582,7 @@ class PaginaMensajes(QWidget):
         self.et_con.setText("Elige una conversación o empieza una nueva")
         self.campo.setPlaceholderText("Escribe un mensaje")
         self.aviso_no_amigo.hide()
+        _borrar_layout(self.caja_escuchando)
         self.cargando = None
         _borrar_layout(self.lay)
         self.lay.addStretch(1)
@@ -582,6 +595,7 @@ class PaginaMensajes(QWidget):
             return
         en_segundo_plano(self.chat.panorama, ok=self._pintar_lista, error=self._lista_fallo,
                          dueno=self, urgente=True)
+        CM.escuchando(self.ctx).refrescar(self.chat)
 
     def _lista_fallo(self, e):
         if not self._lista_cargada:
@@ -593,6 +607,7 @@ class PaginaMensajes(QWidget):
             self.lay_lista.addStretch(1)
 
     def _pintar_lista(self, datos):
+        self._datos_lista = datos
         chats, solicitudes = datos
         self._badge_solicitudes(solicitudes)
         self._lista_cargada = True
@@ -630,11 +645,15 @@ class PaginaMensajes(QWidget):
         n = nombre_efecto(c["visible"], f"font-weight:{900 if sin else 700};", None, False,
                           ctx=self.ctx, usuario=c.get("usuario"))
         col.addWidget(n)
-        prev = QLabel(CH.vista_previa(c, self.chat.yo))
-        prev.setFont(_fuente_emoji(9))
-        prev.setStyleSheet(f"color:{C['texto'] if sin else C['texto2']};background:transparent;")
-        prev.setMinimumWidth(10)
-        col.addWidget(prev)
+        oye = None if sin else CM.escuchando(self.ctx).de(c.get("otro"))
+        if oye:
+            col.addWidget(CM.LineaEscuchando(oye))       # lo que suena ahora, en vez del último mensaje
+        else:
+            prev = QLabel(CH.vista_previa(c, self.chat.yo))
+            prev.setFont(_fuente_emoji(9))
+            prev.setStyleSheet(f"color:{C['texto'] if sin else C['texto2']};background:transparent;")
+            prev.setMinimumWidth(10)
+            col.addWidget(prev)
         h.addLayout(col, 1)
         der = QVBoxLayout()
         hora = QLabel(_hora(c["fecha"]))
@@ -695,6 +714,8 @@ class PaginaMensajes(QWidget):
                          dueno=self, urgente=True)
         self.reloj_chat.start()
         self._cargar_lista()
+        self._pintar_escuchando()
+        CM.escuchando(self.ctx).refrescar(self.chat, forzar=True)
 
     # un solo aviso arriba del chat («Cargando…», el saludo o el error): se
     # muestra u oculta, nunca se quita del layout
@@ -764,9 +785,22 @@ class PaginaMensajes(QWidget):
         color = C["acento_texto"] if mio else C["texto"]
         p = m.get("pista")
         tarjeta = LC.tarjeta_limpia(m.get("lista")) if not p else None
+        inv = CH.invitacion_de(m.get("texto")) if not p and not tarjeta else None
         if tarjeta:
             v.addLayout(self._tarjeta_lista(tarjeta, mio, color))
+        elif p and CH.fragmento_de(p) is not None:
+            v.addWidget(CM.TarjetaFragmento(self.ctx, p, mio, f"m{m.get('id') or id(m)}"))
+        elif inv:
+            v.addWidget(CM.TarjetaInvitacion(self.ctx, inv, mio, c_visible(self.actual)))
         elif p:
+            from ... import historias as H
+            if H.es_respuesta(p):          # una respuesta a una historia musical (el texto va en el siguiente)
+                texto = H.texto_respuesta(p)
+                r = QLabel(("Respondiste a su historia" if mio else "Respondió a tu historia")
+                           + (f" · «{_html(texto)}»" if texto else ""))
+                r.setWordWrap(True)
+                r.setStyleSheet(f"color:{color};font-size:11px;font-weight:700;background:transparent;")
+                v.addWidget(r)
             fila = QHBoxLayout()
             port = Portada(52, radio=6)
             port.set_url(p.get("miniatura") or "")
@@ -944,21 +978,54 @@ class PaginaMensajes(QWidget):
         self._enviar(pista=p)
 
     def _mezcla(self):
+        """«Tú y X»: lo que los dos aman y la mezcla (lo común primero y luego por turnos)."""
         if not self.actual:
             return
+        CM.DialogoUstedesDos(self.ctx, self.actual, self).exec()
+
+    # ------------------------------------------------------------ chat musical
+    def _enviar_fragmento(self):
+        if not self.actual or self.chat is None:
+            return
+        r = getattr(self.ctx, "reproductor", None)
+        p = getattr(r, "actual", None)
+        if not p:
+            self.ctx.aviso.emit("Pon la canción de la que quieres mandar un trocito y vuelve a pulsar 🎵")
+            return
+        pista = CM.elegir_fragmento(self.ctx, self.actual.get("visible") or "", p, self)
+        if pista:
+            self._enviar(pista=pista)
+
+    def _mandar_texto(self, texto):
+        """Manda un texto al chat abierto (p. ej. la invitación a «Escuchar juntos»)."""
+        if not self.actual or self.chat is None:
+            return
+        guardado = self.campo.text()
+        self.campo.setText(texto)
+        self._enviar()
+        self.campo.setText(guardado)
+
+    def _al_escuchando(self):
+        if self._datos_lista is not None and self.isVisible():
+            self._pintar_lista(self._datos_lista)
+        self._pintar_escuchando()
+
+    def _pintar_escuchando(self):
+        _borrar_layout(self.caja_escuchando)
         c = self.actual
-        self.ctx.aviso.emit("Preparando su mezcla…")
+        e = CM.escuchando(self.ctx).de(c.get("otro")) if c and c.get("es_amigo", True) else None
+        if e:
+            cid = c["id"]
+            self.caja_escuchando.addWidget(CM.BarraEscuchando(e, lambda: self._escuchar_con(cid, e)))
 
-        def listo(m):
-            mix = CH.mix_de_mezcla(m, c["visible"], c["id"])
-            if not mix["pistas"]:
-                self.ctx.aviso.emit("Aún no hay suficiente: escuchen un poco más de música los dos.")
-                return
-            self.ctx.navegar({"pagina": "mix", "id": mix["id"], "el": mix})
+    def _escuchar_con(self, cid, e):
+        if not self.actual or self.actual["id"] != cid:
+            return
 
-        en_segundo_plano(self.chat.mezcla, c["id"], ok=listo,
-                         error=lambda e: self.ctx.aviso.emit(_motivo(e, "crear la mezcla")),
-                         dueno=self, urgente=True)
+        def mandar(texto):
+            if self.actual and self.actual["id"] == cid:
+                self._mandar_texto(texto)
+        CM.escuchar_con(self.ctx, e, mandar, self)
 
 
 def c_visible(c):

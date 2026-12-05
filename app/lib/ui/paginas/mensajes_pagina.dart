@@ -6,6 +6,8 @@ import '../../nucleo/vida_app.dart';
 import '../../nucleo/chat.dart';
 import '../../nucleo/coleccion.dart';
 import '../../nucleo/dedicatorias.dart';
+import '../../nucleo/escuchando_ahora.dart';
+import '../../nucleo/fragmento_chat.dart';
 import '../../nucleo/nube.dart';
 import '../../nucleo/tarjeta_lista.dart';
 import '../../nucleo/social.dart';
@@ -16,7 +18,10 @@ import '../premium/nombre_color.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'amigos_pagina.dart';
+import 'chat_musical_ui.dart';
 import 'grupos_pagina.dart';
+import '../../nucleo/historias.dart' show RespuestaHistoria;
+import 'historias_ui.dart' show RespuestaHistoriaEnChat;
 import 'lista_compartida_pagina.dart';
 import 'lista_compartir.dart';
 import 'perfil_comun.dart';
@@ -90,6 +95,8 @@ class _MensajesPaginaState extends State<MensajesPagina> {
       if (mounted) setState(() => _error_ = 'Los mensajes necesitan internet. Vuelve a abrir Caudal con conexión.');
       return;
     }
+    // lo que suenan los amigos (como mucho una vez cada 45 s)
+    unawaited(EscuchandoAmigos.i.refrescar(chat.sesion));
     try {
       final l = await chat.misChats();
       if (mounted) setState(() {
@@ -161,17 +168,23 @@ class _MensajesPaginaState extends State<MensajesPagina> {
                   ))
                 : RefreshIndicator(
                     onRefresh: _cargar,
-                    child: ListView.builder(
+                    child: ValueListenableBuilder<Map<String, Escuchando>>(
+                      valueListenable: EscuchandoAmigos.i,
+                      builder: (context, _, _) => ListView.builder(
                       itemCount: chats.length,
                       itemBuilder: (_, i) {
                         final c = chats[i];
+                        final suena = EscuchandoAmigos.i.de(c.otro);
                         return ListTile(
                           contentPadding: const EdgeInsets.symmetric(horizontal: Esp.lado, vertical: 4),
                           leading: AvatarPerfil(nombre: c.visible, fotoUrl: c.fotoUrl, marco: c.marco, userId: c.otro, radio: 24),
                           title: NombreConColor(c.visible, usuario: c.usuario, efecto: c.efectoNombre,
                               estilo: TextStyle(fontWeight: c.sinLeer > 0 ? FontWeight.w900 : FontWeight.w700)),
-                          subtitle: Text(c.vistaPrevia, maxLines: 1, overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: c.sinLeer > 0 ? C.texto : C.texto2)),
+                          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                            Text(c.vistaPrevia, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: c.sinLeer > 0 ? C.texto : C.texto2)),
+                            if (suena != null) Padding(padding: const EdgeInsets.only(top: 2), child: LineaEscuchando(e: suena)),
+                          ]),
                           trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
                             Text(_hora(c.ultimo), style: estiloDetalle),
                             const SizedBox(height: 4),
@@ -188,6 +201,7 @@ class _MensajesPaginaState extends State<MensajesPagina> {
                           },
                         );
                       },
+                    ),
                     ),
                   );
   }
@@ -453,7 +467,11 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
   /// Mensajes nuevos cada 3 s, solo con la conversacion a la vista; al volver
   /// a ella (o a la app) se consulta en el acto.
   late final Sondeo _sondeo = Sondeo(const Duration(seconds: 3), () async {
-    if (mounted && _chat != null) await _nuevos();
+    if (mounted && _chat != null) {
+      // lo que suena tu amigo (se pide como mucho una vez cada 45 s)
+      unawaited(EscuchandoAmigos.i.refrescar(_chat!.sesion));
+      await _nuevos();
+    }
   });
 
   @override
@@ -462,6 +480,7 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
     _campo.addListener(() => setState(() {}));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _chat = chatDe(context);
+      if (_chat != null) unawaited(EscuchandoAmigos.i.refrescar(_chat!.sesion, forzar: true));
       _cargar();
       _sondeo.iniciar();
     });
@@ -573,6 +592,23 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
     _enviar(pista: p);
   }
 
+  /// «Enviar un fragmento»: un trozo de hasta 30 s que empieza en el segundo exacto (el coro, un verso…).
+  Future<void> _enviarFragmento() async {
+    final p = await hojaFragmento(context, para: widget.chat.visible);
+    if (p != null && mounted) _enviar(pista: p);
+  }
+
+  /// Manda un texto ya armado (la invitación de «Escuchar con…») y espera a que llegue.
+  Future<void> _mandarTexto(String texto) async {
+    final c = _chat;
+    if (c == null) return;
+    final m = await c.enviar(widget.chat.id, texto: texto);
+    if (mounted) setState(() => _sumar([m]));
+  }
+
+  /// «Escuchar con…»: entra en su sala o crea una con lo que suena y le manda la invitación.
+  Future<void> _escucharCon(Escuchando e) => escucharCon(context, e, mandar: _mandarTexto);
+
   /// «Dedicar una canción» (donadores): tarjeta con mensaje; al abrirla suena un fragmento.
   Future<void> _dedicar() async {
     final p = await hojaDedicar(context, para: widget.chat.visible);
@@ -586,23 +622,10 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
     if (t != null && mounted) _enviar(lista: t);
   }
 
+  /// «Mezcla»: cuánto coinciden, «Lo que los dos aman» y «Escuchar nuestra mezcla».
   Future<void> _mezcla() async {
-    final c = _chat;
-    final s = Caudal.leer(context);
-    if (c == null) return;
-    s.avisar('Preparando su mezcla…');
-    try {
-      final m = await c.mezcla(widget.chat.id);
-      final mix = Chat.mixDeMezcla(m, widget.chat.visible, widget.chat.id);
-      if (!mounted) return;
-      if ((mix['pistas'] as List).isEmpty) {
-        s.avisar('Aún no hay suficiente: escuchen un poco más de música los dos y vuelvan a probar.');
-        return;
-      }
-      s.abrirElemento(context, mix);
-    } catch (e) {
-      s.avisar(_error(e));
-    }
+    if (_chat == null) return;
+    await hojaUstedesDos(context, chat: widget.chat);
   }
 
   Widget _vacio(String texto, {VoidCallback? reintentar}) => Center(
@@ -692,6 +715,19 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
         ],
       ),
       body: Column(children: [
+        // «Escuchando ahora»: lo que suena tu amigo, con «Escuchar con…»
+        ValueListenableBuilder<Map<String, Escuchando>>(
+          valueListenable: EscuchandoAmigos.i,
+          builder: (_, _, _) {
+            final e = EscuchandoAmigos.i.de(widget.chat.otro);
+            return AnimatedSize(
+              duration: Mov.rapido,
+              child: e == null
+                  ? const SizedBox(width: double.infinity)
+                  : BarraEscuchando(e: e, alEscucharCon: () => _escucharCon(e)),
+            );
+          },
+        ),
         Expanded(child: lista),
         // se repinta cuando cambia lo que suena (el botón dice qué manda y la barra sube)
         ListenableBuilder(
@@ -714,6 +750,12 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
                         : 'Enviar la canción que suena',
                     icon: Icon(Icons.music_note_rounded, color: enviable ? C.acento : C.texto3),
                     onPressed: _enviarLoQueSuena,
+                  ),
+                  IconButton(
+                    tooltip: 'Enviar un fragmento (desde el segundo que elijas, hasta 30 s)',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.content_cut_rounded, color: enviable ? C.acento : C.texto3),
+                    onPressed: _enviarFragmento,
                   ),
                   IconButton(
                     tooltip: 'Enviar una lista',
@@ -781,13 +823,28 @@ class _Burbuja extends StatelessWidget {
     final p = mensaje.pista;
     final ancho = MediaQuery.sizeOf(context).width * 0.78;
     Widget contenido;
-    if (p != null && Dedicatoria.esDedicatoria(p)) {
+    final invitacion = p == null && mensaje.lista == null ? InvitacionJuntos.de(mensaje.texto) : null;
+    if (p != null && Fragmento.esFragmento(p)) {
+      // un fragmento: suena justo ese tramo y vuelve a lo que sonaba
+      contenido = FragmentoEnChat(pista: p, mio: mio, clave: 'm${mensaje.id}');
+    } else if (invitacion != null) {
+      contenido = InvitacionEnChat(invitacion: invitacion, mio: mio, otro: otro);
+    } else if (p != null && Dedicatoria.esDedicatoria(p)) {
       // una dedicatoria (donadores): tarjeta que se abre y suena un fragmento
       contenido = DedicatoriaEnChat(
         pista: p,
         mia: mio,
         otro: otro,
         alAbrir: () => abrirDedicatoria(context, pista: p, otro: otro, mia: mio),
+      );
+    } else if (p != null && RespuestaHistoria.es(p)) {
+      // la respuesta a una historia musical (el texto llega en el mensaje siguiente)
+      final limpia = RespuestaHistoria.pistaLimpia(p);
+      contenido = RespuestaHistoriaEnChat(
+        pista: p,
+        mio: mio,
+        alTocar: () => s.reproducirPista(context, limpia),
+        alMantener: () => s.hojaPista(context, limpia),
       );
     } else if (p != null) {
       contenido = GestureDetector(

@@ -23,6 +23,11 @@ import '../../nucleo/cumpleanos.dart';
 import '../../nucleo/perfil_social.dart';
 import 'perfil_mural.dart';
 import 'perfil_social_ui.dart';
+import 'historias_ui.dart' show HistoriasEnAvatar;
+import '../../nucleo/cosmeticos.dart';
+import '../../nucleo/temporadas.dart';
+import '../temporadas_ui.dart';
+import 'chat_musical_ui.dart' show LoQueLosDosAman;
 
 /// El perfil de una persona. Sin [usuario] abre el perfil propio (con el
 /// botón para editarlo); con un usuario, el de esa persona (con amistad,
@@ -51,6 +56,8 @@ class _PerfilPaginaState extends State<PerfilPagina> {
   PerfilSocialApi? _api;
   PerfilSocial? _ps;
   ActividadPerfil? _actividad;
+  // temporadas (supabase/temporadas.sql): el marco de temporada y las insignias de otra persona
+  TemporadaDe? _temporada;
   bool _visitaAnotada = false;
   final _recargarMural = ValueNotifier<int>(0);
 
@@ -74,6 +81,11 @@ class _PerfilPaginaState extends State<PerfilPagina> {
   /// Pide lo social del perfil. En el mío, además, la actividad de la semana; en el de otra persona,
   /// anota la visita (una sola vez por apertura; el servidor no cuenta repetidas en 6 horas).
   Future<void> _cargarSocial(Perfil p) async {
+    if (!p.esMio && (!p.privado || p.relacion == Relacion.amigo)) {
+      Temporadas.i.de(p.usuario).then((t) {
+        if (mounted && t != null) setState(() => _temporada = t);
+      });
+    }
     final api = _api;
     if (api == null || (p.privado && !p.esMio)) return;
     try {
@@ -415,6 +427,7 @@ class _PerfilPaginaState extends State<PerfilPagina> {
         acciones: _acciones(p, propio),
         social: ps,
         cumple: cumple,
+        marcoTemporada: p.privado && !p.esMio ? null : _temporada?.marco,
         alNota: ps == null ? null : _tocarNota,
         alAnimo: propio && ps != null ? _editarAnimo : null,
       ),
@@ -454,6 +467,8 @@ class _PerfilPaginaState extends State<PerfilPagina> {
           logros: propio ? VigiaLogros.vigente?.logros : null,
           alCambiarVitrina: propio ? VigiaLogros.vigente?.pronto : null,
         ),
+        // insignias de temporada (y en el mío, la temporada activa con su marco)
+        SeccionTemporadas(propio: propio, datos: _temporada),
         // y la vitrina musical: hasta 3 listas o canciones fijas
         if (ps != null)
           VitrinaMusical(
@@ -464,6 +479,8 @@ class _PerfilPaginaState extends State<PerfilPagina> {
             alAbrir: (x) => abrirPiezaVitrina(context, x, propia: propio, social: _social),
           ),
         if (!propio && p.afinidad != null) _Afinidad(valor: p.afinidad!, nombre: p.visible, color: color),
+        // «Lo que los dos aman» y «Escuchar nuestra mezcla» (respeta perfil privado y estadísticas ocultas)
+        if (!propio) LoQueLosDosAman(key: ValueKey('en_comun_${p.id}'), otro: p.id, nombre: p.visible, color: color),
         if (propio && !p.publico)
           _AvisoPropio(
             icono: Icons.lock_outline_rounded,
@@ -597,7 +614,7 @@ class _PerfilPaginaState extends State<PerfilPagina> {
 
 class _Cabecera extends StatelessWidget {
   const _Cabecera({required this.perfil, required this.color, required this.acciones, this.marca, this.social,
-      this.cumple = false, this.alNota, this.alAnimo});
+      this.cumple = false, this.alNota, this.alAnimo, this.marcoTemporada});
   final Perfil perfil;
   final Color color;
   final Widget acciones;
@@ -606,6 +623,9 @@ class _Cabecera extends StatelessWidget {
   /// Lo social para todos (nota, ánimo, racha, aro). Nulo mientras carga o si no se puede ver.
   final PerfilSocial? social;
   final bool cumple;
+
+  /// El marco de temporada de otra persona (el mío sale de [Temporadas]).
+  final String? marcoTemporada;
   final VoidCallback? alNota;
   final VoidCallback? alAnimo;
 
@@ -621,32 +641,55 @@ class _Cabecera extends StatelessWidget {
         FondoBanner(color: color, bannerUrl: p.bannerUrl, marca: marca, alto: alto),
         // el día de su cumpleaños: confeti y globos
         if (cumple) const Positioned.fill(child: FiestaCumple()),
+        // en temporada, una decoración suave (la del marco que lleva, o la de la fecha)
+        Positioned.fill(
+          child: ListenableBuilder(
+            listenable: Temporadas.i,
+            builder: (context, _) {
+              final deco = (p.esMio ? Temporadas.i.marcoMio : marcoTemporada) ?? Temporadas.i.principal?.id;
+              return deco == null || cumple
+                  ? const SizedBox.shrink()
+                  : DecoracionTemporada(key: ValueKey(deco), temporada: deco);
+            },
+          ),
+        ),
         Positioned(
           bottom: -52,
-          child: Hero(
+          // las historias musicales: aro de color si hay sin ver (un toque las abre) y, en el mío, el «+»
+          child: HistoriasEnAvatar(
+            usuario: p.usuario,
+            propio: p.esMio,
+            puedeResponder: p.relacion == Relacion.amigo,
+            radio: 65,
+            child: Hero(
             tag: 'avatar_${p.id}',
             child: ListenableBuilder(
-              listenable: Premium.i,
+              listenable: Listenable.merge([Premium.i, Temporadas.i]),
               builder: (context, _) {
+                // el marco de temporada, si la persona lo eligió y su temporada está activa, va en lugar
+                // del de donador y del Aro Caudal (que vuelven solos al terminar la temporada)
+                final temporada = p.esMio ? Temporadas.i.marcoMio : marcoTemporada;
                 // lo mío sale del teléfono (se ve al instante al personalizar); lo de otros, del servidor
-                final marco = p.esMio ? Premium.i.marcoEfectivo : p.marco;
+                final marco = temporada != null ? Cosmeticos.ninguno : p.esMio ? Premium.i.marcoEfectivo : p.marco;
                 // el Aro Caudal (perfil completo) solo cuando no lleva un marco de donador
-                final aro = (social?.aro ?? false) && !AvatarMarco.tiene(marco);
+                final aro = temporada == null && (social?.aro ?? false) && !AvatarMarco.tiene(marco);
                 final foto = Container(
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: C.fondo,
                     // con marco de donador (o con el Aro Caudal) el aro lo pone el marco
-                    border: AvatarMarco.tiene(marco) || aro ? null : Border.all(color: color.withValues(alpha: 0.95), width: 2.5),
+                    border: AvatarMarco.tiene(marco) || aro || temporada != null ? null : Border.all(color: color.withValues(alpha: 0.95), width: 2.5),
                     boxShadow: [BoxShadow(color: color.withValues(alpha: 0.4), blurRadius: 26, spreadRadius: 1)],
                   ),
                   child: AvatarPerfil(
                       nombre: p.visible, fotoUrl: p.fotoUrl, color: color, radio: 54, marca: marca,
                       marco: marco, animar: true, userId: p.id),
                 );
+                if (temporada != null) return MarcoTemporada(temporada: temporada, radio: 58, child: foto);
                 return aro ? AroCaudal(radio: 58, child: foto) : foto;
               },
+            ),
             ),
           ),
         ),

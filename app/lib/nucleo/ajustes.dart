@@ -42,6 +42,8 @@ class Ajustes extends ChangeNotifier {
     'fuente_letra': 'predeterminada', // la tipografía de la letra (LetraAspecto.fuentes)
     'acento': 'cian', // color de la app (ver Aspecto.acentos)
     'fondo': 'oscuro', // fondo de la app (ver Aspecto.fondos)
+    // gorro de Navidad, sombrero de bruja... sobre las fotos de perfil (ui/adorno_temporada.dart)
+    'adornos_temporada': true,
     // escenario animado de fondo del reproductor (ui/escenarios; '' = ninguno; solo con beneficios)
     'escenario_reproductor': '',
     'tamano_personaje': 160, // alto del personaje del fondo con personaje (se cambia pellizcándolo)

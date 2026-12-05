@@ -103,6 +103,8 @@ class MainActivity : AudioServiceActivity() {
             { CaudalWidgetLetra.Puente.registrar(it, applicationContext) },
             // por qué se cerró Caudal la vez anterior (Salidas.kt)
             { Salidas.registrar(it, applicationContext) },
+            // notificaciones sociales: avisos dentro de la app, «Avisos al instante» (PuenteNovedades.kt)
+            { PuenteNovedades.registrar(it, this) },
         )) {
             try {
                 registrar(flutterEngine)
@@ -135,6 +137,11 @@ class MainActivity : AudioServiceActivity() {
                 resultado.notImplemented()
             }
         }
+    }
+
+    override fun onDestroy() {
+        PuenteNovedades.soltar(this)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -11,6 +11,7 @@ import '../nucleo/importar.dart';
 import '../nucleo/plataforma.dart';
 import '../nucleo/servicios_externos.dart';
 import '../nucleo/legal.dart';
+import '../nucleo/notificaciones.dart';
 import '../nucleo/pases_regalo.dart';
 import '../nucleo/capsula_tiempo.dart';
 import '../nucleo/premium.dart';
@@ -23,6 +24,8 @@ import '../reproduccion/retomar.dart' show avisoRetomado;
 import '../reproduccion/sesion_medios.dart';
 import '../nucleo/cumpleanos.dart';
 import 'atajos_teclado.dart';
+import 'avisos_enlace.dart';
+import 'guia_avisos_instante.dart';
 import 'barra_web.dart';
 import 'comunes.dart';
 import 'cumpleanos.dart';
@@ -109,6 +112,13 @@ class _ArmazonState extends State<Armazon> {
     s.destinosExtraLista ??= () => destinosListasCompartidas(s);
     _atajos ??= EjecutorAtajos.app(context, s);
     s.abrirEnlace = (texto) {
+      // tocar un aviso social (caudal://aviso?ir=chat...): la pantalla justa (avisos_enlace.dart)
+      final aviso = DestinoAviso.leer(texto);
+      if (aviso != null) {
+        final nav = _navegadores[_pestana].currentState;
+        if (nav != null) unawaited(abrirDestinoAviso(nav, s, aviso));
+        return;
+      }
       // accesos directos del icono (caudal://...): los hace el ejecutor de atajos
       if (leerAtajo(texto) != null) {
         unawaited(_atajos!.atenderEnlace(texto));
@@ -148,6 +158,8 @@ class _ArmazonState extends State<Armazon> {
       _ir(3);
       DescargasPagina.pegar(texto);
     };
+    // con la app a la vista, los avisos sociales salen aquí dentro (notificaciones.dart)
+    Novedades.mostrar = (l) => mostrarAvisosEnApp(s, l);
     _avisos ??= s.reproductor.avisos.listen((t) {
       // al retomar una cancion larga, el aviso lleva el boton «Desde el inicio»
       if (t == avisoRetomado) {
@@ -174,7 +186,19 @@ class _ArmazonState extends State<Armazon> {
       await _capsulasDelTiempo();
       // «Ya puedes regalar códigos» ya no sale al abrir (02/12/2026): solo el año y el de donadores
       await _celebrarCumple();
+      // la guía de «Avisos al instante» (una vez por sesión, nunca en la primera apertura)
+      if (widget.paginas == null && mounted) {
+        final s = Caudal.leer(context);
+        unawaited(RevisorGuiaInstante.alAbrir(
+          contexto: () => mounted ? _navegadores[_pestana].currentContext : null,
+          conSesion: s.cuenta.sesion != null,
+          avisar: (t, {etiqueta = '', accion}) =>
+              accion == null ? s.avisar(t) : s.avisar(t, etiqueta: etiqueta, deshacer: accion),
+        ));
+      }
     });
+    // notificaciones sociales: vida de la app y avisos dentro (Android; en lo demás no hace nada)
+    Novedades.iniciar();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
         final inicial = AccesoPagina.enlacePendiente ?? await _canal.invokeMethod<String>('inicial');

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'coleccion.dart';
 import 'cosmeticos.dart';
 import 'dedicatorias.dart';
+import 'fragmento_chat.dart';
 import 'nube.dart';
 import 'social.dart' show Relacion;
 import 'tarjeta_lista.dart';
@@ -43,10 +44,12 @@ class ResumenChat {
     final quien = ultimoMio ? 'Tú: ' : '';
     if (ultimaPista != null) {
       if (Dedicatoria.esDedicatoria(ultimaPista)) return '$quien${Dedicatoria.vistaPrevia(ultimaPista!)}';
+      if (Fragmento.esFragmento(ultimaPista)) return '$quien${Fragmento.vistaPrevia(ultimaPista!)}';
       return '$quien♪ ${ultimaPista!['titulo'] ?? 'Una canción'}';
     }
     if (ultimaLista != null) return '$quien${ultimaLista!.vistaPrevia}';
     if (ultimoTexto.isEmpty) return 'Di hola 👋';
+    if (InvitacionJuntos.de(ultimoTexto) != null) return '$quien🎧 Invitación a escuchar juntos';
     return '$quien$ultimoTexto';
   }
 
@@ -175,6 +178,69 @@ class Chat {
     return r is Map ? Map<String, dynamic>.from(r) : {};
   }
 
+  /// «Lo que los dos aman» (supabase/chat_musical.sql): hasta 5 canciones que les gustan a los dos. Solo
+  /// llegan las coincidencias. Con el perfil privado o las estadísticas ocultas, [EnComun.permitido] es falso.
+  Future<EnComun> loQueLosDosAman(String otro, {int limite = 5}) async {
+    final r = await sesion.pedir('POST', 'rpc/lo_que_los_dos_aman', cuerpo: {'p_otro': otro, 'p_limite': limite});
+    return EnComun.desde(r);
+  }
+
+  /// La mezcla con alguien: {permitido, motivo, afinidad, comunes, mias, suyas, artistas_comunes}. Con una
+  /// base vieja (sin chat_musical.sql) y un [chat], usa la «Mezcla» de siempre.
+  Future<Json> mezclaCon(String otro, {String? chat}) async {
+    try {
+      final r = await sesion.pedir('POST', 'rpc/mezcla_con', cuerpo: {'p_otro': otro});
+      return r is Map ? Map<String, dynamic>.from(r) : {};
+    } on SinConexion {
+      rethrow;
+    } on ErrorNube {
+      if (chat == null) rethrow;
+      final m = await mezcla(chat);
+      return {...m, 'permitido': true, 'antigua': true};
+    }
+  }
+
+  /// La cola de «Escuchar nuestra mezcla»: lo común primero y luego alternando lo mío y lo suyo, sin
+  /// repetir. Con la respuesta de la mezcla de siempre (sin «mias»/«suyas») usa su orden.
+  static List<Json> colaMezcla(Json m) {
+    if (m['antigua'] == true || (m['mias'] == null && m['suyas'] == null)) {
+      return [for (final p in (mixDeMezcla(m, '', '')['pistas'] as List)) Map<String, dynamic>.from(p as Map)];
+    }
+    List<Map> lista(String k) => (m[k] as List? ?? const []).whereType<Map>().toList();
+    final comunes = lista('comunes'), mias = lista('mias'), suyas = lista('suyas');
+    final r = <Json>[];
+    final vistas = <String>{};
+    void sumar(Map p) {
+      final x = pistaJugable(Map<String, dynamic>.from(p));
+      if ('${x['video_id']}'.isNotEmpty && vistas.add('${x['video_id']}')) r.add(x);
+    }
+    comunes.forEach(sumar);
+    for (var i = 0; i < mias.length || i < suyas.length; i++) {
+      if (i < mias.length) sumar(mias[i]);
+      if (i < suyas.length) sumar(suyas[i]);
+    }
+    return r;
+  }
+
+  /// La mezcla como mix (para abrirla como cualquier otro), con la cola de [colaMezcla].
+  static Json mixDeMezclaCon(Json m, String nombre, String id) {
+    final pistas = colaMezcla(m);
+    final afinidad = (m['afinidad'] as num?)?.toInt() ?? 0;
+    final artistas = [for (final a in (m['artistas_comunes'] as List? ?? const [])) '$a'];
+    return {
+      'tipo': 'mix',
+      'id': 'mezcla_$id',
+      'titulo': 'Nuestra mezcla con $nombre',
+      'subtitulo': 'Coinciden en un $afinidad %'
+          '${artistas.isEmpty ? '' : ' · Los dos escuchan a ${artistas.take(3).join(', ')}'}',
+      'descripcion': 'Primero lo que aman los dos y luego, por turnos, lo que más escucha cada uno.',
+      'miniatura': pistas.isEmpty ? '' : '${pistas.first['miniatura'] ?? ''}',
+      'afinidad': afinidad,
+      'pistas': pistas,
+      'total': pistas.length,
+    };
+  }
+
   /// Arma el mix de la mezcla para abrirlo como cualquier otro.
   static Json mixDeMezcla(Json m, String nombreAmigo, String chat) {
     final pistas = <Json>[];
@@ -218,5 +284,62 @@ class Chat {
       'video_id': vid,
       if ('${p['miniatura'] ?? ''}'.isEmpty && vid.isNotEmpty) 'miniatura': 'https://i.ytimg.com/vi/$vid/hqdefault.jpg',
     };
+  }
+}
+
+/// «Lo que los dos aman»: las canciones en común (hasta 5) o por qué no se pueden ver.
+class EnComun {
+  const EnComun({required this.permitido, this.motivo = '', this.canciones = const []});
+  final bool permitido;
+
+  /// no_disponible · privado · ocultas (vacío si está permitido).
+  final String motivo;
+  final List<Json> canciones;
+
+  static EnComun desde(Object? r) {
+    if (r is! Map) return const EnComun(permitido: false, motivo: 'no_disponible');
+    return EnComun(
+      permitido: r['permitido'] == true,
+      motivo: '${r['motivo'] ?? ''}',
+      canciones: [
+        for (final c in (r['canciones'] as List? ?? const []))
+          if (c is Map) Chat.pistaJugable(Map<String, dynamic>.from(c))
+      ].where((p) => '${p['video_id']}'.isNotEmpty).take(5).toList(),
+    );
+  }
+
+  /// La razón contada sin jerga (vacía si está permitido).
+  String explicacion(String nombre) => switch (motivo) {
+        '' => '',
+        'privado' => 'El perfil de $nombre es privado: cuando sean amigos podrán ver lo que tienen en común.',
+        'ocultas' => '$nombre prefiere no mostrar lo que escucha, así que no se pueden comparar sus gustos.',
+        _ => 'Ahora no se pueden comparar sus gustos.',
+      };
+}
+
+/// La invitación a «Escuchar juntos» que se manda por el chat. Va como texto normal (las versiones de antes
+/// la leen tal cual, con el código a la vista); las nuevas la ven como una tarjeta con «Unirme».
+class InvitacionJuntos {
+  const InvitacionJuntos(this.codigo, {this.titulo = ''});
+  final String codigo;
+
+  /// La canción con la que empieza (puede ir vacía).
+  final String titulo;
+
+  static final _enlace = RegExp(r'caudal://juntos\?sala=([A-Z0-9]{6})');
+  static final _cancion = RegExp(r'«([^»]{1,150})»');
+
+  /// El texto del mensaje.
+  static String texto(String codigo, {String titulo = ''}) {
+    final t = titulo.trim();
+    return '🎧 ¡Escuchemos juntos${t.isEmpty ? '' : ' «$t»'}! Entra en mi sala con el código $codigo '
+        'o con este enlace: caudal://juntos?sala=$codigo';
+  }
+
+  /// Nula si el texto no es una invitación.
+  static InvitacionJuntos? de(String texto) {
+    final m = _enlace.firstMatch(texto);
+    if (m == null || !texto.startsWith('🎧')) return null;
+    return InvitacionJuntos(m.group(1)!, titulo: _cancion.firstMatch(texto)?.group(1) ?? '');
   }
 }

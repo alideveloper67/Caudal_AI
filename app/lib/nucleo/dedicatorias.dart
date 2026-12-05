@@ -109,6 +109,8 @@ class ControlFragmento {
     required this.reproducir,
     required this.buscar,
     required this.pausar,
+    this.instantanea,
+    this.restaurar,
   });
 
   final Json? Function() actual;
@@ -117,6 +119,13 @@ class ControlFragmento {
   final Future<void> Function(Json pista) reproducir;
   final Future<void> Function(Duration posicion) buscar;
   final Future<void> Function() pausar;
+
+  /// Opcional: una foto de lo que sonaba antes (canción, cola y segundo) para volver a ello al terminar
+  /// el fragmento. Sin esto, al terminar simplemente se pausa (como siempre).
+  final Object? Function()? instantanea;
+
+  /// Vuelve a lo de la foto: si sonaba, sigue sonando donde iba; si estaba en pausa, queda en pausa.
+  final Future<void> Function(Object? foto)? restaurar;
 }
 
 /// Suena un trocito de la canción dedicada y se calla solo, sin pisar lo que la persona haga después:
@@ -140,41 +149,69 @@ class SonarFragmento {
   /// Cortar ya (al cerrar la tarjeta, por ejemplo). No pausa lo que esté sonando.
   void cancelar() => _cancelado = true;
 
+  bool _terminar = false;
+
+  /// Terminar el fragmento ahora como si hubiera acabado solo (se calla y vuelve a lo de antes).
+  void terminar() => _terminar = true;
+
   String _clave(Json? p) => '${p?['clave'] ?? p?['video_id'] ?? ''}';
 
   /// Devuelve true si el fragmento llegó a sonar. Nunca lanza: si algo falla, simplemente no suena.
-  Future<bool> iniciar(Json pista, Dedicatoria d) async {
+  Future<bool> iniciar(Json pista, Dedicatoria d) => sonarTramo(pista, inicio: d.inicio);
+
+  /// Suena [pista] desde el segundo [inicio] durante [duracion] (o el [largo] de siempre) y se calla sola.
+  /// Si el control sabe hacer una foto de lo que sonaba, al terminar vuelve a ello (no lo pisa): si la
+  /// persona cambia de canción o pausa a mano mientras tanto, no se toca nada.
+  Future<bool> sonarTramo(Json pista, {required int inicio, Duration? duracion}) async {
     if (_enMarcha) return false;
     _enMarcha = true;
     _cancelado = false;
+    _terminar = false;
+    final largo = duracion ?? this.largo;
+    Object? foto;
     try {
-      final limpia = Dedicatoria.pistaLimpia(pista);
+      foto = control.instantanea?.call();
+    } catch (_) {}
+    try {
+      final limpia = {
+        for (final e in Dedicatoria.pistaLimpia(pista).entries)
+          if (e.key != 'fragmento') e.key: e.value,
+      };
       final mia = _clave(limpia);
       await control.reproducir(limpia);
       // esperar a que de verdad suene esa canción
       var esperado = Duration.zero;
       while (!(control.sonando() && _clave(control.actual()) == mia)) {
-        if (_cancelado || esperado >= esperaMaxima) return false;
+        if (_cancelado || _terminar || esperado >= esperaMaxima) {
+          // no llegó a sonar: lo de antes vuelve igual (si se sabe cómo)
+          if (!_cancelado && foto != null) await control.restaurar?.call(foto);
+          return false;
+        }
         await Future<void>.delayed(paso);
         esperado += paso;
       }
       if (_cancelado) return false;
-      if (d.inicio > 0) {
+      if (inicio > 0) {
         final dur = control.duracion();
         // si la canción es más corta que el inicio, suena desde el principio
-        if (dur == Duration.zero || d.inicio < dur.inSeconds - 5) {
-          await control.buscar(Duration(seconds: d.inicio));
+        if (dur == Duration.zero || inicio < dur.inSeconds - 5) {
+          await control.buscar(Duration(seconds: inicio));
         }
       }
       var sonado = Duration.zero;
-      while (sonado < largo) {
+      while (sonado < largo && !_terminar) {
         await Future<void>.delayed(paso);
         sonado += paso;
         if (_cancelado) return true;
         // la persona cambió de canción o pausó: ya no es asunto de la dedicatoria
         if (_clave(control.actual()) != mia || !control.sonando()) return true;
       }
-      await control.pausar();
+      final volver = control.restaurar;
+      if (volver != null && foto != null) {
+        await volver(foto);
+      } else {
+        await control.pausar();
+      }
       return true;
     } catch (_) {
       return false;

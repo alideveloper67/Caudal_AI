@@ -131,7 +131,16 @@ class _AspectoPaginaState extends State<AspectoPagina> {
             alPulsar: () => _propio(fondo: false),
           ),
         ]),
-        const SizedBox(height: Esp.xl),
+        const SizedBox(height: Esp.m),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Adornos de temporada en las fotos'),
+          subtitle: const Text('Gorro de Navidad, sombrero de bruja en Halloween, flor en la Canción Criolla… '
+              'sobre las fotos de perfil mientras dura cada fecha.', style: estiloSecundario),
+          value: a.sino('adornos_temporada'),
+          onChanged: (v) => _poner('adornos_temporada', v),
+        ),
+        const SizedBox(height: Esp.l),
         const Text('Fondo', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
         const SizedBox(height: 4),
         const Text('El color de fondo de toda la app.', style: estiloSecundario),

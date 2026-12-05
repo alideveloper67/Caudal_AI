@@ -138,6 +138,245 @@ class MensajeGrupo {
       );
 }
 
+// ============================================================ encuestas (supabase/grupos_encuestas.sql)
+
+/// Cuándo cierra una encuesta (lo mismo que acepta la base: 1, 24, 72 horas o nunca).
+enum CierreEncuesta {
+  unaHora(1, '1 hora'),
+  unDia(24, '24 horas'),
+  tresDias(72, '3 días'),
+  nunca(0, 'Sin cierre');
+
+  const CierreEncuesta(this.horas, this.etiqueta);
+  final int horas;
+  final String etiqueta;
+}
+
+/// Una opción al armar la encuesta: una canción o un texto corto.
+class OpcionNueva {
+  const OpcionNueva.cancion(Json this.pista) : texto = '';
+  const OpcionNueva.texto(this.texto) : pista = null;
+  final String texto;
+  final Json? pista;
+
+  bool get esCancion => pista != null;
+
+  /// Para comparar repetidas: la misma canción o el mismo texto sin importar mayúsculas.
+  String get clave => esCancion ? 'v:${pista!['video_id'] ?? ''}' : 't:${texto.trim().toLowerCase()}';
+
+  Json aJson() => esCancion ? {'pista': Grupos.pistaParaGrupo(pista!)} : {'texto': texto.trim()};
+}
+
+/// Una opción de una encuesta ya publicada, con sus votos.
+class OpcionEncuesta {
+  const OpcionEncuesta({
+    required this.n,
+    this.texto = '',
+    this.pista,
+    this.votos = 0,
+    this.mia = false,
+    this.ganadora = false,
+    this.votantes = const [],
+    this.sinNombre = 0,
+  });
+
+  /// El número que se vota (0 a 5).
+  final int n;
+  final String texto;
+  final Json? pista;
+  final int votos;
+  final bool mia;
+  final bool ganadora;
+
+  /// Quién la votó (solo si la encuesta es con nombres; nunca menores ni gente con bloqueo de por medio).
+  final List<Autor> votantes;
+
+  /// Votos que cuentan pero no salen con nombre.
+  final int sinNombre;
+
+  bool get esCancion => pista != null;
+  String get titulo => esCancion ? '${pista!['titulo'] ?? ''}' : texto;
+  String get artista => esCancion ? '${pista!['artista'] ?? ''}' : '';
+  String get miniatura => esCancion ? '${pista!['miniatura'] ?? ''}' : '';
+
+  factory OpcionEncuesta.desde(Map d) => OpcionEncuesta(
+        n: (d['n'] as num?)?.toInt() ?? 0,
+        texto: '${d['texto'] ?? ''}',
+        pista: d['pista'] is Map ? Chat.pistaJugable(Map<String, dynamic>.from(d['pista'] as Map)) : null,
+        votos: (d['votos'] as num?)?.toInt() ?? 0,
+        mia: d['mio'] == true,
+        ganadora: d['ganadora'] == true,
+        votantes: [for (final v in (d['votantes'] as List? ?? const [])) if (v is Map) Autor.desde(v)],
+        sinNombre: (d['sin_nombre'] as num?)?.toInt() ?? 0,
+      );
+
+  OpcionEncuesta copiar({int? votos, bool? mia}) => OpcionEncuesta(
+      n: n, texto: texto, pista: pista, votos: votos ?? this.votos, mia: mia ?? this.mia,
+      ganadora: ganadora, votantes: votantes, sinNombre: sinNombre);
+}
+
+class Encuesta {
+  const Encuesta({
+    required this.mensaje,
+    required this.pregunta,
+    required this.opciones,
+    this.grupo = '',
+    this.varias = false,
+    this.anonima = false,
+    this.cierra,
+    this.abierta = true,
+    this.cerradaEn,
+    this.votantes = 0,
+    this.heVotado = false,
+    this.mia = false,
+    this.puedoCerrar = false,
+  });
+
+  /// La encuesta viaja como un mensaje del grupo cuyo texto empieza así (las apps viejas lo leen tal cual).
+  static const marca = '📊 Encuesta:';
+  static const minOpciones = 2;
+  static const maxOpciones = 6;
+  static const maxPregunta = 200;
+  static const maxTextoOpcion = 80;
+
+  /// Cuánto suena el fragmento de una opción.
+  static const duracionFragmento = Duration(seconds: 20);
+
+  /// El id del mensaje (también es el id de la encuesta).
+  final int mensaje;
+  final String grupo;
+  final String pregunta;
+  final List<OpcionEncuesta> opciones;
+  final bool varias;
+  final bool anonima;
+
+  /// Nulo: sin cierre.
+  final DateTime? cierra;
+  final bool abierta;
+  final DateTime? cerradaEn;
+
+  /// Personas distintas que votaron.
+  final int votantes;
+  final bool heVotado;
+  final bool mia;
+  final bool puedoCerrar;
+
+  /// ¿Este mensaje es una encuesta? (si alguien escribe la marca a mano, la base dirá que no hay nada).
+  static bool pareceEncuesta(MensajeGrupo m) => m.pista == null && m.audio == null && m.texto.startsWith(marca);
+
+  factory Encuesta.desde(Map d) => Encuesta(
+        mensaje: (d['mensaje'] as num).toInt(),
+        grupo: '${d['grupo'] ?? ''}',
+        pregunta: '${d['pregunta'] ?? ''}',
+        opciones: [for (final o in (d['opciones'] as List? ?? const [])) if (o is Map) OpcionEncuesta.desde(o)],
+        varias: d['varias'] == true,
+        anonima: d['anonima'] == true,
+        cierra: DateTime.tryParse('${d['cierra'] ?? ''}')?.toLocal(),
+        abierta: d['abierta'] != false,
+        cerradaEn: DateTime.tryParse('${d['cerrada_en'] ?? ''}')?.toLocal(),
+        votantes: (d['votantes'] as num?)?.toInt() ?? 0,
+        heVotado: d['he_votado'] == true,
+        mia: d['mia'] == true,
+        puedoCerrar: d['puedo_cerrar'] == true,
+      );
+
+  /// Abierta según el reloj (la base manda, pero así se cierra en pantalla sin esperar a preguntar).
+  bool abiertaAhora([DateTime? ahora]) => abierta && (cierra == null || cierra!.isAfter(ahora ?? DateTime.now()));
+
+  List<int> get misVotos => [for (final o in opciones) if (o.mia) o.n];
+
+  /// Parte de la gente que eligió esa opción (0 a 1). Con varias respuestas, las partes suman más de 1.
+  double parte(OpcionEncuesta o) => votantes <= 0 ? 0 : (o.votos / votantes).clamp(0.0, 1.0);
+
+  int porcentaje(OpcionEncuesta o) => (parte(o) * 100).round();
+
+  List<OpcionEncuesta> get ganadoras => [for (final o in opciones) if (o.ganadora) o];
+
+  /// La canción ganadora (en un empate, la primera canción empatada).
+  Json? get cancionGanadora {
+    for (final o in ganadoras) {
+      if (o.esCancion) return o.pista;
+    }
+    return null;
+  }
+
+  /// Las canciones de las opciones, de la más votada a la menos (para «Hacer lista»).
+  List<Json> get canciones {
+    final l = [for (final o in opciones) if (o.esCancion) o]..sort((a, b) => b.votos.compareTo(a.votos));
+    return [for (final o in l) o.pista!];
+  }
+
+  /// Lo que se ve al instante al tocar, antes de que responda la base.
+  Encuesta conVoto(List<int> elegidas) {
+    final antes = misVotos.toSet();
+    final ahora = elegidas.toSet();
+    return Encuesta(
+      mensaje: mensaje,
+      grupo: grupo,
+      pregunta: pregunta,
+      opciones: [
+        for (final o in opciones)
+          o.copiar(
+            mia: ahora.contains(o.n),
+            votos: (o.votos - (antes.contains(o.n) ? 1 : 0) + (ahora.contains(o.n) ? 1 : 0)).clamp(0, 1 << 30),
+          )
+      ],
+      varias: varias,
+      anonima: anonima,
+      cierra: cierra,
+      abierta: abierta,
+      cerradaEn: cerradaEn,
+      votantes: (votantes - (heVotado ? 1 : 0) + (ahora.isEmpty ? 0 : 1)).clamp(0, 1 << 30),
+      heVotado: ahora.isNotEmpty,
+      mia: mia,
+      puedoCerrar: puedoCerrar,
+    );
+  }
+
+  /// La elección tras tocar una opción: con una sola respuesta, tocar la elegida la quita.
+  List<int> alTocar(int n) {
+    final ya = misVotos;
+    if (varias) return ya.contains(n) ? [for (final x in ya) if (x != n) x] : ([...ya, n]..sort());
+    return ya.contains(n) ? const [] : [n];
+  }
+
+  /// «Cierra en 3 h» · «Sin cierre» · «Cerrada».
+  String textoCierre([DateTime? ahora]) {
+    if (!abiertaAhora(ahora)) return 'Cerrada';
+    if (cierra == null) return 'Sin cierre';
+    return 'Cierra en ${tiempoRestante(cierra!.difference(ahora ?? DateTime.now()))}';
+  }
+
+  static String tiempoRestante(Duration d) {
+    if (d.inMinutes < 1) return 'menos de un minuto';
+    if (d.inMinutes < 60) return '${d.inMinutes} min';
+    if (d.inHours < 24) return '${d.inHours} h';
+    final dias = (d.inHours / 24).ceil();
+    return dias == 1 ? '1 día' : '$dias días';
+  }
+
+  /// «Una respuesta · Con nombres» y parecidos.
+  String get reglas => [varias ? 'Varias respuestas' : 'Una respuesta', anonima ? 'Anónima' : 'Con nombres'].join(' · ');
+
+  /// Dónde empieza el fragmento: hacia el 30 % de la canción (suele caer cerca del coro).
+  static int inicioFragmento(Json? pista) {
+    final v = pista?['duracion'];
+    final d = v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
+    if (d < 60) return 0;
+    return (d * 0.3).round().clamp(0, 600);
+  }
+
+  /// Lo que falta para poder publicarla, o nulo si está lista.
+  static String? problema(String pregunta, List<OpcionNueva> opciones) {
+    if (pregunta.trim().length < 3) return 'Escribe la pregunta (al menos 3 letras).';
+    final llenas = [for (final o in opciones) if (o.esCancion || o.texto.trim().isNotEmpty) o];
+    if (llenas.length < minOpciones) return 'Pon al menos $minOpciones opciones.';
+    if (llenas.length > maxOpciones) return 'Una encuesta lleva como mucho $maxOpciones opciones.';
+    if (llenas.map((o) => o.clave).toSet().length != llenas.length) return 'Hay dos opciones iguales. Cambia una.';
+    return null;
+  }
+}
+
 class MiembroGrupo {
   MiembroGrupo(this.autor, this.silenciadoHasta);
   final Autor autor;
@@ -290,4 +529,39 @@ class Grupos {
       '${await sesion.rpc('grupo_cambiar_codigo', {'p_grupo': grupo})}'.replaceAll('"', '');
 
   Future<void> borrar(String grupo) => sesion.rpc('grupo_borrar', {'p_grupo': grupo});
+
+  // ---------------------------------------------------------------- encuestas
+
+  /// Publica una encuesta: vuelve el mensaje (con su texto para apps viejas) y la encuesta.
+  Future<(MensajeGrupo, Encuesta)> crearEncuesta(String grupo,
+      {required String pregunta,
+      required List<OpcionNueva> opciones,
+      bool varias = false,
+      bool anonima = false,
+      CierreEncuesta cierre = CierreEncuesta.unDia}) async {
+    final r = await sesion.rpc('grupo_encuesta_crear', {
+      'p_grupo': grupo,
+      'p_pregunta': pregunta.trim(),
+      'p_opciones': [for (final o in opciones) if (o.esCancion || o.texto.trim().isNotEmpty) o.aJson()],
+      'p_varias': varias,
+      'p_anonima': anonima,
+      'p_horas': cierre.horas,
+    }) as Map;
+    return (MensajeGrupo.desde(r), Encuesta.desde(r['encuesta'] as Map));
+  }
+
+  /// Las encuestas de esos mensajes (los que no son encuesta no vuelven).
+  Future<Map<int, Encuesta>> encuestas(String grupo, Iterable<int> mensajes) async {
+    final ids = mensajes.where((i) => i > 0).toSet().take(100).toList();
+    if (ids.isEmpty) return {};
+    final l = _filas(await sesion.rpc('grupo_encuestas_ver', {'p_grupo': grupo, 'p_mensajes': ids}));
+    return {for (final d in l) (d['mensaje'] as num).toInt(): Encuesta.desde(d)};
+  }
+
+  /// Votar (vacío = quitar el voto; votar otra vez cambia el voto).
+  Future<Encuesta> votar(int encuesta, List<int> opciones) async =>
+      Encuesta.desde(await sesion.rpc('grupo_encuesta_votar', {'p_encuesta': encuesta, 'p_opciones': opciones}) as Map);
+
+  Future<Encuesta> cerrarEncuesta(int encuesta) async =>
+      Encuesta.desde(await sesion.rpc('grupo_encuesta_cerrar', {'p_encuesta': encuesta}) as Map);
 }

@@ -1,0 +1,2087 @@
+// Historias musicales de 24 horas (ver lib/nucleo/historias.dart y supabase/historias.sql): el aro de
+// color alrededor de la foto cuando hay historias sin ver, el visor a pantalla completa (barra de
+// progreso por historia, tocar para pasar, mantener para pausar, deslizar hacia abajo para cerrar),
+// el creador (buscador, el tramo sobre una barra con la letra marcada, vista previa en vivo, texto,
+// emoji y estilo), «Visto por», responder (llega por el chat) y la tarjeta de la respuesta en el chat.
+//
+// Nada es un video: el lienzo dibuja la historia en vivo (carátula, colores y la letra del tramo
+// encendiéndose a su tiempo) mientras el reproductor de la app suena el fragmento. Al abrir el visor
+// se guarda lo que sonaba y al cerrarlo vuelve tal cual (SonidoHistorias).
+
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../nucleo/coleccion.dart' show Json;
+import '../../nucleo/historias.dart';
+import '../../nucleo/letras_cache.dart';
+import '../../nucleo/nube.dart' show Sesion;
+import '../../nucleo/social.dart';
+import '../../reproduccion/reproductor.dart';
+import '../comunes.dart';
+import '../premium/dedicatoria_ui.dart' show controlDeReproductor, estiloDedicatoria;
+import '../premium/elegir_cancion.dart';
+import '../reproductor/paleta_portada.dart';
+import '../servicios.dart';
+import '../tema.dart';
+import 'compartir_letra.dart';
+import 'perfil_comun.dart';
+import 'perfil_social_ui.dart' show haceCuanto, animacionesActivas;
+
+// ============================================================ el reproductor de la app
+
+/// Lo que sonaba al abrir las historias, para devolverlo igual al cerrar.
+class _FotoCola {
+  _FotoCola(Reproductor r)
+      : actual = r.actual!,
+        secuencia = List.of(r.secuencia),
+        original = List.of(r.original),
+        proximas = List.of(r.proximas),
+        pos = r.pos,
+        contexto = r.contexto,
+        aleatorio = r.aleatorio,
+        modo = r.modo,
+        posicion = r.posicion.value,
+        duracion = r.duracion.value;
+
+  final Json actual;
+  final List<Json> secuencia;
+  final List<Json> original;
+  final List<Json> proximas;
+  final int pos;
+  final Json? contexto;
+  final bool aleatorio;
+  final String modo;
+  final Duration posicion;
+  final Duration duracion;
+}
+
+/// Une [SonidoHistorias] con el reproductor de la app. Como la canción de presentación del
+/// escritorio (recordar_cola / devolver_cola): la cola vuelve parada en su punto y, si sonaba, sigue.
+ControlHistoria controlDeHistorias(Reproductor r) => ControlHistoria(
+      fragmento: controlDeReproductor(r),
+      ocupado: () => r.estado == EstadoRepro.sonando || r.estado == EstadoRepro.cargando,
+      reanudar: r.reanudar,
+      disponible: () => !r.cast.activo,
+      tomarCola: () => r.actual == null ? null : _FotoCola(r),
+      devolverCola: (foto, seguir) async {
+        final f = foto as _FotoCola;
+        await r.detener();
+        // lo último que avise el motor del fragmento ya no pisa la posición devuelta
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        r
+          ..secuencia = List.of(f.secuencia)
+          ..original = List.of(f.original)
+          ..pos = f.pos.clamp(0, math.max(0, f.secuencia.length - 1))
+          ..contexto = f.contexto
+          ..aleatorio = f.aleatorio
+          ..modo = f.modo
+          ..actual = f.actual
+          ..proximas = List.of(f.proximas);
+        r.posicion.value = f.posicion;
+        r.duracion.value = f.duracion;
+        // un solo aviso para que todo se repinte con la cola devuelta
+        if (r.proximas.isEmpty) {
+          r.vaciarProximas();
+        } else {
+          r.insertarProxima(0, r.proximas.removeAt(0));
+        }
+        if (seguir) await r.reanudar();
+      },
+    );
+
+HistoriasApi? historiasApiDe(BuildContext context) {
+  try {
+    final Sesion? s = Caudal.leer(context).cuenta.sesion;
+    return s == null || s.acceso.isEmpty ? null : HistoriasApi.de(s);
+  } catch (_) {
+    return null;
+  }
+}
+
+// ============================================================ colores
+
+/// Los colores de una historia: los de la carátula («portada») o los del estilo elegido.
+class ColoresHistoria {
+  const ColoresHistoria(this.fondo, this.acento);
+  final List<Color> fondo;
+  final Color acento;
+
+  static ColoresHistoria de(String estilo, PaletaPortada? paleta) {
+    if (estilo == 'portada') {
+      final p = paleta ?? PaletaPortada.neutra;
+      return ColoresHistoria([
+        Color.lerp(p.fondo, Colors.black, 0.35)!,
+        p.fondo,
+        Color.lerp(p.contraste, p.acento, 0.25)!,
+      ], p.acento);
+    }
+    final e = estiloDedicatoria(estilo);
+    return ColoresHistoria(e.fondo, e.acento);
+  }
+
+  static String nombre(String estilo) => estilo == 'portada' ? 'Carátula' : estiloDedicatoria(estilo).nombre;
+}
+
+/// La paleta de una carátula sin romper nada si la imagen no carga.
+Future<PaletaPortada?> _paletaSegura(String url) async {
+  if (url.isEmpty) return null;
+  final hecha = paletaEnCache(url);
+  if (hecha != null) return hecha;
+  try {
+    return await paletaDe(url).timeout(const Duration(seconds: 4));
+  } catch (_) {
+    return null;
+  }
+}
+
+// ============================================================ el aro
+
+/// Los colores del aro de historias sin ver (cálidos, distintos del Aro Caudal).
+const coloresAroHistorias = [Color(0xFFFFC857), Color(0xFFFF7A45), Color(0xFFFF4FA3), Color(0xFF7C5CFF), Color(0xFFFFC857)];
+
+/// El aro alrededor de la foto: de color y girando despacio si hay historias sin ver; fino y gris si
+/// ya se vieron todas. Sin historias no dibuja nada (deja la foto igual).
+class AroHistorias extends StatefulWidget {
+  const AroHistorias({super.key, required this.child, this.hay = true, this.sinVer = true, this.radio = 30,
+      this.grosor = 3, this.alPulsar, this.etiqueta});
+
+  final Widget child;
+
+  /// ¿Tiene historias? Si no, solo se ve [child].
+  final bool hay;
+  final bool sinVer;
+
+  /// El radio de la foto que envuelve.
+  final double radio;
+  final double grosor;
+  final VoidCallback? alPulsar;
+  final String? etiqueta;
+
+  @override
+  State<AroHistorias> createState() => _AroHistoriasState();
+}
+
+class _AroHistoriasState extends State<AroHistorias> with SingleTickerProviderStateMixin {
+  late final AnimationController _giro = AnimationController(vsync: this, duration: const Duration(seconds: 5));
+
+  void _ajustar() {
+    if (widget.hay && widget.sinVer && animacionesActivas(context)) {
+      if (!_giro.isAnimating) _giro.repeat();
+    } else {
+      _giro.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _ajustar();
+  }
+
+  @override
+  void didUpdateWidget(AroHistorias old) {
+    super.didUpdateWidget(old);
+    _ajustar();
+  }
+
+  @override
+  void dispose() {
+    _giro.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.hay) return widget.child;
+    final hueco = widget.grosor + 3;
+    final lado = (widget.radio + hueco) * 2;
+    final aro = SizedBox(
+      width: lado,
+      height: lado,
+      child: Stack(alignment: Alignment.center, children: [
+        RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: _giro,
+            builder: (_, _) => CustomPaint(
+              size: Size.square(lado),
+              painter: _PintorAroHistorias(giro: _giro.value * 2 * math.pi, grosor: widget.grosor, sinVer: widget.sinVer),
+            ),
+          ),
+        ),
+        widget.child,
+      ]),
+    );
+    return Semantics(
+      button: widget.alPulsar != null,
+      label: widget.etiqueta ?? (widget.sinVer ? 'Tiene historias sin ver' : 'Historias ya vistas'),
+      child: widget.alPulsar == null ? aro : GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.alPulsar, child: aro),
+    );
+  }
+}
+
+class _PintorAroHistorias extends CustomPainter {
+  _PintorAroHistorias({required this.giro, required this.grosor, required this.sinVer});
+  final double giro;
+  final double grosor;
+  final bool sinVer;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.width / 2 - grosor / 2 - 0.5;
+    final rect = Rect.fromCircle(center: c, radius: r);
+    if (!sinVer) {
+      canvas.drawCircle(c, r, Paint()
+        ..color = C.texto3.withValues(alpha: 0.75)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.4, grosor * 0.55));
+      return;
+    }
+    final degradado = SweepGradient(colors: coloresAroHistorias, transform: GradientRotation(giro));
+    canvas.drawCircle(c, r, Paint()
+      ..shader = degradado.createShader(rect)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = grosor + 3
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5));
+    canvas.drawCircle(c, r, Paint()
+      ..shader = degradado.createShader(rect)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = grosor);
+  }
+
+  @override
+  bool shouldRepaint(_PintorAroHistorias old) => old.giro != giro || old.grosor != grosor || old.sinVer != sinVer;
+}
+
+/// El botoncito «+» para crear una historia (sobre la foto propia).
+class BotonNuevaHistoria extends StatelessWidget {
+  const BotonNuevaHistoria({super.key, required this.alPulsar, this.lado = 24});
+  final VoidCallback alPulsar;
+  final double lado;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        label: 'Nueva historia',
+        child: GestureDetector(
+          onTap: alPulsar,
+          child: Container(
+            width: lado,
+            height: lado,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(colors: [Color(0xFFFF7A45), Color(0xFFFF4FA3)]),
+              border: Border.all(color: C.fondo, width: 2.5),
+            ),
+            child: Icon(Icons.add_rounded, size: lado * 0.7, color: Colors.white),
+          ),
+        ),
+      );
+}
+
+// ============================================================ el aro en el perfil
+
+/// La foto del perfil con sus historias: pregunta las historias de [usuario], les pone el aro y al
+/// tocar abre el visor. En el propio, además, el «+» para crear una. Sin sesión, sin historias o sin
+/// el servidor actualizado, deja la foto como estaba.
+class HistoriasEnAvatar extends StatefulWidget {
+  const HistoriasEnAvatar({super.key, required this.usuario, required this.child, this.propio = false,
+      this.puedeResponder = false, this.radio = 58, this.api, this.grupo});
+
+  final String usuario;
+  final Widget child;
+  final bool propio;
+
+  /// Solo los amigos responden (el servidor lo comprueba igual).
+  final bool puedeResponder;
+
+  /// El radio de lo que envuelve.
+  final double radio;
+
+  /// Para las pruebas: la API y/o el grupo ya cargado.
+  final HistoriasApi? api;
+  final GrupoHistorias? grupo;
+
+  @override
+  State<HistoriasEnAvatar> createState() => _HistoriasEnAvatarState();
+}
+
+class _HistoriasEnAvatarState extends State<HistoriasEnAvatar> {
+  HistoriasApi? _api;
+  late GrupoHistorias? _grupo = widget.grupo;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_api != null) return;
+    _api = widget.api ?? historiasApiDe(context);
+    if (_grupo == null) _cargar();
+  }
+
+  Future<void> _cargar() async {
+    final api = _api;
+    if (api == null || widget.usuario.isEmpty) return;
+    try {
+      final g = await api.de(widget.usuario);
+      if (mounted) setState(() => _grupo = g);
+    } catch (_) {}
+  }
+
+  Future<void> _ver() async {
+    final g = _grupo;
+    final api = _api;
+    if (g == null || g.vacio || api == null) return;
+    final r = await abrirHistorias(context, grupos: [g], api: api, puedeResponder: (_) => widget.puedeResponder);
+    if (!mounted) return;
+    if (r != null) setState(() => _grupo = r.isEmpty ? null : r.first);
+    if (widget.propio) _cargar();
+  }
+
+  Future<void> _crear() async {
+    final api = _api;
+    if (api == null) return;
+    final h = await crearHistoria(context, api);
+    if (h != null && mounted) _cargar();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = _grupo;
+    final hay = g != null && !g.vacio;
+    Widget foto = AroHistorias(
+      hay: hay,
+      sinVer: g?.haySinVer ?? false,
+      radio: widget.radio,
+      grosor: 3.5,
+      alPulsar: hay ? _ver : null,
+      etiqueta: hay ? (widget.propio ? 'Ver mis historias' : 'Ver sus historias') : null,
+      child: widget.child,
+    );
+    if (widget.propio && _api != null) {
+      foto = Stack(clipBehavior: Clip.none, children: [
+        foto,
+        Positioned(right: hay ? 4 : -2, bottom: hay ? 4 : -2, child: BotonNuevaHistoria(alPulsar: _crear, lado: 30)),
+      ]);
+    }
+    return foto;
+  }
+}
+
+// ============================================================ el lienzo
+
+/// Una historia dibujada en vivo: fondo con sus colores (y la carátula desenfocada), la carátula,
+/// el título, la letra del tramo encendiéndose a su tiempo, y el texto con su emoji. [ms] es cuánto
+/// lleva sonando el fragmento. Sirve igual para el visor y para la vista previa del creador.
+class LienzoHistoria extends StatelessWidget {
+  const LienzoHistoria({super.key, required this.historia, required this.ms, this.paleta, this.animar = true});
+
+  final Historia historia;
+  final int ms;
+  final PaletaPortada? paleta;
+  final bool animar;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = historia;
+    final colores = ColoresHistoria.de(h.estilo, paleta);
+    return LayoutBuilder(builder: (context, caja) {
+      final ancho = caja.maxWidth.isFinite ? caja.maxWidth : 400.0;
+      final alto = caja.maxHeight.isFinite ? caja.maxHeight : ancho * 16 / 9;
+      final k = (math.min(ancho / 400, alto / 711)).clamp(0.35, 1.6);
+      final t = ms / 1000.0;
+      final latido = animar ? 1 + 0.018 * math.sin(t * math.pi * 2 / 0.9) : 1.0;
+      final lado = math.min(ancho * 0.6, alto * 0.34);
+      final i = lineaActiva(h.letra, ms);
+      return ClipRect(
+        child: Stack(fit: StackFit.expand, children: [
+          // fondo: degradado + carátula muy desenfocada
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colores.fondo),
+            ),
+          ),
+          if (h.cancion.miniatura.isNotEmpty)
+            Opacity(
+              opacity: h.estilo == 'portada' ? 0.42 : 0.2,
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: 38, sigmaY: 38),
+                child: Transform.scale(
+                  scale: 1.6 + (animar ? 0.05 * math.sin(t * 0.4) : 0),
+                  child: Portada(url: h.cancion.miniatura, lado: ancho, alto: alto, radio: 0),
+                ),
+              ),
+            ),
+          // un resplandor del color vivo que respira
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(0, -0.25),
+                  radius: 0.9,
+                  colors: [colores.acento.withValues(alpha: 0.16 + (animar ? 0.06 * math.sin(t * 1.3) : 0)), Colors.transparent],
+                ),
+              ),
+            ),
+          ),
+          // sombra abajo para que la letra siempre se lea
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x33000000), Colors.transparent, Color(0x99000000)],
+                  stops: [0, 0.35, 1],
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(26 * k, 92 * k, 26 * k, 120 * k),
+            child: Column(children: [
+              // la carátula se encoge si falta sitio (pantallas chicas, letra grande)
+              Flexible(
+                flex: 5,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: lado, maxHeight: lado),
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: Transform.scale(
+                      scale: latido,
+                      child: LayoutBuilder(
+                        builder: (_, c) => Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(22 * k),
+                            boxShadow: [
+                              BoxShadow(color: colores.acento.withValues(alpha: 0.38), blurRadius: 40 * k, spreadRadius: 2 * k),
+                              BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 18 * k, offset: Offset(0, 8 * k)),
+                            ],
+                          ),
+                          child: Portada(url: h.cancion.miniatura, lado: c.maxWidth, radio: 22 * k, icono: Icons.music_note_rounded),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(height: 18 * k),
+              Text(h.cancion.titulo,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 19 * k, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: -0.2)),
+              Text(h.cancion.artista,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 14 * k, fontWeight: FontWeight.w600, color: Colors.white.withValues(alpha: 0.75))),
+              SizedBox(height: 16 * k),
+              Expanded(flex: 6, child: _LetraViva(letra: h.letra, indice: i, ms: ms, k: k, acento: colores.acento, animar: animar)),
+            ]),
+          ),
+          // el texto, como una pegatina sobre la esquina de la carátula (abajo van las respuestas)
+          if (h.texto.isNotEmpty || h.emoji != null)
+            Positioned(
+              left: 18 * k,
+              right: 60 * k,
+              top: 64 * k,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _Pegatina(texto: h.texto, emoji: h.emoji, k: k, acento: colores.acento, t: animar ? t : 0),
+              ),
+            ),
+        ]),
+      );
+    });
+  }
+}
+
+/// La letra del tramo: la línea que suena grande y encendida (palabra a palabra se va llenando), la
+/// anterior apagándose arriba y la siguiente asomando abajo.
+class _LetraViva extends StatelessWidget {
+  const _LetraViva({required this.letra, required this.indice, required this.ms, required this.k, required this.acento,
+      required this.animar});
+  final List<(int, String)> letra;
+  final int indice;
+  final int ms;
+  final double k;
+  final Color acento;
+  final bool animar;
+
+  @override
+  Widget build(BuildContext context) {
+    if (letra.isEmpty) {
+      // sin letra: unas barras que bailan con el fragmento
+      return Center(child: _Barras(t: ms / 1000.0, color: acento, k: k, animar: animar));
+    }
+    final actual = indice >= 0 ? letra[indice].$2 : '';
+    final siguiente = indice + 1 < letra.length ? letra[indice + 1].$2 : '';
+    final anterior = indice > 0 ? letra[indice - 1].$2 : '';
+    // cuánto va de la línea actual (para llenarla de color)
+    final ini = indice >= 0 ? letra[indice].$1 : 0;
+    final fin = indice + 1 < letra.length ? letra[indice + 1].$1 : ini + 4000;
+    final avance = indice < 0 ? 0.0 : ((ms - ini) / math.max(400, fin - ini)).clamp(0.0, 1.0);
+    final grande = TextStyle(fontSize: 26 * k, fontWeight: FontWeight.w900, height: 1.18, letterSpacing: -0.3);
+    // centrada si cabe; si no (letra muy grande en pantalla chica), se recorta en vez de desbordar
+    return LayoutBuilder(
+      builder: (_, caja) => SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: caja.maxHeight.isFinite ? caja.maxHeight : 0),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+      AnimatedOpacity(
+        duration: Mov.normal,
+        opacity: anterior.isEmpty ? 0 : 0.38,
+        child: Text(anterior, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 15 * k, fontWeight: FontWeight.w700, color: Colors.white)),
+      ),
+      SizedBox(height: 10 * k),
+      AnimatedSwitcher(
+        duration: animar ? const Duration(milliseconds: 380) : Duration.zero,
+        switchInCurve: Mov.curvaEntrada,
+        transitionBuilder: (hijo, a) => FadeTransition(
+          opacity: a,
+          child: SlideTransition(position: Tween(begin: const Offset(0, 0.35), end: Offset.zero).animate(a), child: hijo),
+        ),
+        child: actual.isEmpty
+            ? SizedBox(key: const ValueKey(-1), height: 30 * k)
+            : ShaderMask(
+                key: ValueKey(indice),
+                blendMode: BlendMode.srcATop,
+                shaderCallback: (r) => LinearGradient(
+                  colors: [Colors.white, Colors.white, Colors.white.withValues(alpha: 0.55)],
+                  stops: [0, avance, math.min(1, avance + 0.08)],
+                ).createShader(r),
+                child: Text(actual,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: grande.copyWith(color: Colors.white, shadows: [
+                      Shadow(color: acento.withValues(alpha: 0.7), blurRadius: 18 * k),
+                      Shadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 4 * k, offset: Offset(0, 2 * k)),
+                    ])),
+              ),
+      ),
+      SizedBox(height: 10 * k),
+      AnimatedOpacity(
+        duration: Mov.normal,
+        opacity: siguiente.isEmpty ? 0 : 0.55,
+        child: Text(siguiente, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 16 * k, fontWeight: FontWeight.w800, color: Colors.white)),
+      ),
+    ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _Barras extends StatelessWidget {
+  const _Barras({required this.t, required this.color, required this.k, required this.animar});
+  final double t;
+  final Color color;
+  final double k;
+  final bool animar;
+
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+        for (var i = 0; i < 9; i++)
+          Container(
+            margin: EdgeInsets.symmetric(horizontal: 2.5 * k),
+            width: 6 * k,
+            height: (10 + 34 * (animar ? (0.5 + 0.5 * math.sin(t * 5 + i * 0.9)).abs() : 0.5)) * k,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(3 * k),
+              gradient: LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter,
+                  colors: [color, Color.lerp(color, Colors.white, 0.6)!]),
+            ),
+          ),
+      ]);
+}
+
+/// El texto de la historia como una pegatina inclinada, con su emoji.
+class _Pegatina extends StatelessWidget {
+  const _Pegatina({required this.texto, required this.emoji, required this.k, required this.acento, required this.t});
+  final String texto;
+  final String? emoji;
+  final double k;
+  final Color acento;
+  final double t;
+
+  @override
+  Widget build(BuildContext context) => Transform.rotate(
+        angle: -0.07 + 0.012 * math.sin(t * 1.6),
+        child: Container(
+          padding: EdgeInsets.symmetric(horizontal: 16 * k, vertical: 10 * k),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.95),
+            borderRadius: BorderRadius.circular(18 * k),
+            boxShadow: [
+              BoxShadow(color: acento.withValues(alpha: 0.45), blurRadius: 22 * k),
+              BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 8 * k, offset: Offset(0, 3 * k)),
+            ],
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (emoji != null) Text(emoji!, style: TextStyle(fontSize: 24 * k)),
+            if (emoji != null && texto.isNotEmpty) SizedBox(width: 8 * k),
+            if (texto.isNotEmpty)
+              Flexible(
+                child: Text(texto,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 16 * k, fontWeight: FontWeight.w800, color: const Color(0xFF111318), height: 1.2)),
+              ),
+          ]),
+        ),
+      );
+}
+
+// ============================================================ el visor
+
+/// Abre el visor a pantalla completa con [grupos] (empieza en la persona [grupo], en su primera sin
+/// ver). Devuelve los grupos como quedaron (con lo visto marcado y lo borrado quitado), o null.
+Future<List<GrupoHistorias>?> abrirHistorias(
+  BuildContext context, {
+  required List<GrupoHistorias> grupos,
+  required HistoriasApi api,
+  int grupo = 0,
+  bool Function(GrupoHistorias g)? puedeResponder,
+  SonidoHistorias? sonido,
+}) {
+  if (grupos.every((g) => g.vacio)) return Future.value(null);
+  return Navigator.of(context, rootNavigator: true).push<List<GrupoHistorias>>(PageRouteBuilder(
+    opaque: false,
+    barrierColor: Colors.black,
+    transitionDuration: animacionesActivas(context) ? Mov.entrada : Duration.zero,
+    reverseTransitionDuration: animacionesActivas(context) ? Mov.normal : Duration.zero,
+    pageBuilder: (_, _, _) => VisorHistorias(
+        grupos: grupos, grupo: grupo, api: api, puedeResponder: puedeResponder, sonido: sonido),
+    transitionsBuilder: (_, a, _, hijo) {
+      final c = CurvedAnimation(parent: a, curve: Mov.curvaEntrada);
+      return FadeTransition(opacity: c, child: ScaleTransition(scale: Tween(begin: 0.94, end: 1.0).animate(c), child: hijo));
+    },
+  ));
+}
+
+class VisorHistorias extends StatefulWidget {
+  const VisorHistorias({
+    super.key,
+    required this.grupos,
+    required this.api,
+    this.grupo = 0,
+    this.puedeResponder,
+    this.sonido,
+    this.conSonido = true,
+    this.conPaleta = true,
+  });
+
+  final List<GrupoHistorias> grupos;
+  final HistoriasApi? api;
+  final int grupo;
+  final bool Function(GrupoHistorias g)? puedeResponder;
+
+  /// Para las pruebas: el sonido a usar (o [conSonido] falso para no tocar el reproductor).
+  final SonidoHistorias? sonido;
+  final bool conSonido;
+  final bool conPaleta;
+
+  @override
+  State<VisorHistorias> createState() => VisorHistoriasState();
+}
+
+class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProviderStateMixin {
+  late final SecuenciaHistorias sec = SecuenciaHistorias(widget.grupos, grupo: widget.grupo);
+  late final AnimationController progreso = AnimationController(vsync: this)
+    ..addStatusListener((e) {
+      if (e == AnimationStatus.completed) siguiente();
+    });
+  SonidoHistorias? _sonido;
+  bool cargando = false;
+  bool pausado = false;
+  bool _mantenido = false;
+  bool _escribiendo = false;
+  bool _cerrando = false;
+  bool _ocupado = false;
+  double _arrastre = 0;
+  int _marca = 0;
+  PaletaPortada? _paleta;
+  String? aviso;
+  Timer? _relojAviso;
+  final _campo = TextEditingController();
+  final _foco = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _foco.addListener(() {
+      final f = _foco.hasFocus;
+      if (f == _escribiendo) return;
+      setState(() => _escribiendo = f);
+      f ? _pausar() : _seguir();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      if (widget.conSonido) {
+        try {
+          _sonido = widget.sonido ?? SonidoHistorias(controlDeHistorias(Caudal.leer(context).reproductor));
+        } catch (_) {
+          _sonido = widget.sonido;
+        }
+        await _sonido?.abrir();
+      }
+      if (mounted && !sec.vacia) _empezar();
+    });
+  }
+
+  @override
+  void dispose() {
+    _marca++;
+    _relojAviso?.cancel();
+    progreso.dispose();
+    _campo.dispose();
+    _foco.dispose();
+    // por si se cerró con el botón «atrás» del sistema: lo de antes vuelve igual
+    unawaited(_sonido?.cerrar());
+    super.dispose();
+  }
+
+  Historia get actual => sec.actual;
+
+  Future<void> _empezar() async {
+    if (sec.vacia || _cerrando) return;
+    final h = sec.actual;
+    final marca = ++_marca;
+    progreso
+      ..stop()
+      ..duration = h.largo
+      ..value = 0;
+    if (!h.esMia && !h.vista) unawaited(widget.api?.ver(h.id));
+    sec.marcarVista();
+    setState(() {
+      cargando = _sonido != null;
+      _paleta = widget.conPaleta ? paletaEnCache(h.cancion.miniatura) : null;
+    });
+    if (widget.conPaleta && _paleta == null) {
+      unawaited(_paletaSegura(h.cancion.miniatura).then((p) {
+        if (mounted && marca == _marca && p != null) setState(() => _paleta = p);
+      }));
+    }
+    final s = _sonido;
+    if (s != null) {
+      s.soltar();
+      await s.sonar(h);
+      if (!mounted || marca != _marca) return;
+      if (pausado) await s.pausar();
+    }
+    setState(() => cargando = false);
+    if (!pausado) progreso.forward();
+  }
+
+  void siguiente() {
+    if (_cerrando) return;
+    if (sec.siguiente()) {
+      _empezar();
+    } else {
+      cerrar();
+    }
+  }
+
+  void anterior() {
+    if (_cerrando) return;
+    if (!sec.anterior()) progreso.value = 0;
+    _empezar();
+  }
+
+  void _persona(bool adelante) {
+    if (_cerrando) return;
+    final ok = adelante ? sec.siguientePersona() : sec.anteriorPersona();
+    if (ok) {
+      _empezar();
+    } else if (adelante) {
+      cerrar();
+    }
+  }
+
+  void _pausar() {
+    if (pausado) return;
+    pausado = true;
+    progreso.stop();
+    unawaited(_sonido?.pausar());
+    if (mounted) setState(() {});
+  }
+
+  void _seguir() {
+    if (!pausado || _escribiendo || _ocupado) return;
+    pausado = false;
+    if (!cargando) progreso.forward();
+    unawaited(_sonido?.reanudar());
+    if (mounted) setState(() {});
+  }
+
+  Future<void> cerrar() async {
+    if (_cerrando) return;
+    _cerrando = true;
+    _marca++;
+    progreso.stop();
+    await _sonido?.cerrar();
+    if (mounted) Navigator.of(context).maybePop(sec.grupos);
+  }
+
+  /// Algo que abre una hoja encima: la historia se queda en pausa mientras tanto.
+  Future<T?> _conPausa<T>(Future<T?> Function() accion) async {
+    _ocupado = true;
+    _pausar();
+    try {
+      return await accion();
+    } finally {
+      _ocupado = false;
+      if (mounted) _seguir();
+    }
+  }
+
+  Future<void> _responder(String texto) async {
+    final api = widget.api;
+    final t = PaletaHistorias.limpiarRespuesta(texto);
+    if (api == null || t.isEmpty) return;
+    final h = actual;
+    final nombre = sec.actualGrupo.persona.visible;
+    _campo.clear();
+    _foco.unfocus();
+    try {
+      await api.responder(h.id, t);
+      if (mounted) _avisar('Enviado. A $nombre le llega por el chat.');
+    } catch (e) {
+      if (mounted) _avisar(Social.error(e));
+    }
+  }
+
+  /// Un aviso dentro del visor (los de la app quedarían tapados por la pantalla completa).
+  void _avisar(String t) {
+    _relojAviso?.cancel();
+    setState(() => aviso = t);
+    _relojAviso = Timer(const Duration(milliseconds: 2600), () {
+      if (mounted) setState(() => aviso = null);
+    });
+  }
+
+  Future<void> _verVistas() async {
+    final api = widget.api;
+    if (api == null) return;
+    final h = actual;
+    await _conPausa(() => showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          backgroundColor: C.panel,
+          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+          builder: (_) => HojaVistoPor(cargar: () => api.vistas(h.id)),
+        ));
+  }
+
+  Future<void> _borrar() async {
+    final api = widget.api;
+    if (api == null) return;
+    final h = actual;
+    final si = await _conPausa(() => showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('¿Borrar esta historia?'),
+            content: const Text('Desaparece ya para todos. No se puede deshacer.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancelar')),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                style: FilledButton.styleFrom(backgroundColor: C.error, foregroundColor: Colors.white),
+                child: const Text('Borrar'),
+              ),
+            ],
+          ),
+        ));
+    if (si != true || !mounted) return;
+    try {
+      await api.borrar(h.id);
+    } catch (e) {
+      if (mounted) _avisar(Social.error(e));
+      return;
+    }
+    if (!mounted) return;
+    _avisar('Historia borrada.');
+    if (sec.quitarActual()) {
+      _empezar();
+    } else {
+      cerrar();
+    }
+  }
+
+  Future<void> _compartirLetra() async {
+    final h = actual;
+    if (h.letra.isEmpty) return;
+    await _conPausa(() => compartirLetra(context,
+        pista: h.pista,
+        lineas: [for (final l in h.letra) l.$2],
+        color: ColoresHistoria.de(h.estilo, _paleta).acento));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (sec.vacia) return const SizedBox.shrink();
+    final g = sec.actualGrupo;
+    final h = actual;
+    final abajo = MediaQuery.paddingOf(context).bottom;
+    final arriba = MediaQuery.paddingOf(context).top;
+    final responder = !g.esMio && (widget.puedeResponder?.call(g) ?? false);
+    final escala = 1 - (_arrastre / 1600).clamp(0.0, 0.12);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Material(
+        color: Colors.black.withValues(alpha: (1 - _arrastre / 500).clamp(0.0, 1.0)),
+        child: Transform.translate(
+          offset: Offset(0, _arrastre),
+          child: Transform.scale(
+            scale: escala,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(_arrastre > 0 ? 24 : 0),
+              child: Stack(fit: StackFit.expand, children: [
+                // el lienzo con los gestos
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (d) {
+                    if (_escribiendo) {
+                      _foco.unfocus();
+                      return;
+                    }
+                    final w = MediaQuery.sizeOf(context).width;
+                    d.localPosition.dx < w * 0.3 ? anterior() : siguiente();
+                  },
+                  onLongPressStart: (_) {
+                    _mantenido = true;
+                    _pausar();
+                  },
+                  onLongPressEnd: (_) {
+                    _mantenido = false;
+                    _seguir();
+                  },
+                  onVerticalDragUpdate: (d) => setState(() => _arrastre = math.max(0, _arrastre + d.delta.dy)),
+                  onVerticalDragEnd: (d) {
+                    if (_arrastre > 110 || (d.primaryVelocity ?? 0) > 700) {
+                      cerrar();
+                    } else {
+                      setState(() => _arrastre = 0);
+                    }
+                  },
+                  onHorizontalDragEnd: (d) {
+                    final v = d.primaryVelocity ?? 0;
+                    if (v.abs() > 250) _persona(v < 0);
+                  },
+                  child: AnimatedBuilder(
+                    animation: progreso,
+                    builder: (_, _) => LienzoHistoria(
+                      key: ValueKey('lienzo_${h.id}'),
+                      historia: h,
+                      ms: (progreso.value * h.largo.inMilliseconds).round(),
+                      paleta: _paleta,
+                      animar: animacionesActivas(context),
+                    ),
+                  ),
+                ),
+                // arriba: barras de progreso y quién es
+                AnimatedOpacity(
+                  duration: Mov.rapido,
+                  opacity: _mantenido ? 0 : 1,
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(10, arriba + 8, 6, 0),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        AnimatedBuilder(
+                          animation: progreso,
+                          builder: (_, _) => BarrasProgreso(total: g.historias.length, actual: sec.indice, avance: progreso.value),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(children: [
+                          AvatarPerfil(nombre: g.persona.visible, fotoUrl: g.persona.fotoUrl, radio: 17, marco: g.persona.marco),
+                          const SizedBox(width: 9),
+                          Flexible(
+                            child: Text(g.esMio ? 'Tu historia' : g.persona.visible,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: Colors.white,
+                                    shadows: [Shadow(color: Colors.black54, blurRadius: 6)])),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(haceCuanto(h.creado).replaceFirst('hace ', ''),
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white.withValues(alpha: 0.75),
+                                  shadows: const [Shadow(color: Colors.black54, blurRadius: 6)])),
+                          if (cargando) ...[
+                            const SizedBox(width: 10),
+                            const SizedBox(
+                                width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+                          ],
+                          if (pausado && !_mantenido && !cargando) ...[
+                            const SizedBox(width: 8),
+                            const Icon(Icons.pause_rounded, size: 18, color: Colors.white),
+                          ],
+                          const Spacer(),
+                          if (g.esMio)
+                            PopupMenuButton<String>(
+                              tooltip: 'Más opciones',
+                              icon: const Icon(Icons.more_horiz_rounded, color: Colors.white),
+                              onOpened: () {
+                                _ocupado = true;
+                                _pausar();
+                              },
+                              onCanceled: () {
+                                _ocupado = false;
+                                _seguir();
+                              },
+                              onSelected: (v) {
+                                _ocupado = false;
+                                if (v == 'borrar') {
+                                  _borrar();
+                                } else if (v == 'letra') {
+                                  _compartirLetra();
+                                } else {
+                                  _seguir();
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                if (h.letra.isNotEmpty)
+                                  const PopupMenuItem(value: 'letra', child: Text('Compartir la letra como tarjeta')),
+                                const PopupMenuItem(value: 'borrar', child: Text('Borrar historia')),
+                              ],
+                            ),
+                          IconButton(
+                            tooltip: 'Cerrar',
+                            icon: const Icon(Icons.close_rounded, color: Colors.white),
+                            onPressed: cerrar,
+                          ),
+                        ]),
+                      ]),
+                    ),
+                  ),
+                ),
+                // un aviso (respuesta enviada, historia borrada, un error)
+                Align(
+                  alignment: const Alignment(0, 0.45),
+                  child: AnimatedSwitcher(
+                    duration: Mov.normal,
+                    child: aviso == null
+                        ? const SizedBox.shrink()
+                        : Container(
+                            key: ValueKey(aviso),
+                            margin: const EdgeInsets.symmetric(horizontal: 32),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.72),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Text(aviso!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                          ),
+                  ),
+                ),
+                // abajo: responder (amigos) o «Visto por» (las mías)
+                AnimatedOpacity(
+                  duration: Mov.rapido,
+                  opacity: _mantenido ? 0 : 1,
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(12, 0, 12, abajo + 10 + MediaQuery.viewInsetsOf(context).bottom),
+                      child: g.esMio
+                          ? _PieMio(historia: h, alVistas: _verVistas)
+                          : responder
+                              ? _PieResponder(
+                                  campo: _campo,
+                                  foco: _foco,
+                                  nombre: g.persona.visible,
+                                  escribiendo: _escribiendo,
+                                  alEnviar: _responder,
+                                )
+                              : _PieCancion(historia: h),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Una barra por historia de la persona: las ya vistas llenas, la actual avanzando.
+class BarrasProgreso extends StatelessWidget {
+  const BarrasProgreso({super.key, required this.total, required this.actual, required this.avance});
+  final int total;
+  final int actual;
+  final double avance;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: 'Historia ${actual + 1} de $total',
+        child: Row(children: [
+          for (var i = 0; i < total; i++)
+            Expanded(
+              child: Container(
+                height: 3,
+                margin: EdgeInsets.only(right: i == total - 1 ? 0 : 4),
+                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.3), borderRadius: BorderRadius.circular(2)),
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: i < actual ? 1 : (i == actual ? avance.clamp(0.0, 1.0) : 0),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(2),
+                      boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3)],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ]),
+      );
+}
+
+/// Lo que suena (para quien no puede responder: un perfil público que no es su amigo).
+class _PieCancion extends StatelessWidget {
+  const _PieCancion({required this.historia});
+  final Historia historia;
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        const Icon(Icons.music_note_rounded, color: Colors.white, size: 18),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text('${historia.cancion.titulo} · ${historia.cancion.artista}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, shadows: [Shadow(color: Colors.black54, blurRadius: 6)])),
+        ),
+      ]);
+}
+
+class _PieMio extends StatelessWidget {
+  const _PieMio({required this.historia, required this.alVistas});
+  final Historia historia;
+  final VoidCallback alVistas;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = historia.vistas ?? 0;
+    final horas = historia.horasRestantes();
+    return Row(children: [
+      Material(
+        color: Colors.black.withValues(alpha: 0.35),
+        shape: const StadiumBorder(),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: alVistas,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.visibility_rounded, size: 18, color: Colors.white),
+              const SizedBox(width: 7),
+              Text(n == 0 ? 'Visto por nadie aún' : (n == 1 ? 'Visto por 1' : 'Visto por $n'),
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+            ]),
+          ),
+        ),
+      ),
+      const Spacer(),
+      if (horas > 0)
+        Text(horas == 1 ? 'Queda menos de 1 hora' : 'Quedan $horas h',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 12.5, fontWeight: FontWeight.w600,
+                shadows: const [Shadow(color: Colors.black54, blurRadius: 6)])),
+    ]);
+  }
+}
+
+class _PieResponder extends StatelessWidget {
+  const _PieResponder({required this.campo, required this.foco, required this.nombre, required this.escribiendo,
+      required this.alEnviar});
+  final TextEditingController campo;
+  final FocusNode foco;
+  final String nombre;
+  final bool escribiendo;
+  final void Function(String) alEnviar;
+
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+        // reacciones rápidas: un toque y se manda
+        SizedBox(
+          height: 44,
+          child: ListView(scrollDirection: Axis.horizontal, children: [
+            for (final e in PaletaHistorias.reacciones)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Material(
+                  color: Colors.black.withValues(alpha: 0.28),
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => alEnviar(e),
+                    child: SizedBox(
+                        width: 42, height: 42, child: Center(child: Text(e, style: const TextStyle(fontSize: 21)))),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: campo,
+              focusNode: foco,
+              maxLength: PaletaHistorias.maxRespuesta,
+              minLines: 1,
+              maxLines: 3,
+              textInputAction: TextInputAction.send,
+              onSubmitted: alEnviar,
+              style: const TextStyle(color: Colors.white),
+              cursorColor: Colors.white,
+              decoration: InputDecoration(
+                counterText: '',
+                hintText: 'Responder a $nombre…',
+                hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.7)),
+                filled: true,
+                fillColor: Colors.black.withValues(alpha: 0.3),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(26),
+                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.55))),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(26),
+                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.55))),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(26),
+                    borderSide: const BorderSide(color: Colors.white, width: 1.5)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: 'Enviar',
+            onPressed: () => alEnviar(campo.text),
+            icon: const Icon(Icons.send_rounded, color: Colors.white),
+          ),
+        ]),
+      ]);
+}
+
+// ============================================================ visto por
+
+class HojaVistoPor extends StatefulWidget {
+  const HojaVistoPor({super.key, required this.cargar});
+  final Future<VistasHistoria?> Function() cargar;
+
+  @override
+  State<HojaVistoPor> createState() => _HojaVistoPorState();
+}
+
+class _HojaVistoPorState extends State<HojaVistoPor> {
+  VistasHistoria? _v;
+  bool _cargando = true;
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _ir();
+  }
+
+  Future<void> _ir() async {
+    setState(() {
+      _cargando = true;
+      _error = null;
+    });
+    try {
+      final v = await widget.cargar();
+      if (mounted) setState(() => _v = v ?? const VistasHistoria());
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    } finally {
+      if (mounted) setState(() => _cargando = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = _v;
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Center(
+            child: Container(
+              margin: const EdgeInsets.only(top: 10, bottom: 8),
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(color: C.texto3, borderRadius: BorderRadius.circular(2)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+            child: Text(v?.resumen ?? 'Visto por', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+          ),
+          if (_cargando)
+            const Padding(padding: EdgeInsets.all(28), child: Center(child: CircularProgressIndicator()))
+          else if (_error != null)
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Row(children: [
+                Expanded(child: Text(Social.error(_error!), style: estiloSecundario)),
+                TextButton(onPressed: _ir, child: const Text('Reintentar')),
+              ]),
+            )
+          else ...[
+            Flexible(
+              child: ListView(shrinkWrap: true, padding: const EdgeInsets.symmetric(vertical: 4), children: [
+                for (final (p, cuando) in v!.personas)
+                  ListTile(
+                    leading: AvatarPerfil(nombre: p.visible, fotoUrl: p.fotoUrl, radio: 20, marco: p.marco),
+                    title: Text(p.visible, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    subtitle: Text('@${p.usuario}', style: estiloSecundario),
+                    trailing: Text(haceCuanto(cuando), style: estiloDetalle),
+                  ),
+              ]),
+            ),
+            if (v.personas.isEmpty && v.total > 0)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 4, 20, 0),
+                child: Text('Ninguno de tus amigos que la vio sale con nombre.', style: estiloSecundario),
+              ),
+            if (v.notaSinNombre.isNotEmpty)
+              Padding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 0), child: Text(v.notaSinNombre, style: estiloDetalle)),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: Text('Solo salen con nombre tus amigos que no escondieron sus visitas.', style: estiloDetalle),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+// ============================================================ crear
+
+/// Crear una historia: primero se elige la canción con el buscador de siempre y luego se abre el
+/// editor. Devuelve la historia publicada (o null).
+Future<Historia?> crearHistoria(BuildContext context, HistoriasApi api) async {
+  final p = await elegirCancion(context, titulo: 'La canción de tu historia');
+  if (p == null || !context.mounted) return null;
+  if (!esCancionEnLinea(p)) {
+    _avisoSuelto(context, 'Elige una canción del buscador: las de tu teléfono no suenan en otros teléfonos.');
+    return null;
+  }
+  final h = await Navigator.of(context, rootNavigator: true)
+      .push<Historia>(MaterialPageRoute(builder: (_) => CrearHistoriaPagina(api: api, pista: p)));
+  if (h != null && context.mounted) _avisoSuelto(context, 'Tu historia ya está arriba: dura 24 horas.');
+  return h;
+}
+
+void _avisoSuelto(BuildContext context, String t) {
+  try {
+    Caudal.leer(context).avisar(t);
+  } catch (_) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(t)));
+  }
+}
+
+/// Cómo se pide la letra con tiempos de una canción (se cambia en las pruebas).
+typedef CargarLetra = Future<List<(int, String)>> Function(Json pista);
+
+Future<List<(int, String)>> _letraDeCache(Json pista) async {
+  try {
+    final l = await LetrasCache.i.obtener(pista).timeout(const Duration(seconds: 15));
+    if (l == null || l['sincronizada'] != true) return const [];
+    return lineasConTiempo(l);
+  } catch (_) {
+    return const [];
+  }
+}
+
+class CrearHistoriaPagina extends StatefulWidget {
+  const CrearHistoriaPagina({
+    super.key,
+    required this.api,
+    required this.pista,
+    this.cargarLetra,
+    this.sonido,
+    this.conSonido = true,
+    this.conPaleta = true,
+    this.animar = true,
+  });
+
+  final HistoriasApi? api;
+  final Json pista;
+  final CargarLetra? cargarLetra;
+  final SonidoHistorias? sonido;
+  final bool conSonido;
+  final bool conPaleta;
+
+  /// Para las pruebas: la vista previa quieta.
+  final bool animar;
+
+  @override
+  State<CrearHistoriaPagina> createState() => CrearHistoriaPaginaState();
+}
+
+class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTickerProviderStateMixin {
+  late Json pista = widget.pista;
+  List<(int, String)> lineas = const [];
+  bool buscandoLetra = true;
+  int inicio = 0;
+  bool _tocado = false;
+  String? emoji;
+  String estilo = 'portada';
+  final texto = TextEditingController();
+  bool publicando = false;
+  String? error;
+  bool escuchando = false;
+  PaletaPortada? _paleta;
+  SonidoHistorias? _sonido;
+  Timer? _reescuchar;
+  late final AnimationController _previa =
+      AnimationController(vsync: this, duration: PaletaHistorias.largo);
+
+  int get duracion => (pista['duracion'] is num) ? (pista['duracion'] as num).toInt() : 0;
+
+  /// Hasta dónde puede empezar el fragmento.
+  int get maxInicio {
+    final d = duracion;
+    final tope = d > 0 ? d - PaletaHistorias.largo.inSeconds : PaletaHistorias.maxInicio;
+    return tope.clamp(0, PaletaHistorias.maxInicio);
+  }
+
+  CancionFav get cancion => CancionFav.dePista(pista);
+
+  /// La historia tal como quedaría (para la vista previa).
+  Historia get borrador => Historia(
+        id: 0,
+        cancion: cancion,
+        inicio: inicio,
+        texto: PaletaHistorias.limpiarTexto(texto.text),
+        emoji: emoji,
+        estilo: estilo,
+        letra: letraDelTramo(lineas, inicio),
+        esMia: true,
+        vista: true,
+      );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animar) _previa.repeat();
+    texto.addListener(() => setState(() {}));
+    _prepararCancion();
+  }
+
+  @override
+  void dispose() {
+    _reescuchar?.cancel();
+    _previa.dispose();
+    texto.dispose();
+    unawaited(_sonido?.cerrar());
+    super.dispose();
+  }
+
+  Future<void> _prepararCancion() async {
+    final p = pista;
+    setState(() {
+      buscandoLetra = true;
+      lineas = const [];
+      if (!_tocado) inicio = inicioSugerido(duracion, const []);
+      _paleta = widget.conPaleta ? paletaEnCache(cancion.miniatura) : null;
+    });
+    if (widget.conPaleta && _paleta == null) {
+      unawaited(_paletaSegura(cancion.miniatura).then((x) {
+        if (mounted && identical(p, pista) && x != null) setState(() => _paleta = x);
+      }));
+    }
+    final l = await (widget.cargarLetra ?? _letraDeCache)(p);
+    if (!mounted || !identical(p, pista)) return;
+    setState(() {
+      lineas = l;
+      buscandoLetra = false;
+      if (!_tocado) inicio = inicioSugerido(duracion, l);
+    });
+  }
+
+  Future<void> _cambiarCancion() async {
+    final p = await elegirCancion(context, titulo: 'La canción de tu historia');
+    if (p == null || !mounted) return;
+    if (!esCancionEnLinea(p)) {
+      setState(() => error = 'Elige una canción del buscador: las de tu teléfono no suenan en otros teléfonos.');
+      return;
+    }
+    setState(() {
+      pista = p;
+      _tocado = false;
+      error = null;
+    });
+    await _prepararCancion();
+    if (escuchando) _escucharDeNuevo();
+  }
+
+  void ponerInicio(int s) {
+    final n = s.clamp(0, maxInicio);
+    if (n == inicio) return;
+    setState(() {
+      inicio = n;
+      _tocado = true;
+    });
+    if (widget.animar) _previa.forward(from: 0);
+    if (escuchando) {
+      _reescuchar?.cancel();
+      _reescuchar = Timer(const Duration(milliseconds: 450), _escucharDeNuevo);
+    }
+  }
+
+  Future<void> _escucharDeNuevo() async {
+    final s = _sonido;
+    if (s == null || !escuchando) return;
+    s.soltar();
+    final ok = await s.sonar(borrador);
+    if (!mounted || !escuchando) return;
+    if (ok && widget.animar) _previa.forward(from: 0);
+  }
+
+  Future<void> alternarEscuchar() async {
+    if (escuchando) {
+      setState(() => escuchando = false);
+      await _sonido?.pausar();
+      return;
+    }
+    if (!widget.conSonido) {
+      setState(() => escuchando = true);
+      return;
+    }
+    try {
+      _sonido ??= widget.sonido ?? SonidoHistorias(controlDeHistorias(Caudal.leer(context).reproductor));
+    } catch (_) {
+      return;
+    }
+    await _sonido!.abrir();
+    setState(() => escuchando = true);
+    await _escucharDeNuevo();
+  }
+
+  Future<void> publicar() async {
+    final api = widget.api;
+    if (api == null || publicando) return;
+    final b = borrador;
+    setState(() {
+      publicando = true;
+      error = null;
+    });
+    try {
+      final h = await api.publicar(
+          cancion: b.cancion, inicio: b.inicio, texto: b.texto, emoji: b.emoji, estilo: b.estilo, letra: b.letra);
+      if (!mounted) return;
+      escuchando = false;
+      await _sonido?.cerrar();
+      if (mounted) Navigator.of(context).pop(h);
+    } catch (e) {
+      if (mounted) setState(() => error = Social.error(e));
+    } finally {
+      if (mounted) setState(() => publicando = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = borrador;
+    final colores = ColoresHistoria.de(estilo, _paleta);
+    final ancho = MediaQuery.sizeOf(context).width;
+    final anchoPrevia = math.min(ancho * 0.56, 250.0);
+    return Scaffold(
+      backgroundColor: C.fondo,
+      appBar: AppBar(
+        backgroundColor: C.fondo,
+        title: const Text('Nueva historia', style: TextStyle(fontWeight: FontWeight.w900)),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: FilledButton(
+              onPressed: publicando || widget.api == null ? null : publicar,
+              style: FilledButton.styleFrom(backgroundColor: C.acento, foregroundColor: C.acentoTexto, shape: const StadiumBorder()),
+              child: publicando
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Compartir', style: TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ),
+        ],
+      ),
+      body: ListView(padding: const EdgeInsets.fromLTRB(Esp.lado, 4, Esp.lado, 40), children: [
+        // vista previa en vivo (un toque la escucha)
+        Center(
+          child: Semantics(
+            label: 'Vista previa de tu historia',
+            button: true,
+            child: GestureDetector(
+              onTap: alternarEscuchar,
+              child: Container(
+                width: anchoPrevia,
+                height: anchoPrevia * 16 / 9,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  boxShadow: [BoxShadow(color: colores.acento.withValues(alpha: 0.3), blurRadius: 30, spreadRadius: 1)],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Stack(fit: StackFit.expand, children: [
+                  AnimatedBuilder(
+                    animation: _previa,
+                    builder: (_, _) => LienzoHistoria(
+                      historia: b,
+                      ms: (_previa.value * PaletaHistorias.largo.inMilliseconds).round(),
+                      paleta: _paleta,
+                      animar: widget.animar && animacionesActivas(context),
+                    ),
+                  ),
+                  Positioned(
+                    top: 10,
+                    left: 10,
+                    right: 10,
+                    child: AnimatedBuilder(
+                      animation: _previa,
+                      builder: (_, _) => BarrasProgreso(total: 1, actual: 0, avance: _previa.value),
+                    ),
+                  ),
+                  Positioned(
+                    right: 10,
+                    bottom: 10,
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), shape: BoxShape.circle),
+                      child: Icon(escuchando ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 18, color: Colors.white),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        // la canción
+        Pulsable(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: _cambiarCancion,
+            child: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: C.superficie, borderRadius: BorderRadius.circular(16), border: Border.all(color: C.borde)),
+              child: Row(children: [
+                Portada(url: cancion.miniatura, lado: 48, radio: 10),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(cancion.titulo, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    Text(cancion.artista, maxLines: 1, overflow: TextOverflow.ellipsis, style: estiloSecundario),
+                  ]),
+                ),
+                const Tooltip(message: 'Cambiar la canción', child: Icon(Icons.swap_horiz_rounded, color: C.texto2)),
+              ]),
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        // el tramo
+        Row(children: [
+          const Expanded(child: Text('El fragmento', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900))),
+          Text('${_tiempo(inicio)} – ${_tiempo(inicio + PaletaHistorias.largo.inSeconds)}',
+              style: TextStyle(fontWeight: FontWeight.w900, color: C.acento, fontSize: 15)),
+        ]),
+        const SizedBox(height: 2),
+        const Text('Arrastra la ventana a la parte que más te guste. Las marcas son las líneas de la letra.',
+            style: estiloDetalle),
+        const SizedBox(height: 10),
+        BarraTramo(
+          duracion: duracion > 0 ? duracion : maxInicio + PaletaHistorias.largo.inSeconds,
+          inicio: inicio,
+          maxInicio: maxInicio,
+          lineas: lineas,
+          color: colores.acento,
+          alCambiar: ponerInicio,
+        ),
+        const SizedBox(height: 8),
+        Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          _BotonPaso(texto: '−5 s', alPulsar: () => ponerInicio(inicio - 5)),
+          _BotonPaso(texto: '−1 s', alPulsar: () => ponerInicio(inicio - 1)),
+          const SizedBox(width: 6),
+          FilledButton.tonalIcon(
+            onPressed: alternarEscuchar,
+            icon: Icon(escuchando ? Icons.pause_rounded : Icons.play_arrow_rounded),
+            label: Text(escuchando ? 'Pausar' : 'Escuchar'),
+          ),
+          const SizedBox(width: 6),
+          _BotonPaso(texto: '+1 s', alPulsar: () => ponerInicio(inicio + 1)),
+          _BotonPaso(texto: '+5 s', alPulsar: () => ponerInicio(inicio + 5)),
+        ]),
+        const SizedBox(height: 6),
+        Text(
+          buscandoLetra
+              ? 'Buscando la letra…'
+              : (lineas.isEmpty
+                  ? 'Esta canción no tiene letra con tiempos: tu historia se verá con la carátula, tu texto y unas barras que bailan.'
+                  : (b.letra.isEmpty
+                      ? 'En este tramo no se canta nada. Mueve la ventana si quieres que salga la letra.'
+                      : 'En tu historia saldrán ${b.letra.length == 1 ? '1 línea' : '${b.letra.length} líneas'} de la letra, a su tiempo.')),
+          style: estiloDetalle,
+        ),
+        const SizedBox(height: 22),
+        // texto
+        const Text('Tu texto', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 8),
+        TextField(
+          controller: texto,
+          maxLength: PaletaHistorias.maxTexto,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(
+            hintText: 'Escribe algo (si quieres)',
+            filled: true,
+            fillColor: C.superficie,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+          ),
+        ),
+        const SizedBox(height: 10),
+        // emoji
+        const Text('Un emoji', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          _Ficha(
+            elegida: emoji == null,
+            alPulsar: () => setState(() => emoji = null),
+            etiqueta: 'Sin emoji',
+            child: const Icon(Icons.block_rounded, size: 18, color: C.texto2),
+          ),
+          for (final e in PaletaHistorias.emojis)
+            _Ficha(
+              elegida: emoji == e,
+              alPulsar: () => setState(() => emoji = e),
+              etiqueta: e,
+              child: Text(e, style: const TextStyle(fontSize: 20)),
+            ),
+        ]),
+        const SizedBox(height: 22),
+        // estilo
+        const Text('Colores', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 84,
+          child: ListView(scrollDirection: Axis.horizontal, children: [
+            for (final e in PaletaHistorias.estilos)
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: _MuestraEstilo(
+                  estilo: e,
+                  paleta: _paleta,
+                  elegido: estilo == e,
+                  alPulsar: () => setState(() => estilo = e),
+                ),
+              ),
+          ]),
+        ),
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(error!, style: const TextStyle(color: C.error, fontWeight: FontWeight.w700)),
+          ),
+        const SizedBox(height: 18),
+        const Text('Dura 24 horas. La ven tus amigos y, si tu perfil es público, cualquiera con Caudal. '
+            'No se sube ningún video: cada teléfono la reproduce en vivo.', style: estiloDetalle),
+      ]),
+    );
+  }
+}
+
+String _tiempo(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+
+class _BotonPaso extends StatelessWidget {
+  const _BotonPaso({required this.texto, required this.alPulsar});
+  final String texto;
+  final VoidCallback alPulsar;
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+        onPressed: alPulsar,
+        style: TextButton.styleFrom(foregroundColor: C.texto2, padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(44, 40)),
+        child: Text(texto, style: const TextStyle(fontWeight: FontWeight.w800)),
+      );
+}
+
+class _Ficha extends StatelessWidget {
+  const _Ficha({required this.elegida, required this.alPulsar, required this.etiqueta, required this.child});
+  final bool elegida;
+  final VoidCallback alPulsar;
+  final String etiqueta;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: elegida,
+        label: etiqueta,
+        child: GestureDetector(
+          onTap: alPulsar,
+          child: AnimatedContainer(
+            duration: Mov.rapido,
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: elegida ? C.acento.withValues(alpha: 0.18) : C.superficie,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: elegida ? C.acento : C.borde, width: elegida ? 2 : 1),
+            ),
+            child: child,
+          ),
+        ),
+      );
+}
+
+class _MuestraEstilo extends StatelessWidget {
+  const _MuestraEstilo({required this.estilo, required this.paleta, required this.elegido, required this.alPulsar});
+  final String estilo;
+  final PaletaPortada? paleta;
+  final bool elegido;
+  final VoidCallback alPulsar;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = ColoresHistoria.de(estilo, paleta);
+    return Semantics(
+      button: true,
+      selected: elegido,
+      label: 'Colores ${ColoresHistoria.nombre(estilo)}',
+      child: GestureDetector(
+        onTap: alPulsar,
+        child: Column(children: [
+          AnimatedContainer(
+            duration: Mov.rapido,
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: c.fondo),
+              border: Border.all(color: elegido ? Colors.white : Colors.transparent, width: 2.5),
+              boxShadow: [if (elegido) BoxShadow(color: c.acento.withValues(alpha: 0.6), blurRadius: 14)],
+            ),
+            child: estilo == 'portada'
+                ? const Icon(Icons.album_rounded, color: Colors.white70, size: 22)
+                : Center(child: Container(width: 14, height: 14, decoration: BoxDecoration(shape: BoxShape.circle, color: c.acento))),
+          ),
+          const SizedBox(height: 6),
+          Text(ColoresHistoria.nombre(estilo),
+              style: TextStyle(fontSize: 11.5, fontWeight: elegido ? FontWeight.w900 : FontWeight.w600,
+                  color: elegido ? C.texto : C.texto2)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// La barra del tramo: la canción entera de lado a lado, una marca por cada línea de la letra (donde
+/// se canta) y la ventana de 15 s que se arrastra. Con el teclado también: flechas = 1 s.
+class BarraTramo extends StatelessWidget {
+  const BarraTramo({
+    super.key,
+    required this.duracion,
+    required this.inicio,
+    required this.maxInicio,
+    required this.lineas,
+    required this.color,
+    required this.alCambiar,
+  });
+
+  /// Lo que dura la canción, en segundos.
+  final int duracion;
+  final int inicio;
+  final int maxInicio;
+  final List<(int, String)> lineas;
+  final Color color;
+  final void Function(int) alCambiar;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = math.max(duracion, PaletaHistorias.largo.inSeconds + 1);
+    return LayoutBuilder(builder: (context, caja) {
+      final ancho = caja.maxWidth;
+      int aSegundos(double x, double agarre) =>
+          (((x - agarre) / ancho) * total).round().clamp(0, maxInicio);
+      final ventana = PaletaHistorias.largo.inSeconds / total * ancho;
+      double agarre = ventana / 2;
+      return Semantics(
+        slider: true,
+        label: 'Inicio del fragmento',
+        value: _tiempo(inicio),
+        increasedValue: _tiempo(math.min(maxInicio, inicio + 1)),
+        decreasedValue: _tiempo(math.max(0, inicio - 1)),
+        onIncrease: () => alCambiar(inicio + 1),
+        onDecrease: () => alCambiar(inicio - 1),
+        child: Focus(
+          onKeyEvent: (_, e) {
+            if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+            if (e.logicalKey == LogicalKeyboardKey.arrowRight) {
+              alCambiar(inicio + 1);
+              return KeyEventResult.handled;
+            }
+            if (e.logicalKey == LogicalKeyboardKey.arrowLeft) {
+              alCambiar(inicio - 1);
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (d) => alCambiar(aSegundos(d.localPosition.dx, ventana / 2)),
+            onHorizontalDragStart: (d) {
+              final x0 = inicio / total * ancho;
+              final x = d.localPosition.dx;
+              agarre = (x >= x0 && x <= x0 + ventana) ? x - x0 : ventana / 2;
+            },
+            onHorizontalDragUpdate: (d) => alCambiar(aSegundos(d.localPosition.dx, agarre)),
+            child: SizedBox(
+              height: 64,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _PintorTramo(total: total, inicio: inicio, lineas: lineas, color: color),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+}
+
+class _PintorTramo extends CustomPainter {
+  _PintorTramo({required this.total, required this.inicio, required this.lineas, required this.color});
+  final int total;
+  final int inicio;
+  final List<(int, String)> lineas;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final medio = size.height / 2;
+    final base = RRect.fromRectAndRadius(Rect.fromLTWH(0, medio - 14, size.width, 28), const Radius.circular(14));
+    canvas.drawRRect(base, Paint()..color = C.superficie2);
+    // las líneas de la letra: un trazo donde se canta (más alto si son líneas largas)
+    final paso = Paint()
+      ..color = C.texto3
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    for (final l in lineas) {
+      final x = l.$1 / 1000 / total * size.width;
+      if (x < 2 || x > size.width - 2) continue;
+      final alto = 6 + math.min(10, l.$2.length / 4);
+      canvas.drawLine(Offset(x, medio - alto), Offset(x, medio + alto), paso);
+    }
+    // la ventana de 15 s
+    final x0 = inicio / total * size.width;
+    final ancho = math.max(18.0, PaletaHistorias.largo.inSeconds / total * size.width);
+    final ventana = RRect.fromRectAndRadius(Rect.fromLTWH(x0, 4, ancho, size.height - 8), const Radius.circular(12));
+    canvas.drawRRect(ventana, Paint()..color = color.withValues(alpha: 0.22));
+    canvas.save();
+    canvas.clipRRect(ventana);
+    final dentro = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+    for (final l in lineas) {
+      final x = l.$1 / 1000 / total * size.width;
+      final alto = 6 + math.min(10, l.$2.length / 4);
+      canvas.drawLine(Offset(x, medio - alto), Offset(x, medio + alto), dentro);
+    }
+    canvas.restore();
+    canvas.drawRRect(ventana, Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5);
+    // asas
+    for (final x in [x0 + 4, x0 + ancho - 4]) {
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(x, medio), width: 4, height: 18), const Radius.circular(2)),
+          Paint()..color = color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PintorTramo old) =>
+      old.total != total || old.inicio != inicio || old.color != color || !identical(old.lineas, lineas);
+}
+
+// ============================================================ la respuesta en el chat
+
+/// La tarjeta de una respuesta a una historia, en el chat: «Respondió a tu historia» con la canción.
+/// Tocarla suena la canción desde el tramo de la historia.
+class RespuestaHistoriaEnChat extends StatelessWidget {
+  const RespuestaHistoriaEnChat({super.key, required this.pista, required this.mio, this.alTocar, this.alMantener});
+  final Json pista;
+  final bool mio;
+  final VoidCallback? alTocar;
+  final VoidCallback? alMantener;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = mio ? C.acentoTexto : C.texto;
+    final texto = RespuestaHistoria.texto(pista);
+    return GestureDetector(
+      onTap: alTocar,
+      onLongPress: alMantener,
+      child: SizedBox(
+        width: 250,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(Icons.reply_rounded, size: 15, color: color.withValues(alpha: 0.75)),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(mio ? 'Respondiste a su historia' : 'Respondió a tu historia',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color.withValues(alpha: 0.75))),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.only(left: 10),
+            decoration: BoxDecoration(border: Border(left: BorderSide(color: color.withValues(alpha: 0.5), width: 3))),
+            child: Row(children: [
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFF4FA3), width: 2),
+                ),
+                child: Portada(url: '${pista['miniatura'] ?? ''}', lado: 46, radio: 8),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${pista['titulo'] ?? ''}',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, color: color)),
+                  Text(texto.isNotEmpty ? '«$texto»' : '${pista['artista'] ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: color.withValues(alpha: 0.75))),
+                ]),
+              ),
+              Icon(Icons.play_circle_fill_rounded, size: 28, color: mio ? C.acentoTexto : C.acento),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Para la fila de notas: la persona con sus historias abiertas en el visor.
+Future<List<GrupoHistorias>?> verHistoriasDeFila(BuildContext context, HistoriasApi api, List<GrupoHistorias> grupos, int grupo) =>
+    abrirHistorias(context, grupos: grupos, api: api, grupo: grupo, puedeResponder: (g) => !g.esMio);

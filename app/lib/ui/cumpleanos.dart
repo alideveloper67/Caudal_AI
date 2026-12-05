@@ -14,6 +14,7 @@ import '../nucleo/cumpleanos.dart';
 import '../nucleo/mascota_app.dart';
 import '../nucleo/nube.dart';
 import '../nucleo/social.dart';
+import 'adorno_temporada.dart';
 import 'paginas/mensajes_pagina.dart';
 import 'servicios.dart';
 import 'tema.dart';
@@ -97,7 +98,8 @@ class ConGorro extends StatelessWidget {
   }
 
   Widget _poner(bool si) {
-    if (!si || radio < 8) return child;
+    if (!si) return _conTemporada();
+    if (radio < 8) return child;
     final gw = radio * 0.95, gh = gw * 1.3;
     return Stack(clipBehavior: Clip.none, children: [
       child,
@@ -108,6 +110,17 @@ class ConGorro extends StatelessWidget {
         height: gh,
         child: const IgnorePointer(child: CustomPaint(painter: _PintorGorro())),
       ),
+    ]);
+  }
+
+  /// Sin cumpleaños: el adorno de la temporada (gorro de Navidad, sombrero de bruja...).
+  /// En fotos muy chicas no se pone: no se distinguiría y taparía la cara.
+  Widget _conTemporada() {
+    final adorno = radio < 12 ? null : adornoDeHoy();
+    if (adorno == null || !AdornosTemporada.conocidos.contains(adorno)) return child;
+    return Stack(clipBehavior: Clip.none, children: [
+      child,
+      Positioned.fill(child: AdornoTemporada(id: adorno, radio: radio)),
     ]);
   }
 }

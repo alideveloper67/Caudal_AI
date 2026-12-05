@@ -19,6 +19,7 @@ import '../comunes.dart';
 import '../emojis.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import 'encuesta_grupo.dart';
 import 'perfil_comun.dart';
 
 /// Grupos para hablar: la pestaña «Grupos» de Mensajes, explorar, crear, entrar con código, la
@@ -632,8 +633,17 @@ class _GrupoPaginaState extends State<GrupoPagina> {
   Timer? _relojGrabacion;
   bool _grabando = false;
 
+  /// Encuestas de los mensajes cargados (por id de mensaje). Si la base todavía no las tiene, el
+  /// mensaje se ve como texto, igual que en las versiones viejas.
+  final Map<int, Encuesta> _encuestas = {};
+  final Set<int> _sinEncuesta = {};
+  int _vueltas = 0;
+
   late final Sondeo _sondeo = Sondeo(const Duration(seconds: 3), () async {
-    if (mounted && _api != null) await _nuevos();
+    if (!mounted || _api == null) return;
+    await _nuevos();
+    // los votos de las encuestas abiertas, cada 3 vueltas (unos 9 s)
+    if (++_vueltas % 3 == 0) await _refrescarEncuestas();
   });
 
   @override
@@ -696,6 +706,7 @@ class _GrupoPaginaState extends State<GrupoPagina> {
         _cargado = true;
       });
       api.leido(_grupo.id);
+      _pedirEncuestas(l);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -716,6 +727,7 @@ class _GrupoPaginaState extends State<GrupoPagina> {
         _sumar(l);
         _hayMasViejos = l.length >= 50;
       });
+      _pedirEncuestas(l);
     } catch (_) {
     } finally {
       _cargandoViejos = false;
@@ -732,7 +744,59 @@ class _GrupoPaginaState extends State<GrupoPagina> {
       if (!mounted || l.isEmpty) return;
       setState(() => _sumar(l));
       api.leido(_grupo.id);
+      _pedirEncuestas(l);
     } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------- encuestas
+  Future<void> _pedirEncuestas(Iterable<MensajeGrupo> l) async {
+    final api = _api;
+    if (api == null) return;
+    final ids = [
+      for (final m in l)
+        if (Encuesta.pareceEncuesta(m) && !_encuestas.containsKey(m.id) && !_sinEncuesta.contains(m.id)) m.id
+    ];
+    if (ids.isEmpty) return;
+    try {
+      final r = await api.encuestas(_grupo.id, ids);
+      if (!mounted) return;
+      setState(() {
+        _encuestas.addAll(r);
+        // texto que imita la marca (o encuesta que no se puede ver): se queda como texto
+        _sinEncuesta.addAll(ids.where((i) => !r.containsKey(i)));
+      });
+    } catch (_) {
+      // sin red o base sin encuestas todavía: el mensaje se ve como texto y se vuelve a probar luego
+    }
+  }
+
+  Future<void> _refrescarEncuestas() async {
+    final api = _api;
+    if (api == null) return;
+    final abiertas = [for (final e in _encuestas.values) if (e.abierta) e.mensaje]..sort();
+    final ids = abiertas.length > 30 ? abiertas.sublist(abiertas.length - 30) : abiertas;
+    if (ids.isEmpty) return;
+    try {
+      final r = await api.encuestas(_grupo.id, ids);
+      if (mounted && r.isNotEmpty) setState(() => _encuestas.addAll(r));
+    } catch (_) {}
+  }
+
+  void _ponerEncuesta(Encuesta e) {
+    if (mounted) setState(() => _encuestas[e.mensaje] = e);
+  }
+
+  Future<void> _crearEncuesta() async {
+    final api = _api;
+    if (api == null) return;
+    final r = await hojaCrearEncuesta(context, api: api, grupo: _grupo.id);
+    if (r == null || !mounted) return;
+    final (m, e) = r;
+    setState(() {
+      _encuestas[m.id] = e;
+      _sumar([m]);
+    });
+    if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
   }
 
   void _enviar({Json? pista}) {
@@ -976,7 +1040,8 @@ class _GrupoPaginaState extends State<GrupoPagina> {
           // el nombre solo cuando cambia quien escribe
           final anterior = idx > 0 ? _mensajes[idx - 1] : null;
           final conNombre = !m.mio && (anterior == null || anterior.autor.id != m.autor.id);
-          return _BurbujaGrupo(mensaje: m, api: _api, conNombre: conNombre, alMantener: () => _opciones(m));
+          return _BurbujaGrupo(mensaje: m, api: _api, conNombre: conNombre, alMantener: () => _opciones(m),
+              encuesta: _encuestas[m.id], alCambiarEncuesta: _ponerEncuesta);
         },
       );
     }
@@ -1079,6 +1144,13 @@ class _GrupoPaginaState extends State<GrupoPagina> {
                           icon: Icon(Icons.music_note_rounded, color: enviable ? C.acento : C.texto3),
                           onPressed: _enviarLoQueSuena,
                         ),
+                        if (!hayTexto)
+                          IconButton(
+                            tooltip: 'Hacer una encuesta',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.poll_outlined),
+                            onPressed: _crearEncuesta,
+                          ),
                         IconButton(
                           tooltip: 'Emojis',
                           visualDensity: VisualDensity.compact,
@@ -1131,7 +1203,8 @@ class _GrupoPaginaState extends State<GrupoPagina> {
 }
 
 class _BurbujaGrupo extends StatelessWidget {
-  const _BurbujaGrupo({required this.mensaje, this.api, this.conNombre = false, this.estado, this.alTocarEstado, this.alMantener});
+  const _BurbujaGrupo({required this.mensaje, this.api, this.conNombre = false, this.estado, this.alTocarEstado, this.alMantener,
+      this.encuesta, this.alCambiarEncuesta});
   final MensajeGrupo mensaje;
   final Grupos? api;
   final bool conNombre;
@@ -1139,16 +1212,25 @@ class _BurbujaGrupo extends StatelessWidget {
   final VoidCallback? alTocarEstado;
   final VoidCallback? alMantener;
 
+  /// Si el mensaje es una encuesta (y la base la mandó), se dibuja la tarjeta en vez del texto.
+  final Encuesta? encuesta;
+  final ValueChanged<Encuesta>? alCambiarEncuesta;
+
   @override
   Widget build(BuildContext context) {
     final s = Caudal.of(context);
     final m = mensaje;
+    final enc = encuesta;
     final mio = m.mio;
     final pista = m.pista;
-    final ancho = MediaQuery.sizeOf(context).width * 0.78;
-    final colorTexto = mio ? C.acentoTexto : C.texto;
+    final pantalla = MediaQuery.sizeOf(context).width;
+    // la encuesta necesita algo más de ancho para las carátulas y los porcentajes
+    final ancho = enc != null ? (pantalla * 0.9).clamp(0.0, 380.0) : pantalla * 0.78;
+    final colorTexto = mio && enc == null ? C.acentoTexto : C.texto;
     Widget contenido;
-    if (m.audio != null) {
+    if (enc != null) {
+      contenido = TarjetaEncuesta(encuesta: enc, api: api, ancho: ancho, alCambiar: alCambiarEncuesta ?? (_) {});
+    } else if (m.audio != null) {
       contenido = NotaDeVoz(ruta: m.audio!, segundos: m.audioSeg, api: api, color: colorTexto);
     } else if (pista != null) {
       contenido = GestureDetector(
@@ -1176,15 +1258,16 @@ class _BurbujaGrupo extends StatelessWidget {
     final pie = Text(
       estado ?? [if (m.fijado) '📌', if (m.oculto) 'Oculto por reportes ·', _hora(m.creado)].join(' '),
       textAlign: TextAlign.right,
-      style: TextStyle(fontSize: 10.5, color: mio ? C.acentoTexto.withValues(alpha: 0.7) : C.texto3,
+      style: TextStyle(fontSize: 10.5, color: mio && enc == null ? C.acentoTexto.withValues(alpha: 0.7) : C.texto3,
           fontWeight: alTocarEstado != null ? FontWeight.w700 : FontWeight.w400),
     );
     final burbuja = Container(
       constraints: BoxConstraints(maxWidth: ancho),
       margin: const EdgeInsets.symmetric(vertical: 2),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+      // la encuesta trae su propia tarjeta: sin el fondo de burbuja
+      padding: enc != null ? const EdgeInsets.fromLTRB(0, 2, 4, 2) : const EdgeInsets.fromLTRB(12, 8, 12, 6),
       decoration: BoxDecoration(
-        color: mio ? C.acento : C.superficie2,
+        color: enc != null ? Colors.transparent : mio ? C.acento : C.superficie2,
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(18),
           topRight: const Radius.circular(18),

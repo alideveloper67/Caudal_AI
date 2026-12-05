@@ -30,6 +30,11 @@ object Energia {
         val app = contexto.applicationContext
         // si la app muere mientras suena, el informe lo dirá (Salidas.kt)
         Salidas.anotarSonando(app, si)
+        // con musica sonando el proceso ya esta vivo: los avisos sociales llegan al instante (ConexionAtenta.kt)
+        try {
+            ConexionAtenta.motivo(app, "musica", si)
+        } catch (_: Exception) {
+        }
         if (si) {
             try {
                 if (cpu == null) {

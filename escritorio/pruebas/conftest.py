@@ -1,0 +1,26 @@
+# -*- coding: utf-8 -*-
+"""Lo común a todas las pruebas.
+
+Los adornos de temporada (gorro de Navidad, sombrero de bruja...) dependen de la fecha real y achican
+la foto de los avatares para que quepan: aquí se apagan, para que las pruebas que miran píxeles de un
+avatar den lo mismo en diciembre que en mayo. test_tema_adornos.py los enciende a propósito."""
+
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+@pytest.fixture(autouse=True)
+def _adornos_de_temporada_apagados():
+    try:
+        from descargador.ui import adorno_temporada as AT
+    except Exception:  # noqa: BLE001 - pruebas sin Qt: no hay avatares que cuidar
+        yield
+        return
+    antes = AT.activos()
+    AT.poner_activos(False)
+    yield
+    AT.poner_activos(antes)

@@ -614,6 +614,12 @@ class DialogoEditarPerfil(QDialog):
             return social.guardar_perfil(campos)
 
         def listo(res):
+            # tu botón de cuenta (arriba a la derecha) cambia de foto al momento
+            if isinstance(res, dict) and (foto or foto_gif or quitar or "foto_url" in res):
+                from ...mi_foto import MI_FOTO
+                nueva = res.get("foto_url") if "foto_url" in res else campos.get("foto_url")
+                if foto or foto_gif or quitar or str(nueva or "") != MI_FOTO.ruta:
+                    MI_FOTO.poner(nueva or "")
             if quiere_publico and isinstance(res, dict) and res.get("perfil_publico") is False:
                 PC.aviso(self.ctx, "Guardado. Tu perfil sigue privado: solo las personas mayores de 18 años "
                                    "pueden hacerlo público.")

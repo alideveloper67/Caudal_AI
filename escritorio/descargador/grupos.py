@@ -38,12 +38,188 @@ def vista_previa(g):
         n = int(g.get("miembros") or 0)
         return f"{n} {'persona' if n == 1 else 'personas'}"
     quien = u.get("nombre") or u.get("usuario") or ""
-    que = "🎤 Nota de voz" if u.get("audio") else "♪ Una canción" if u.get("pista") else str(u.get("texto") or "")
+    # solo la primera línea (una encuesta trae varias: la pregunta y sus opciones)
+    que = ("🎤 Nota de voz" if u.get("audio") else "♪ Una canción" if u.get("pista")
+           else str(u.get("texto") or "").split("\n")[0])
     return f"{quien}: {que}" if quien else que
 
 
 def modera(g):
     return (g or {}).get("rol") in ("dueno", "moderador")
+
+
+# ================================================================ encuestas (supabase/grupos_encuestas.sql)
+# Igual que en app/lib/nucleo/grupos.dart: la encuesta viaja como un mensaje de texto que empieza por
+# MARCA_ENCUESTA (las versiones viejas lo leen tal cual) y sus datos se piden aparte.
+
+MARCA_ENCUESTA = "📊 Encuesta:"
+MIN_OPCIONES = 2
+MAX_OPCIONES = 6
+MAX_PREGUNTA = 200
+MAX_TEXTO_OPCION = 80
+SEGUNDOS_FRAGMENTO = 20
+# (horas que acepta la base, cómo se dice)
+CIERRES = ((1, "1 hora"), (24, "24 horas"), (72, "3 días"), (0, "Sin cierre"))
+
+
+def parece_encuesta(m):
+    """Solo un mensaje de texto con la marca (si alguien la escribe a mano, la base dirá que no hay nada)."""
+    m = m or {}
+    return not m.get("pista") and m.get("audio") is None and str(m.get("texto") or "").startswith(MARCA_ENCUESTA)
+
+
+def opcion_cancion(p):
+    return {"pista": dict(p or {})}
+
+
+def opcion_texto(t):
+    return {"texto": str(t or "")}
+
+
+def _clave_opcion(o):
+    if o.get("pista"):
+        return "v:" + str(o["pista"].get("video_id") or "")
+    return "t:" + str(o.get("texto") or "").strip().lower()
+
+
+def _llena(o):
+    return bool(o.get("pista")) or bool(str(o.get("texto") or "").strip())
+
+
+def problema_encuesta(pregunta, opciones):
+    """Lo que falta para poder publicarla, o None si está lista."""
+    if len(str(pregunta or "").strip()) < 3:
+        return "Escribe la pregunta (al menos 3 letras)."
+    llenas = [o for o in opciones if _llena(o)]
+    if len(llenas) < MIN_OPCIONES:
+        return f"Pon al menos {MIN_OPCIONES} opciones."
+    if len(llenas) > MAX_OPCIONES:
+        return f"Una encuesta lleva como mucho {MAX_OPCIONES} opciones."
+    if len({_clave_opcion(o) for o in llenas}) != len(llenas):
+        return "Hay dos opciones iguales. Cambia una."
+    return None
+
+
+def _cuando(v):
+    if not v:
+        return None
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def encuesta(d):
+    """La encuesta como llega de la base, con lo que hace falta para pintarla."""
+    d = dict(d or {})
+    ops = []
+    for o in d.get("opciones") or []:
+        if not isinstance(o, dict):
+            continue
+        o = dict(o)
+        if isinstance(o.get("pista"), dict):
+            o["pista"] = pista_jugable(o["pista"])
+        else:
+            o["pista"] = None
+        o["votantes"] = [v for v in (o.get("votantes") or []) if isinstance(v, dict)]
+        o["titulo"] = (o["pista"].get("titulo") if o["pista"] else o.get("texto")) or ""
+        o["artista"] = (o["pista"].get("artista") if o["pista"] else "") or ""
+        ops.append(o)
+    d["opciones"] = ops
+    d["cierra_ts"] = _cuando(d.get("cierra"))
+    return d
+
+
+def abierta_ahora(e, ahora=None):
+    ahora = time.time() if ahora is None else ahora
+    return bool(e.get("abierta", True)) and (e.get("cierra_ts") is None or e["cierra_ts"] > ahora)
+
+
+def parte(e, o):
+    """Parte de la gente que eligió esa opción (0 a 1)."""
+    n = int(e.get("votantes") or 0)
+    return 0.0 if n <= 0 else max(0.0, min(1.0, int(o.get("votos") or 0) / n))
+
+
+def porcentaje(e, o):
+    return int(round(parte(e, o) * 100))
+
+
+def mis_votos(e):
+    return [o["n"] for o in e.get("opciones") or [] if o.get("mio")]
+
+
+def al_tocar(e, n):
+    """La elección tras tocar una opción: con una sola respuesta, tocar la elegida la quita."""
+    ya = mis_votos(e)
+    if e.get("varias"):
+        return [x for x in ya if x != n] if n in ya else sorted(ya + [n])
+    return [] if n in ya else [n]
+
+
+def con_voto(e, elegidas):
+    """Lo que se ve al instante al votar, antes de que conteste la base."""
+    antes, ahora = set(mis_votos(e)), set(elegidas)
+    nueva = dict(e)
+    nueva["opciones"] = [dict(o, mio=o["n"] in ahora,
+                              votos=max(0, int(o.get("votos") or 0) - (o["n"] in antes) + (o["n"] in ahora)))
+                         for o in e.get("opciones") or []]
+    nueva["votantes"] = max(0, int(e.get("votantes") or 0) - (1 if e.get("he_votado") else 0) + (1 if ahora else 0))
+    nueva["he_votado"] = bool(ahora)
+    return nueva
+
+
+def tiempo_restante(seg):
+    seg = max(0, int(seg))
+    if seg < 60:
+        return "menos de un minuto"
+    if seg < 3600:
+        return f"{seg // 60} min"
+    if seg < 86400:
+        return f"{seg // 3600} h"
+    dias = -(-seg // 86400)
+    return "1 día" if dias == 1 else f"{dias} días"
+
+
+def texto_cierre(e, ahora=None):
+    ahora = time.time() if ahora is None else ahora
+    if not abierta_ahora(e, ahora):
+        return "Cerrada"
+    if e.get("cierra_ts") is None:
+        return "Sin cierre"
+    return "Cierra en " + tiempo_restante(e["cierra_ts"] - ahora)
+
+
+def reglas(e):
+    return " · ".join(("Varias respuestas" if e.get("varias") else "Una respuesta",
+                       "Anónima" if e.get("anonima") else "Con nombres"))
+
+
+def ganadoras(e):
+    return [o for o in e.get("opciones") or [] if o.get("ganadora")]
+
+
+def cancion_ganadora(e):
+    """La canción ganadora (en un empate, la primera canción empatada)."""
+    for o in ganadoras(e):
+        if o.get("pista"):
+            return o["pista"]
+    return None
+
+
+def canciones_por_votos(e):
+    ops = sorted((o for o in e.get("opciones") or [] if o.get("pista")), key=lambda o: -int(o.get("votos") or 0))
+    return [o["pista"] for o in ops]
+
+
+def inicio_fragmento(p):
+    """Hacia el 30 % de la canción (suele caer cerca del coro); desde el inicio si es muy corta."""
+    try:
+        d = int(float((p or {}).get("duracion") or 0))
+    except (TypeError, ValueError):
+        d = 0
+    return 0 if d < 60 else max(0, min(600, round(d * 0.3)))
 
 
 def _mensaje(d):
@@ -162,3 +338,34 @@ class Grupos:
 
     def borrar(self, gid):
         self._rpc("grupo_borrar", p_grupo=gid)
+
+    # ------------------------------------------------------------ encuestas
+    def crear_encuesta(self, gid, pregunta, opciones, varias=False, anonima=False, horas=24):
+        """Devuelve (mensaje, encuesta). `opciones`: opcion_cancion(p) / opcion_texto(t)."""
+        limpias = []
+        for o in opciones:
+            if o.get("pista"):
+                limpias.append({"pista": pista_para_grupo(o["pista"])})
+            elif str(o.get("texto") or "").strip():
+                limpias.append({"texto": str(o["texto"]).strip()})
+        r = self._rpc("grupo_encuesta_crear", p_grupo=gid, p_pregunta=str(pregunta or "").strip(), p_opciones=limpias,
+                      p_varias=bool(varias), p_anonima=bool(anonima), p_horas=int(horas))
+        return _mensaje(r), encuesta((r or {}).get("encuesta"))
+
+    def encuestas(self, gid, ids):
+        """{id de mensaje: encuesta} de esos mensajes (los que no son encuesta no vuelven)."""
+        vistos = []
+        for i in ids:
+            if isinstance(i, int) and i > 0 and i not in vistos:
+                vistos.append(i)
+        if not vistos:
+            return {}
+        filas = self._rpc("grupo_encuestas_ver", p_grupo=gid, p_mensajes=vistos[:100]) or []
+        return {int(d["mensaje"]): encuesta(d) for d in filas if isinstance(d, dict) and d.get("mensaje")}
+
+    def votar(self, eid, opciones):
+        """Vacío = quitar el voto; votar otra vez cambia el voto."""
+        return encuesta(self._rpc("grupo_encuesta_votar", p_encuesta=eid, p_opciones=[int(x) for x in opciones]))
+
+    def cerrar_encuesta(self, eid):
+        return encuesta(self._rpc("grupo_encuesta_cerrar", p_encuesta=eid))

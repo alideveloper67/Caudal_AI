@@ -17,6 +17,8 @@ import 'nucleo/etiquetas_musicbrainz.dart' show caducarRespaldos;
 import 'nucleo/aviso_errores.dart';
 import 'nucleo/salidas_android.dart';
 import 'nucleo/avisos_dispositivo.dart';
+import 'nucleo/escuchando_ahora.dart';
+import 'nucleo/juntos.dart' show SalaJuntos;
 import 'nucleo/cumpleanos.dart';
 import 'nucleo/avisos.dart';
 import 'nucleo/capturador_oculto.dart';
@@ -36,6 +38,7 @@ import 'nucleo/red.dart';
 import 'nucleo/sincronizacion.dart';
 import 'nucleo/sonidos_interfaz.dart';
 import 'nucleo/streams.dart';
+import 'nucleo/temporadas.dart';
 import 'nucleo/version.dart';
 import 'nucleo/vida_app.dart';
 import 'reproduccion/motor_eleccion.dart';
@@ -66,6 +69,7 @@ import 'ui/paginas/aviso_dialogo.dart';
 import 'ui/paginas/gustos_pagina.dart';
 import 'ui/servicios.dart';
 import 'ui/tema.dart';
+import 'ui/adorno_temporada.dart';
 
 // Todo el arranque corre dentro del aviso de errores: lo que nadie atrapa se manda a la nube
 Future<void> main() => AvisoErrores.enZona(() async {
@@ -279,10 +283,12 @@ class _CaudalAppState extends State<CaudalApp> {
     MotorLocal.bitrateMp3 = ajustes.texto('bitrate_mp3');
     ajustes.addListener(() => MotorLocal.bitrateMp3 = ajustes.texto('bitrate_mp3'));
     // el aspecto elegido (color y fondo); al cambiarlo se repinta toda la app
-    var aspecto = '${ajustes.texto('acento')}|${ajustes.texto('fondo')}';
+    var aspecto = '${ajustes.texto('acento')}|${ajustes.texto('fondo')}|${ajustes.sino('adornos_temporada')}';
     Aspecto.aplicar(ajustes.texto('acento'), ajustes.texto('fondo'));
+    AdornosTemporada.activos = ajustes.sino('adornos_temporada');
     ajustes.addListener(() {
-      final nuevo = '${ajustes.texto('acento')}|${ajustes.texto('fondo')}';
+      final nuevo = '${ajustes.texto('acento')}|${ajustes.texto('fondo')}|${ajustes.sino('adornos_temporada')}';
+      AdornosTemporada.activos = ajustes.sino('adornos_temporada');
       if (nuevo == aspecto) return;
       aspecto = nuevo;
       Aspecto.aplicar(ajustes.texto('acento'), ajustes.texto('fondo'));
@@ -432,6 +438,15 @@ class _CaudalAppState extends State<CaudalApp> {
     unawaited(MascotaApp.i.iniciar(c.id).catchError((_) {}));
     // «Feliz cumpleaños»: mi fecha y qué amigos cumplen hoy (la celebración la lanza el armazón)
     unawaited(Cumpleanos.i.iniciar(c.id, c.sesion).catchError((_) {}));
+    // temporadas (Navidad, Halloween...): cuenta lo que suena para sus insignias y lee los marcos
+    Temporadas.i.alGanar = (t) => s.avisar('¡Ganaste la insignia «${t.insignia}»! Ya puedes ponerte el '
+        '${t.marco.toLowerCase()} en tu perfil.');
+    unawaited(Temporadas.i
+        .iniciar(c.id, c.sesion,
+            reproductor: reproductor,
+            suena: () => reproductor.estado == EstadoRepro.sonando,
+            actual: () => reproductor.actual)
+        .catchError((_) {}));
     // beneficios de donador (marco, efecto del nombre, tema): lo guardado primero, lo de la nube después
     unawaited(Premium.i
         .iniciar(c.id, c.sesion != null && c.sesion!.acceso.isNotEmpty ? Social(c.sesion!) : null)
@@ -445,6 +460,14 @@ class _CaudalAppState extends State<CaudalApp> {
     AvisoBateria.enganchar(s.reproductor, () => _navegador.currentContext);
     // aviso con la app cerrada: se registra el token de este teléfono en el servidor
     if (c.sesion != null) unawaited(AvisosDispositivo.registrar(c.sesion!));
+    // «Escuchando ahora» (chat): lo que suena se sube al cambiar de canción, solo para los amigos
+    EscuchandoAhora.i.iniciar(
+      fuente: reproductor,
+      actual: () => reproductor.actual,
+      sonando: () => reproductor.estado == EstadoRepro.sonando,
+      sesion: c.sesion,
+      sala: () => SalaJuntos.activa.value?.codigo,
+    );
     // logros: el vigía cuenta lo que suena y avisa al conseguir uno (uno por cuenta)
     _vigia?.detener();
     _vigia = null;
@@ -539,6 +562,7 @@ class _CaudalAppState extends State<CaudalApp> {
     ColoresNombre.i.reiniciar();
     MascotaApp.i.reiniciar();
     Cumpleanos.i.reiniciar();
+    Temporadas.i.reiniciar();
     s.gamer?.guardarYa();
     ModoGamerControl.mascotasOcultas.value = false;
     Gustos.actuales = [];

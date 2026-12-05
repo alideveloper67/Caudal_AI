@@ -7,4 +7,33 @@
     <!-- la música en segundo plano: Android pregunta con un solo «Permitir» si Caudal puede
          saltarse el ahorro de batería (Samsung, Xiaomi y Huawei cortan la música si no) -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+    <!-- «Avisos al instante» (ServicioAtento.kt): servicio en primer plano de uso especial -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+
+    <application>
+        <!-- «Avisos al instante»: mantiene una conexión ligera con el servidor de Caudal para avisar
+             al momento de mensajes y novedades sociales con la app cerrada (sin Firebase). Lo enciende
+             la persona en Ajustes › Notificaciones; lleva una notificación fija con «Apagar». -->
+        <service
+            android:name="com.kevinrr.caudal.ServicioAtento"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Conexión permanente elegida por la persona para recibir al instante los mensajes de sus amigos y avisos sociales de Caudal sin Google Play Services (la app se distribuye fuera de la tienda y no usa Firebase)."/>
+        </service>
+        <!-- el latido de la conexión con la pantalla apagada (~cada 45 s) -->
+        <receiver
+            android:name="com.kevinrr.caudal.AlarmaAtenta"
+            android:exported="false"/>
+        <!-- vuelve tras reiniciar el teléfono o actualizar Caudal -->
+        <receiver
+            android:name="com.kevinrr.caudal.ArranqueAtento"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>

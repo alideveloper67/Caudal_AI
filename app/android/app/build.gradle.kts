@@ -97,6 +97,8 @@ dependencies {
     // revisa una vez al dia si hay version nueva, aunque la app este cerrada
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.core:core-ktx:1.13.1")
+    // «Avisos al instante» sin Firebase: websocket con Supabase Realtime (ConexionAtenta.kt)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
 
 kotlin {

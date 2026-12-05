@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScroll
                                QSizePolicy, QVBoxLayout, QWidget)
 
 from . import iconos, imagenes
-from .estilos import FONDO, C, FUENTE_TITULO
+from .estilos import FONDO, C, FUENTE_TITULO, degradado_acento
 
 MIME_PISTAS = "application/x-caudal-pistas"
 
@@ -1242,8 +1242,10 @@ class Tarjeta(QWidget):
             ruta = QPainterPath()
             ruta.addRoundedRect(r_img, 6, 6)
             grad = QLinearGradient(r_img.topLeft(), r_img.bottomRight())
-            grad.setColorAt(0, QColor("#7C5CFF" if inteligente else "#5B3DF5"))
-            grad.setColorAt(1, QColor("#22D3EE"))
+            # salen del color elegido en Aspecto (con el cian de siempre, el azul-violeta de antes)
+            hondo, acento = degradado_acento()
+            grad.setColorAt(0, QColor(C["violeta"] if inteligente else hondo))
+            grad.setColorAt(1, QColor(acento))
             p.fillPath(ruta, grad)
             lado = int(self.alto_img * 0.34)
             p.drawPixmap(int(r_img.center().x() - lado / 2), int(r_img.center().y() - lado / 2),

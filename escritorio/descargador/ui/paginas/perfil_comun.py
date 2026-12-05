@@ -6,7 +6,7 @@ Los estilos se construyen siempre con C[...] (los colores del tema cambian en vi
 las páginas se rehacen al cambiar de tema): aquí no se guarda ningún widget entre páginas.
 """
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath
 from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
@@ -331,19 +331,54 @@ class Avatar(QWidget):
             self.pm = imagenes.pedir(url, interior, interior, "redonda", 0, listo)
         self.update()
 
-    def paintEvent(self, e):
-        self._pintar_foto(e)
-        if self.persona_id:
-            from ... import cumpleanos as _cu
-            if _cu.ESTADO.es_de(self.persona_id):
-                from ..cumpleanos_ui import pintar_gorro_en_avatar
-                p = QPainter(self)
-                pintar_gorro_en_avatar(p, self.lado)
-                p.end()
+    def _cumple_hoy(self):
+        if not self.persona_id:
+            return False
+        from ... import cumpleanos as _cu
+        return _cu.ESTADO.es_de(self.persona_id)
 
-    def _pintar_foto(self, _e):
+    def adorno(self):
+        """El adorno de temporada que lleva hoy (None con gorrito de cumpleaños, foto chica o apagados)."""
+        if self._cumple_hoy():
+            return None
+        from .. import adorno_temporada as AT
+        return AT.adorno_para(self.lado / 2)
+
+    def rect_foto(self):
+        """Dónde queda la foto dentro del cuadro (con adorno se achica un poco para que quepa entero)."""
+        from .. import adorno_temporada as AT
+        return AT.rect_foto(self.adorno(), self.lado)
+
+    def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        cumple = self._cumple_hoy()
+        adorno = None if cumple else self.adorno()
+        if adorno:
+            # la foto se achica lo justo y el adorno cabe entero en el cuadro (como el gorrito)
+            from .. import adorno_temporada as AT
+            dx, dy, s = AT.encuadre(adorno, self.lado)
+            p.save()
+            p.translate(dx, dy)
+            p.scale(s, s)
+            self._pintar_foto(p)
+            p.restore()
+            p.save()
+            p.translate(dx, dy)
+            p.scale(s, s)
+            AT.pintar(p, adorno, QPointF(self.lado / 2, self.lado / 2), self.lado / 2)
+            p.restore()
+        else:
+            p.save()
+            self._pintar_foto(p)
+            p.restore()
+            if cumple:
+                from ..cumpleanos_ui import pintar_gorro_en_avatar
+                pintar_gorro_en_avatar(p, self.lado)
+        p.end()
+
+    def _pintar_foto(self, p):
         margen = self._margen()
         if self.anillo:
             p.setPen(Qt.NoPen)

@@ -9,6 +9,7 @@ import '../../nucleo/catalogo.dart';
 import '../../nucleo/coleccion.dart';
 import 'musica_libre_pagina.dart';
 import '../../nucleo/gustos.dart';
+import '../../nucleo/mi_foto.dart';
 import '../../reproduccion/reproductor.dart';
 import '../comunes.dart';
 import '../cumpleanos.dart';
@@ -19,6 +20,7 @@ import '../menu_hoja.dart';
 import '../plataforma.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import '../temporadas_ui.dart';
 import '../premium/tarjetas_del_dia.dart';
 import '../tu_mes_pasado.dart';
 import 'ajustes_pagina.dart';
@@ -27,6 +29,7 @@ import 'juntos_pagina.dart';
 import 'me_gusta_externos_pagina.dart';
 import 'mensajes_pagina.dart';
 import 'notas_fila.dart';
+import 'perfil_comun.dart';
 import 'resumen.dart';
 
 const espacioInferior = 84.0;
@@ -60,6 +63,8 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
   @override
   bool get wantKeepAlive => true;
 
+  bool _fotoPedida = false;
+
   @override
   void initState() {
     super.initState();
@@ -69,6 +74,14 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
   Future<void> _cargar({bool forzar = false}) async {
     if (!mounted) return;
     final s = Caudal.leer(context);
+    // tu foto para el botón «Tú»: la guardada sale al instante y se pregunta la de ahora
+    final social = socialDe(context);
+    if (social != null && (forzar || !_fotoPedida)) {
+      _fotoPedida = true;
+      unawaited(MiFoto.refrescar(social, social.yo));
+    } else if (social == null) {
+      unawaited(MiFoto.leerGuardada(s.cuenta.id));
+    }
     final col = s.coleccion;
     // lo ultimo que se vio sale al instante; lo nuevo llega por detras
     if (_catalogo == null) {
@@ -238,6 +251,8 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
               SliverToBoxAdapter(child: _Cabecera(saludo: nombre.isEmpty ? _saludo() : '${_saludo()}, $nombre',
                   inicial: s.cuenta.inicial, filtro: _filtro, alFiltrar: (f) => setState(() => _filtro = f), animos: _animos)),
               const SliverToBoxAdapter(child: CumpleInicio()),
+              // «¡Llegó Navidad! Gana el marco de nieve» (una vez por temporada, hasta que se cierre)
+              const SliverToBoxAdapter(child: TemporadaInicio()),
               // notas de mis amigos y el aviso semanal de mi perfil (no ocupa lugar si no hay nada)
               const SliverToBoxAdapter(child: PerfilSocialInicio()),
               if (!_localListo && verAtajos)
@@ -380,6 +395,20 @@ class _CabeceraState extends State<_Cabecera> {
 
   void _abrir(Widget p) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => p));
 
+  /// Tu foto de perfil (la de «Editar perfil»); sin foto, tu inicial con el color del tema.
+  /// Lleva el gorrito de cumpleaños o el adorno de la temporada, como en tu perfil.
+  Widget _foto(double radio) => ValueListenableBuilder<(String, int)>(
+        valueListenable: MiFoto.valor,
+        builder: (_, f, _) => AvatarPerfil(
+          nombre: widget.inicial,
+          fotoUrl: f.$1,
+          marca: f.$2 == 0 ? null : f.$2,
+          color: C.acento,
+          radio: radio,
+          userId: Cumpleanos.i.miId.isEmpty ? null : Cumpleanos.i.miId,
+        ),
+      );
+
   @override
   Widget build(BuildContext context) => AnimatedContainer(
         duration: Mov.color,
@@ -393,11 +422,12 @@ class _CabeceraState extends State<_Cabecera> {
           Padding(
             padding: const EdgeInsets.fromLTRB(Esp.lado, 0, Esp.s, 0),
             child: Row(children: [
-              Image.asset('assets/logo/caudal.png', width: 34, height: 34, filterQuality: FilterQuality.high),
+              const LogoCaudal(lado: 34),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Caudal', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: -0.5, height: 1.1)),
+                  Text('Caudal', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, letterSpacing: -0.5, height: 1.1,
+                      color: C.textoMarca)),
                   Text(widget.saludo, maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 12, color: Color(0xB3FFFFFF), height: 1.25)),
                 ]),
@@ -414,11 +444,7 @@ class _CabeceraState extends State<_Cabecera> {
                   radius: 26,
                   onTap: () => mostrarMenuHoja(
                     context,
-                    portada: CircleAvatar(
-                      radius: 26, backgroundColor: C.acento,
-                      child: Text(widget.inicial,
-                          style: TextStyle(color: C.acentoTexto, fontSize: 21, fontWeight: FontWeight.w900)),
-                    ),
+                    portada: _foto(26),
                     titulo: Caudal.leer(context).cuenta.nombre,
                     subtitulo: 'Tu cuenta de Caudal',
                     grupos: [
@@ -433,13 +459,7 @@ class _CabeceraState extends State<_Cabecera> {
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(7),
-                    child: ConGorro(
-                      radio: 17, userId: Cumpleanos.i.miId.isEmpty ? null : Cumpleanos.i.miId,
-                      child: CircleAvatar(
-                        radius: 17, backgroundColor: C.acento,
-                        child: Text(widget.inicial, style: TextStyle(color: C.acentoTexto, fontWeight: FontWeight.w900)),
-                      ),
-                    ),
+                    child: _foto(17),
                   ),
                 ),
               ),
@@ -486,7 +506,7 @@ class _TarjetaDescubre extends StatelessWidget {
             padding: const EdgeInsets.all(Esp.l),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(18),
-              gradient: const LinearGradient(colors: [Color(0xFF5B3FD6), Color(0xFF1C2A5E)],
+              gradient: LinearGradient(colors: [C.degradadoAcento.first, C.acentoHondo],
                   begin: Alignment.topLeft, end: Alignment.bottomRight),
             ),
             child: Row(children: [
@@ -518,7 +538,7 @@ class _TarjetaDescubre extends StatelessWidget {
               ),
               IconButton.filled(
                 tooltip: 'Reproducir',
-                style: IconButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF1C2A5E)),
+                style: IconButton.styleFrom(backgroundColor: Colors.white, foregroundColor: C.acentoHondo),
                 onPressed: pistas.isEmpty ? null : () => s.reproductor.reproducirLista(pistas,
                     contexto: {'tipo': 'mix', 'id': mix['id'], 'titulo': mix['titulo']}),
                 icon: const Icon(Icons.play_arrow_rounded),

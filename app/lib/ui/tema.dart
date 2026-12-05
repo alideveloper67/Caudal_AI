@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 import '../nucleo/fondo_app.dart';
 import '../nucleo/premium.dart';
@@ -30,12 +35,127 @@ class C {
   static Color acento = const Color(0xFF22D3EE);
   static Color acentoAlto = const Color(0xFF67E8F9);
   static Color acentoTexto = const Color(0xFF03222B);
-  static const violeta = Color(0xFF7C5CFF);
+  /// El segundo color del tema: un vecino del acento camino al violeta (con el
+  /// cian de siempre sale azul-violeta; con rosado, morado; con verde, turquesa).
+  static Color get violeta {
+    final h = HSVColor.fromColor(acento);
+    return h.withHue(_tonoVecino(h.hue)).withValue(math.max(h.value, 0.85)).toColor();
+  }
+
+  /// Gira el tono hacia el violeta (260°) como mucho 40°; si ya está cerca, hacia el magenta.
+  static double _tonoVecino(double tono) {
+    var d = (260 - tono + 540) % 360 - 180;
+    if (d.abs() < 20) d = -30;
+    return (tono + d.clamp(-40.0, 40.0) + 360) % 360;
+  }
   static const error = Color(0xFFF2555A);
   static const exito = Color(0xFF2BD576);
 
   /// El degradado de arriba del Inicio (sale del acento).
   static Color get cabecera => Color.lerp(acento, fondo, 0.78)!;
+
+  /// El degradado de «Tus me gusta» y las tarjetas destacadas: el acento y un
+  /// tono vecino más hondo (con el cian de siempre sale el azul-violeta de antes;
+  /// con rosado, rosado; con verde, verde).
+  static List<Color> get degradadoAcento {
+    final h = HSVColor.fromColor(acento);
+    final hondo = h
+        .withHue(_tonoVecino(h.hue))
+        .withSaturation((h.saturation * 1.05).clamp(0.0, 1.0))
+        .withValue((h.value * 0.78).clamp(0.0, 1.0));
+    return [hondo.toColor(), acento];
+  }
+
+  /// Un tono oscuro del acento para fondos de tarjetas grandes (texto blanco encima).
+  static Color get acentoHondo {
+    final h = HSVColor.fromColor(acento);
+    return h.withValue((h.value * 0.42).clamp(0.0, 1.0)).withSaturation((h.saturation * 0.9).clamp(0.0, 1.0)).toColor();
+  }
+
+  /// «Caudal» escrito con el color elegido: el acento claro, que se lea sobre lo oscuro.
+  static Color get textoMarca => Color.lerp(acentoAlto, texto, 0.15)!;
+}
+
+/// El logo de Caudal con el color del tema. Con el cian de siempre es el logo
+/// original; con otro color, la parte azul toma el tono y el brillo del acento
+/// (la nota blanca sigue blanca). Se recolorea una vez por color y se guarda.
+class LogoCaudal extends StatefulWidget {
+  const LogoCaudal({super.key, this.lado = 34});
+  final double lado;
+
+  /// Logos ya recoloreados, por color de acento.
+  static final _hechos = <int, ui.Image>{};
+
+  static const _cianDeSiempre = 0xFF22D3EE;
+
+  @override
+  State<LogoCaudal> createState() => _LogoCaudalState();
+
+  /// Recolorea los píxeles del logo hacia [acento] (para las pruebas también).
+  static Future<ui.Image> recolorear(Color acento) async {
+    final datos = await rootBundle.load('assets/logo/caudal.png');
+    final codec = await ui.instantiateImageCodec(datos.buffer.asUint8List());
+    final cuadro = (await codec.getNextFrame()).image;
+    final crudo = (await cuadro.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+    final px = crudo.buffer.asUint8List();
+    final meta = HSVColor.fromColor(acento);
+    for (var i = 0; i < px.length; i += 4) {
+      final a = px[i + 3];
+      if (a == 0) continue;
+      final c = HSVColor.fromColor(Color.fromARGB(255, px[i], px[i + 1], px[i + 2]));
+      // lo blanco (la nota, los brillos) se queda: casi sin color
+      if (c.saturation < 0.18) continue;
+      // el logo es azul (~215°) con brillos de 0.55 a 1: se lleva al acento conservando el relieve
+      final rel = (c.value / 0.92).clamp(0.0, 1.15);
+      final nuevo = HSVColor.fromAHSV(
+        1,
+        (meta.hue + (c.hue - 215) * 0.35 + 360) % 360,
+        (meta.saturation * (0.75 + 0.3 * c.saturation)).clamp(0.0, 1.0),
+        (meta.value * rel).clamp(0.0, 1.0),
+      ).toColor();
+      // mezcla según cuánto color tenía (los bordes suaves con la nota no hacen escalón)
+      final peso = ((c.saturation - 0.18) / 0.25).clamp(0.0, 1.0);
+      px[i] = (px[i] + (_c(nuevo.r) - px[i]) * peso).round();
+      px[i + 1] = (px[i + 1] + (_c(nuevo.g) - px[i + 1]) * peso).round();
+      px[i + 2] = (px[i + 2] + (_c(nuevo.b) - px[i + 2]) * peso).round();
+    }
+    final listo = Completer<ui.Image>();
+    ui.decodeImageFromPixels(px, cuadro.width, cuadro.height, ui.PixelFormat.rgba8888, listo.complete);
+    return listo.future;
+  }
+
+  static int _c(double v) => (v * 255).round().clamp(0, 255);
+
+  /// Deja listo el logo de [acento] (al cambiar de color, o en las pruebas).
+  static Future<void> preparar(Color acento) async {
+    final clave = acento.toARGB32();
+    if (clave == _cianDeSiempre || _hechos.containsKey(clave)) return;
+    _hechos[clave] = await recolorear(acento);
+  }
+}
+
+class _LogoCaudalState extends State<LogoCaudal> {
+  int _pedido = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final clave = C.acento.toARGB32();
+    final original = Image.asset('assets/logo/caudal.png',
+        width: widget.lado, height: widget.lado, filterQuality: FilterQuality.high);
+    if (clave == LogoCaudal._cianDeSiempre) return original;
+    final hecho = LogoCaudal._hechos[clave];
+    if (hecho != null) {
+      return RawImage(image: hecho, width: widget.lado, height: widget.lado, filterQuality: FilterQuality.high);
+    }
+    if (_pedido != clave) {
+      _pedido = clave;
+      LogoCaudal.preparar(C.acento).then((_) {
+        if (mounted) setState(() {});
+      }).catchError((_) {});
+    }
+    // mientras se prepara (una fracción de segundo, una sola vez): el original
+    return original;
+  }
 }
 
 /// Los colores y fondos que se pueden elegir.

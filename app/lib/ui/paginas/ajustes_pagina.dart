@@ -43,6 +43,7 @@ import 'me_gusta_externos_pagina.dart';
 import 'mezclador_ajustes.dart';
 import 'mezclador_pagina.dart';
 import 'modo_gamer_pagina.dart';
+import 'notificaciones_pagina.dart';
 import 'privacidad_pagina.dart';
 import 'sonido.dart';
 import 'volver_version.dart';
@@ -420,6 +421,16 @@ class _AjustesPaginaState extends State<AjustesPagina> {
             title: const Text('Atajos del teclado'),
             subtitle: const Text('Pulsa ? en cualquier pantalla para verlos', style: estiloSecundario),
             onTap: () => AtajosTeclado.mostrar(context),
+          ),
+        ],
+        if (Plataforma.esAndroid) ...[
+          _seccion('Notificaciones'),
+          ListTile(
+            leading: const Icon(Icons.notifications_rounded, color: C.texto2),
+            title: const Text('Notificaciones'),
+            subtitle: const Text('Mensajes, amigos, tu perfil, grupos y avisos al instante', style: estiloSecundario),
+            trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NotificacionesPagina())),
           ),
         ],
         _seccion('Sonido'),

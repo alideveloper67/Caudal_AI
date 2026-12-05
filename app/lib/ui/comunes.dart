@@ -343,7 +343,8 @@ class PortadaMeGusta extends StatelessWidget {
         height: lado,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(radio),
-          gradient: const LinearGradient(colors: [Color(0xFF5B3DF5), Color(0xFF22D3EE)],
+          // sigue el color elegido en Aspecto (rosado con tema rosado, etc.)
+          gradient: LinearGradient(colors: C.degradadoAcento,
               begin: Alignment.topLeft, end: Alignment.bottomRight),
         ),
         child: Icon(Icons.favorite_rounded, color: Colors.white, size: lado * 0.4),

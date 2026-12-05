@@ -18,6 +18,7 @@ import '../premium/dedicatoria_ui.dart' show controlDeReproductor;
 import '../premium/elegir_cancion.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import 'chat_musical_ui.dart' show InterruptorMostrarEscuchando;
 import 'perfil_comun.dart';
 
 /// ¿Se pueden mover las cosas? (no con «reducir movimiento» del sistema)
@@ -2043,6 +2044,8 @@ class _AjustesPerfilSocialState extends State<AjustesPerfilSocial> {
           _ocupado ? null : (v) => _guardar({'mural_abierto': v}),
         ),
       ],
+      // «Mostrar lo que escucho» (chat_musical_ui.dart): se guarda en la nube, aparte de lo de arriba
+      const InterruptorMostrarEscuchando(),
       _interruptor(
         'Presentaciones que suenan solas',
         'Al abrir un perfil suena unos segundos su canción de presentación (nunca si ya estás escuchando algo).',

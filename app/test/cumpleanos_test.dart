@@ -8,6 +8,7 @@ import 'package:caudal/nucleo/fondo_app.dart';
 import 'package:caudal/nucleo/mascota_app.dart';
 import 'package:caudal/nucleo/nube.dart';
 import 'package:caudal/nucleo/social.dart';
+import 'package:caudal/ui/adorno_temporada.dart';
 import 'package:caudal/ui/cumpleanos.dart';
 import 'package:caudal/ui/paginas/perfil_comun.dart';
 import 'package:caudal/ui/tema.dart';
@@ -38,6 +39,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
+    // aquí se prueba el gorrito de cumpleaños: sin los adornos de temporada (en diciembre sale el de Navidad)
+    AdornosTemporada.activos = false;
     SharedPreferences.setMockInitialValues({});
     FondoApp.i.puede = false;
     MascotaApp.i.reiniciar();

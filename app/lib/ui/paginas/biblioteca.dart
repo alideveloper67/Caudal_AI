@@ -309,7 +309,7 @@ class _Item extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(4),
           gradient: LinearGradient(colors: el['icono'] == 'video'
-              ? const [Color(0xFF7C2D12), Color(0xFFF97316)] : const [Color(0xFF0E7490), Color(0xFF22D3EE)]),
+              ? const [Color(0xFF7C2D12), Color(0xFFF97316)] : [C.acentoHondo, C.acento]),
         ),
         child: Icon(el['icono'] == 'video' ? Icons.videocam_rounded : Icons.download_for_offline_rounded,
             color: Colors.white),

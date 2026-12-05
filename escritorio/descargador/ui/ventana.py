@@ -172,9 +172,18 @@ class Ventana(QWidget):
         from .despertador_ui import GestorDespertador
         self.despertador = GestorDespertador(ctx, self)
         ctx.despertador = self.despertador
+        # avisos sociales (mensajes, amigos, tu perfil, grupos) como notificaciones de Windows
+        from .notificaciones_ui import GestorNotificaciones
+        self.notificaciones = GestorNotificaciones(ctx, self, en_bandeja=getattr(ctx, "en_bandeja", False))
         # Discord («Escuchando en Caudal»): el enganche al reproductor, que Ajustes lee de ctx.discord
         from ..discord_presencia import enganchar
         ctx.discord = enganchar(self.r)
+        # «Escuchando ahora» para los amigos en el chat (poco frecuente; ver ui/paginas/chat_musical.py)
+        try:
+            from .paginas.chat_musical import enganchar_publicador
+            enganchar_publicador(ctx)
+        except Exception:  # noqa: BLE001
+            pass
         # Fiesta por QR: una sola, la vive la app (sigue abierta aunque se cierre la ventana)
         from .. import fiesta as F
         ctx.fiesta = F.control(ctx)
@@ -311,6 +320,12 @@ class Ventana(QWidget):
             self.vigia_logros = VigiaLogros(self.ctx)
         except Exception as e:  # noqa: BLE001 - los logros nunca deben impedir abrir Caudal
             print("logros:", e)
+        # Temporadas (Navidad, Halloween...): cuenta lo que suena para sus insignias y lee los marcos
+        try:
+            from .temporadas_ui import VigiaTemporadas
+            self.vigia_temporadas = VigiaTemporadas(self.ctx)
+        except Exception as e:  # noqa: BLE001 - nunca deben impedir abrir Caudal
+            print("temporadas:", e)
         # las copias de los originales de «Arreglar etiquetas» se borran solas a los 30 días
         QTimer.singleShot(45000, self, self._caducar_respaldos_etiquetas)
 
@@ -374,15 +389,9 @@ class Ventana(QWidget):
         h.addWidget(self.bt_ajustes)
         cuenta = getattr(self.ctx, "cuenta", None) or {}
         if cuenta:
-            nombre = cuenta.get("nombre") or cuenta.get("usuario") or "?"
-            self.bt_cuenta = QPushButton(nombre[:1].upper())
-            self.bt_cuenta.setFixedSize(40, 40)
-            self.bt_cuenta.setCursor(Qt.PointingHandCursor)
-            self.bt_cuenta.setToolTip(nombre)
-            self.bt_cuenta.setStyleSheet(
-                f"QPushButton{{background:{C['acento']};color:{C['acento_texto']};border:3px solid "
-                f"{C['superficie2']};border-radius:20px;font-weight:900;font-size:15px;padding:0;}}"
-                f"QPushButton:hover{{border-color:{C['superficie3']};}}")
+            # tu foto de perfil (con el gorrito o el adorno de la temporada); sin foto, la inicial
+            from .boton_cuenta import BotonCuenta
+            self.bt_cuenta = BotonCuenta(self.ctx, 40)
             self.bt_cuenta.clicked.connect(self._menu_cuenta)
             h.addWidget(self.bt_cuenta)
 
@@ -1764,6 +1773,12 @@ class Ventana(QWidget):
                 e.ignore()
                 self._a_la_bandeja()
                 return
+        # sin música: si se pidió seguir en la bandeja para avisar (Ajustes › Notificaciones)
+        gestor_avisos = getattr(self, "notificaciones", None)
+        if not sonando and gestor_avisos is not None and gestor_avisos.quedarse_en_bandeja():
+            e.ignore()
+            gestor_avisos.a_la_bandeja()
+            return
         activas = [t for t in self.ctx.gestor.lista() if t.activa]
         if activas:
             r = QMessageBox.question(self, APP_NOMBRE,
@@ -1847,6 +1862,11 @@ class Ventana(QWidget):
                 mapa.setdefault(v.lower(), n)
         iconos._CACHE.clear()
         self.setStyleSheet(hoja(iconos.flechas_qss()))
+        # el logo, «Caudal» y tu botón de cuenta toman el color nuevo
+        if hasattr(self, "lateral"):
+            self.lateral.repintar_marca()
+        if hasattr(self, "bt_cuenta") and hasattr(self.bt_cuenta, "recolorear"):
+            self.bt_cuenta.recolorear()
         if mapa:
             patron = re.compile("(?:" + "|".join(re.escape(k) for k in mapa) + ")(?![0-9a-fA-F])",
                                 re.IGNORECASE)

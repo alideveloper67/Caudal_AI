@@ -17,6 +17,7 @@ from ...hilos import en_segundo_plano
 from .. import iconos
 from ..componentes import Portada, _borrar_layout
 from ..estilos import C
+from .encuesta_grupo import DialogoCrearEncuesta, TarjetaEncuesta
 from .juntos import _fuente_emoji, menu_emojis
 from .perfil_comun import Avatar
 
@@ -240,6 +241,12 @@ class PaginaGrupos(QWidget):
         self._enviando = 0
         self._grabacion = None
         self._t_grabar = 0.0
+        # encuestas: los datos por id de mensaje, sus tarjetas y las burbujas donde van
+        self.encuestas = {}
+        self.tarjetas = {}
+        self.cajas = {}
+        self._sin_encuesta = set()
+        self._vueltas = 0
         self.setObjectName("lienzo")
         self.setAttribute(Qt.WA_StyledBackground, True)
         h = QHBoxLayout(self)
@@ -362,6 +369,14 @@ class PaginaGrupos(QWidget):
         self.bt_mic.setStyleSheet(estilo_bt)
         self.bt_mic.clicked.connect(self._alternar_grabar)
         fila.addWidget(self.bt_mic)
+        self.bt_encuesta = QToolButton()
+        self.bt_encuesta.setText("📊")
+        self.bt_encuesta.setFont(_fuente_emoji(14))
+        self.bt_encuesta.setToolTip("Hacer una encuesta (canciones o textos)")
+        self.bt_encuesta.setCursor(Qt.PointingHandCursor)
+        self.bt_encuesta.setStyleSheet(estilo_bt)
+        self.bt_encuesta.clicked.connect(self._crear_encuesta)
+        fila.addWidget(self.bt_encuesta)
         self.campo = QLineEdit()
         self.campo.setPlaceholderText("Escribe al grupo")
         self.campo.setMaxLength(2000)
@@ -435,7 +450,7 @@ class PaginaGrupos(QWidget):
         self._activar(False)
 
     def _activar(self, si):
-        for w in (self.campo, self.bt_enviar, self.bt_suena, self.bt_emoji, self.bt_mic):
+        for w in (self.campo, self.bt_enviar, self.bt_suena, self.bt_emoji, self.bt_mic, self.bt_encuesta):
             w.setEnabled(si)
 
     # ------------------------------------------------------------ lista
@@ -524,6 +539,7 @@ class PaginaGrupos(QWidget):
     def abrir(self, g):
         self.actual = dict(g)
         self.mensajes = []
+        self.encuestas, self.tarjetas, self.cajas, self._sin_encuesta = {}, {}, {}, set()
         self.et_grupo.setText(f"{_html(g.get('nombre'))}  <span style='color:{C['texto3']};font-size:13px;"
                               f"font-weight:600'>{'Privado' if g.get('tipo') == 'privado' else 'Abierto'} · "
                               f"{_personas(g.get('miembros'))}</span>")
@@ -557,7 +573,8 @@ class PaginaGrupos(QWidget):
             self.fijado.hide()
             return
         m = lista[-1]
-        que = m.get("texto") or (f"♪ {m['pista'].get('titulo')}" if m.get("pista") else "🎤 Nota de voz")
+        # de una encuesta, solo la pregunta (la primera línea)
+        que = (m.get("texto") or "").split("\n")[0] or (f"♪ {m['pista'].get('titulo')}" if m.get("pista") else "🎤 Nota de voz")
         self.fijado.setText(f"📌 {_html(que)}" + (f"  (+{len(lista) - 1})" if len(lista) > 1 else ""))
         self.fijado.show()
 
@@ -586,6 +603,7 @@ class PaginaGrupos(QWidget):
             en_segundo_plano(self.api.leido, gid, dueno=self)
             barra = self.scroll.verticalScrollBar()
             QTimer.singleShot(40, lambda: barra.setValue(barra.maximum()))
+        self._pedir_encuestas(gid, nuevos)
 
     def _nuevos(self):
         if not self.actual or not self.isVisible() or self._enviando:
@@ -594,6 +612,75 @@ class PaginaGrupos(QWidget):
         gid = self.actual["id"]
         en_segundo_plano(self.api.nuevos, gid, desde, ok=lambda l: self._llegan(gid, l),
                          error=lambda _e: None, dueno=self, urgente=True)
+        # los votos de las encuestas abiertas, cada 3 vueltas (unos 9 s)
+        self._vueltas += 1
+        if self._vueltas % 3 == 0:
+            abiertas = sorted(mid for mid, e in self.encuestas.items() if e.get("abierta"))[-30:]
+            if abiertas:
+                en_segundo_plano(self.api.encuestas, gid, abiertas, ok=lambda r, gid=gid: self._llegan_encuestas(gid, r),
+                                 error=lambda _e: None, dueno=self)
+
+    # ------------------------------------------------------------ encuestas
+    def _pedir_encuestas(self, gid, mensajes):
+        ids = [m["id"] for m in mensajes if G.parece_encuesta(m) and m["id"] not in self.encuestas
+               and m["id"] not in self._sin_encuesta]
+        if not ids or self.api is None:
+            return
+
+        def ok(r, gid=gid, ids=ids):
+            if not self.actual or self.actual["id"] != gid:
+                return
+            # texto que imita la marca (o encuesta que no se puede ver): se queda como texto
+            self._sin_encuesta.update(i for i in ids if i not in r)
+            self._llegan_encuestas(gid, r)
+
+        # sin red o base sin encuestas todavía: el mensaje se queda como texto
+        en_segundo_plano(self.api.encuestas, gid, ids, ok=ok, error=lambda _e: None, dueno=self)
+
+    def _llegan_encuestas(self, gid, r):
+        if not self.actual or self.actual["id"] != gid:
+            return
+        for mid, e in (r or {}).items():
+            self.encuestas[mid] = e
+            t = self.tarjetas.get(mid)
+            if t is not None:
+                try:
+                    t.poner(e)
+                except RuntimeError:
+                    self.tarjetas.pop(mid, None)
+            else:
+                self._montar_encuesta(mid)
+
+    def _guardar_encuesta(self, e):
+        self.encuestas[e["mensaje"]] = e
+
+    def _montar_encuesta(self, mid):
+        """Cambia el texto de la burbuja por la tarjeta de la encuesta."""
+        caja = self.cajas.get(mid)
+        e = self.encuestas.get(mid)
+        if caja is None or e is None or mid in self.tarjetas:
+            return
+        try:
+            caja._contenido.hide()
+            caja.setStyleSheet("QFrame#burbuja{background:transparent;border:none;}")
+            caja.setMaximumWidth(TarjetaEncuesta.ANCHO + 8)
+            caja.layout().setContentsMargins(0, 2, 0, 2)
+            caja._hora.setStyleSheet(f"color:{C['texto3']};font-size:10px;background:transparent;")
+            t = TarjetaEncuesta(self.ctx, self.api, e, al_cambiar=self._guardar_encuesta, padre=caja)
+            caja.layout().insertWidget(caja.layout().indexOf(caja._contenido), t)
+            self.tarjetas[mid] = t
+        except RuntimeError:
+            self.cajas.pop(mid, None)
+
+    def _crear_encuesta(self):
+        if not self.actual or self.api is None:
+            return
+        gid = self.actual["id"]
+        d = DialogoCrearEncuesta(self.ctx, self.api, gid, self)
+        if d.exec() == QDialog.Accepted and d.resultado and self.actual and self.actual["id"] == gid:
+            m, e = d.resultado
+            self.encuestas[m["id"]] = e
+            self._llegan(gid, [m])
 
     def _burbuja(self, m, con_nombre=False, pendiente=False):
         mio = pendiente or bool(m.get("mio"))
@@ -639,6 +726,7 @@ class PaginaGrupos(QWidget):
             t.setFont(_fuente_emoji(10.5))
             t.setStyleSheet(f"color:{color};background:transparent;")
             v.addWidget(t)
+            caja._contenido = t
         pie = "Enviando…" if pendiente else " ".join(
             x for x in ("📌" if m.get("fijado") else "", "Oculto por reportes ·" if m.get("oculto") else "",
                         _hora(m["fecha"])) if x)
@@ -664,6 +752,11 @@ class PaginaGrupos(QWidget):
         if not mio:
             fila_ext.addStretch(1)
         self.lay.insertLayout(self.lay.count() - 1, fila_ext)
+        caja._hora = hora
+        if not pendiente and G.parece_encuesta(m):
+            self.cajas[m["id"]] = caja
+            if m["id"] in self.encuestas:
+                self._montar_encuesta(m["id"])
         return caja, hora
 
     def _nota(self, m, color, mio):

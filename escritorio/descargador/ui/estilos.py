@@ -248,12 +248,82 @@ def fondo_de(valor):
     return ("Tu fondo",) + tuple(_hex(c) for c in capas)
 
 
+# ------------------------------------------------------------ colores que salen del acento
+# Los mismos cálculos que app/lib/ui/tema.dart (C.violeta, degradadoAcento, acentoHondo, textoMarca):
+# el tema entero sigue al color elegido, también con los temas premium y los fondos con personaje.
+
+def _hsv(hexa):
+    """(tono 0..360, saturación 0..1, brillo 0..1) de un #RRGGBB."""
+    import colorsys
+    r, g, b = _rgb(hexa) or (0, 0, 0)
+    h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+    return h * 360.0, s, v
+
+
+def _de_hsv(h, s, v):
+    import colorsys
+    r, g, b = colorsys.hsv_to_rgb((h % 360.0) / 360.0, max(0.0, min(1.0, s)), max(0.0, min(1.0, v)))
+    return _hex((r * 255, g * 255, b * 255))
+
+
+def tono_vecino(tono):
+    """Gira el tono hacia el violeta (260°) como mucho 40°; si ya está cerca, hacia el magenta."""
+    d = (260.0 - tono + 540.0) % 360.0 - 180.0
+    if abs(d) < 20:
+        d = -30.0
+    return (tono + max(-40.0, min(40.0, d)) + 360.0) % 360.0
+
+
+def violeta(acento=None):
+    """El segundo color del tema: un vecino del acento camino al violeta (con el cian de siempre sale
+    azul-violeta; con rosado, morado; con verde, turquesa)."""
+    h, s, v = _hsv(acento or C["acento"])
+    return _de_hsv(tono_vecino(h), s, max(v, 0.85))
+
+
+def degradado_acento(acento=None):
+    """El degradado de «Tus me gusta» y las tarjetas destacadas: (tono vecino más hondo, acento)."""
+    acento = acento or C["acento"]
+    h, s, v = _hsv(acento)
+    return _de_hsv(tono_vecino(h), min(1.0, s * 1.05), min(1.0, v * 0.78)), _hex(_rgb(acento))
+
+
+def acento_hondo(acento=None):
+    """Un tono oscuro del acento para fondos de tarjetas grandes (texto blanco encima)."""
+    h, s, v = _hsv(acento or C["acento"])
+    return _de_hsv(h, min(1.0, s * 0.9), min(1.0, v * 0.42))
+
+
+def colores_especial(especial):
+    """Los dos colores del degradado de las portadas especiales (Tus me gusta, lo descargado, videos)."""
+    if especial == "me_gusta":
+        return degradado_acento()
+    if especial == "musica":
+        return acento_hondo(), C["acento"]
+    return "#7C2D12", "#F97316"
+
+
+def color_cabecera_especial(especial):
+    """El color de arriba de la página de una lista especial (como coleccion_pagina.dart)."""
+    if especial == "me_gusta":
+        return degradado_acento()[0]
+    if especial == "musica":
+        return acento_hondo()
+    return "#7A3413"
+
+
+def texto_marca():
+    """«Caudal» escrito con el color elegido: el acento claro, que se lea sobre lo oscuro."""
+    return _hex(_mezcla(_rgb(C["acento_alto"]), _rgb(C["texto"]), 0.15))
+
+
 def aplicar_aspecto(acento, fondo):
     """Cambia la paleta. Se llama al arrancar, antes de construir la ventana.
     Acepta los nombres de la lista (los mismos del teléfono) o un color propio #RRGGBB."""
     ACTUAL["acento"], ACTUAL["fondo"] = acento, fondo
     a = acento_de(acento)
     C.update(acento=a[1], acento_alto=a[2], acento_bajo=a[3], acento_texto=a[4])
+    C["violeta"] = violeta(a[1])
     f = fondo_de(fondo)
     C.update(fondo=f[1], panel=f[2], superficie=f[3], superficie2=f[4], superficie3=f[5],
              hover=f[6], borde=f[7])

@@ -716,7 +716,9 @@ def test_ajustes_de_privacidad_en_editar_perfil(app):
     dejar_correr(app, 0.2)
     assert not w2.chk_visitas.isVisible() and not w2.chk_mural.isVisible() and w2.chk_suenan.isVisible()
     textos_cajas = [c.text() for c in w.findChildren(QCheckBox)]
-    assert textos_cajas == ["Que no se vea que visité perfiles", "Mural abierto", "Presentaciones que suenan solas"]
+    # (+ «Mostrar lo que escucho», de chat_musical.py: solo se ve si la nube lo tiene)
+    assert textos_cajas == ["Que no se vea que visité perfiles", "Mural abierto", "Presentaciones que suenan solas",
+                            "Mostrar lo que escucho"]
 
 
 # ====================================================================== tarjeta para historias

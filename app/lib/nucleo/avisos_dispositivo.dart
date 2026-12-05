@@ -1,15 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'notificaciones.dart';
 import 'nube.dart';
 import 'plataforma.dart';
 
 /// Token de este teléfono para que el servidor pueda avisar con la app cerrada
-/// (mensajes y solicitudes). Android (RevisorNovedades.kt) e iPhone (CaudalFondo, AppDelegate.swift);
-/// en otros sistemas no hace nada.
+/// (mensajes, solicitudes, tu perfil y grupos; en Android también «Avisos al instante»).
+/// Android (RevisorNovedades.kt) e iPhone (CaudalFondo, AppDelegate.swift); en otros sistemas no hace nada.
 ///
 /// El token es un UUID v4 que se crea una vez y se guarda en el teléfono; el
 /// servidor guarda solo ese identificador, nunca datos personales.
@@ -41,6 +43,8 @@ class AvisosDispositivo {
         await p.setString(_clave, token);
       }
       await sesion.pedir('POST', 'rpc/registrar_dispositivo_aviso', cuerpo: {'p_token': token});
+      // Android: la conexión al instante y el servicio usan el token (notificaciones.dart)
+      await Novedades.sesion(abierta: true);
     } catch (_) {}
   }
 
@@ -48,6 +52,8 @@ class AvisosDispositivo {
   /// del teléfono. Va sin sesión, con la clave pública. Si el servidor no
   /// responde bien, la clave se conserva para poder reintentar.
   static Future<void> olvidar() async {
+    // Android: se apaga «Avisos al instante» y se olvida lo avisado (aunque el servidor no responda)
+    unawaited(Novedades.sesion(abierta: false));
     try {
       final p = await SharedPreferences.getInstance();
       final token = p.getString(_clave);

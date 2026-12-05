@@ -29,6 +29,16 @@ def _avisar_a_la_abierta(argumentos):
     return True
 
 
+def _hay_abierta():
+    from PySide6.QtNetwork import QLocalSocket
+    s = QLocalSocket()
+    s.connectToServer(NOMBRE_INSTANCIA)
+    if not s.waitForConnected(400):
+        return False
+    s.disconnectFromServer()
+    return True
+
+
 def main():
     _preparar_rutas()
     if "--caudal-ayudante" in sys.argv[1:]:
@@ -46,7 +56,13 @@ def main():
     app = QApplication(sys.argv)
 
     argumentos = [a for a in sys.argv[1:] if a.strip()]
-    if _avisar_a_la_abierta(argumentos):
+    # --bandeja: arranque con Windows (arranque_windows.py), sin ventana; si ya hay una abierta, no la molesta
+    en_bandeja = "--bandeja" in argumentos
+    argumentos = [a for a in argumentos if a != "--bandeja"]
+    if en_bandeja:
+        if _hay_abierta():
+            return
+    elif _avisar_a_la_abierta(argumentos):
         return
 
     try:
@@ -169,6 +185,8 @@ def main():
         from descargador.premium import revertir_aspecto_si_hace_falta
         revertir_aspecto_si_hace_falta(ajustes)      # un tema de donadores ya vencido vuelve a lo normal
         aplicar_aspecto(ajustes["acento"], ajustes["fondo"])
+        from descargador.ui import adorno_temporada
+        adorno_temporada.poner_activos(ajustes["adornos_temporada"] is not False)
         catalogo.fijar_region(ajustes["region"])
         # cómo se ve la letra de las canciones (estilo y tipo de letra elegidos en Ajustes)
         from descargador.ui import tipografia_letra
@@ -197,6 +215,7 @@ def main():
         reproductor = Reproductor(ajustes, coleccion)
         ctx = Contexto(ajustes, historial, coleccion, gestor, reproductor)
         ctx.cuenta = cuenta
+        ctx.en_bandeja = en_bandeja and estado["ventana"] is None
         # la descarga inteligente espera a tus descargas manuales y avisa de lo que baja
         inteligente = getattr(reproductor, "descarga_inteligente", None)
         if inteligente is not None:
@@ -245,7 +264,15 @@ def main():
             app.applicationStateChanged.connect(al_cambiar_estado_app)
         ventana = Ventana(ctx)
         estado["ventana"] = ventana
-        ventana.show()
+        if ctx.en_bandeja and getattr(ventana, "bandeja", None) is not None:
+            pass            # al encender la PC: solo el icono junto al reloj (clic para abrirla)
+        else:
+            ventana.show()
+        try:
+            from descargador import arranque_windows
+            arranque_windows.al_actualizar()     # si Caudal cambió de carpeta, el arranque apunta a la nueva
+        except Exception:  # noqa: BLE001
+            pass
         # diagnóstico de tirones de la interfaz (descargador/vigia.py); apagable en ajustes
         try:
             if ajustes.get("diagnostico_trabones", True):
@@ -274,6 +301,8 @@ def main():
     recordada = cuentas.recordada()
     if recordada:
         iniciar(recordada)
+    elif en_bandeja:
+        return              # al encender la PC sin cuenta recordada: no hay nada que avisar
     else:
         from descargador.ui.acceso import VentanaAcceso
         acceso = VentanaAcceso()

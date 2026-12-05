@@ -1,24 +1,31 @@
 // La fila de notas de los amigos (como las notas de Instagram): la mía primero (o «+ Tu nota») y
 // después las de mis amigos, cada una como burbuja sobre su foto. Va arriba en Inicio y en Amigos.
+// Con las historias musicales (historias_ui.dart), la foto lleva el aro de las que faltan por ver.
 // En Inicio, además, el aviso de la semana: «Esta semana 3 personas vieron tu perfil…».
 
 import 'package:flutter/material.dart';
 
+import '../../nucleo/historias.dart';
 import '../../nucleo/perfil_social.dart';
 import '../comunes.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import 'historias_ui.dart';
 import 'perfil_comun.dart';
 import 'perfil_pagina.dart';
 import 'perfil_social_ui.dart';
 
-/// La fila de burbujas. Con [notas] ya cargadas (pruebas) no pide nada.
+/// La fila de burbujas. Con [notas] ya cargadas (pruebas) no pide nada. Con [historiasApi] (o
+/// [historias] ya cargadas) suma las historias: aro de color en la foto de quien tiene alguna sin ver
+/// (al tocar la foto se abren), las personas que solo tienen historias y el «+» en la mía.
 class FilaNotas extends StatefulWidget {
   const FilaNotas({super.key, this.api, this.notas, this.miNombre = '', this.miFoto = '', this.mostrarVacia = false,
-      this.relleno = const EdgeInsets.symmetric(horizontal: Esp.lado)});
+      this.relleno = const EdgeInsets.symmetric(horizontal: Esp.lado), this.historiasApi, this.historias});
 
   final PerfilSocialApi? api;
   final List<NotaMusical>? notas;
+  final HistoriasApi? historiasApi;
+  final List<GrupoHistorias>? historias;
   final String miNombre;
   final String miFoto;
 
@@ -32,17 +39,52 @@ class FilaNotas extends StatefulWidget {
 
 class _FilaNotasState extends State<FilaNotas> {
   late List<NotaMusical>? _notas = widget.notas;
+  late List<GrupoHistorias> _grupos = widget.historias ?? const [];
 
   @override
   void initState() {
     super.initState();
     if (_notas == null) _cargar();
+    if (widget.historias == null) _cargarHistorias();
   }
 
   @override
   void didUpdateWidget(FilaNotas old) {
     super.didUpdateWidget(old);
     if (widget.notas != null && !identical(widget.notas, old.notas)) _notas = widget.notas;
+    if (widget.historias != null && !identical(widget.historias, old.historias)) _grupos = widget.historias!;
+  }
+
+  Future<void> _cargarHistorias() async {
+    final api = widget.historiasApi;
+    if (api == null) return;
+    try {
+      final g = await api.amigos();
+      if (mounted) setState(() => _grupos = g);
+    } catch (_) {}
+  }
+
+  GrupoHistorias? _grupoDe(String usuario) => _grupos.where((g) => g.usuario == usuario).firstOrNull;
+
+  /// Abre las historias desde la persona [usuario] (y sigue con las demás de la fila).
+  Future<void> _verHistorias(String usuario) async {
+    final api = widget.historiasApi;
+    final i = _grupos.indexWhere((g) => g.usuario == usuario);
+    if (api == null || i < 0) return;
+    final r = await verHistoriasDeFila(context, api, _grupos, i);
+    if (!mounted) return;
+    if (r != null) {
+      // lo visto se marca al momento; luego se pregunta de nuevo (por si se borró o caducó algo)
+      setState(() => _grupos = [for (final g in _grupos) r.where((x) => x.usuario == g.usuario).firstOrNull ?? g]);
+    }
+    _cargarHistorias();
+  }
+
+  Future<void> _crearHistoria() async {
+    final api = widget.historiasApi;
+    if (api == null) return;
+    final h = await crearHistoria(context, api);
+    if (h != null && mounted) _cargarHistorias();
   }
 
   Future<void> _cargar() async {
@@ -78,37 +120,64 @@ class _FilaNotasState extends State<FilaNotas> {
   @override
   Widget build(BuildContext context) {
     final notas = _notas;
-    if (notas == null) return const SizedBox.shrink();
-    final mia = notas.where((n) => n.esMia).firstOrNull;
-    final ajenas = notas.where((n) => !n.esMia).toList();
-    if (ajenas.isEmpty && !widget.mostrarVacia) return const SizedBox.shrink();
+    final conHistorias = widget.historiasApi != null || widget.historias != null;
+    if (notas == null && _grupos.isEmpty) return const SizedBox.shrink();
+    final lista = notas ?? const <NotaMusical>[];
+    final mia = lista.where((n) => n.esMia).firstOrNull;
+    final ajenas = lista.where((n) => !n.esMia).toList();
+    final miGrupo = _grupos.where((g) => g.esMio).firstOrNull;
+    // quien tiene historias pero no nota: las que faltan por ver van antes que las notas
+    final conNota = {for (final n in ajenas) n.autor?.usuario};
+    final soloHistorias = _grupos.where((g) => !g.esMio && !conNota.contains(g.usuario)).toList();
+    final nuevas = soloHistorias.where((g) => g.haySinVer).toList();
+    final vistas = soloHistorias.where((g) => !g.haySinVer).toList();
+    if (ajenas.isEmpty && soloHistorias.isEmpty && !widget.mostrarVacia) return const SizedBox.shrink();
+    Widget soloHistoria(GrupoHistorias g) => _Persona(
+          nombre: g.persona.visible,
+          foto: g.persona.fotoUrl,
+          iniciales: g.persona.visible,
+          marco: g.persona.marco,
+          historias: g,
+          conHistorias: true,
+          alPulsar: () => _verHistorias(g.usuario),
+          alAbrirPerfil: () => abrirPerfil(context, g.usuario),
+        );
+    final otras = <Widget>[
+      for (final g in nuevas) soloHistoria(g),
+      for (final n in ajenas)
+        _Persona(
+          nombre: n.autor?.visible ?? '',
+          foto: n.autor?.fotoUrl ?? '',
+          iniciales: n.autor?.visible ?? '',
+          marco: n.autor?.marco ?? 'ninguno',
+          nota: n,
+          historias: _grupoDe(n.autor?.usuario ?? ''),
+          conHistorias: conHistorias,
+          alPulsar: () => _ver(n),
+          alVerHistorias: _grupoDe(n.autor?.usuario ?? '') == null ? null : () => _verHistorias(n.autor!.usuario),
+          alAbrirPerfil: n.autor == null ? null : () => abrirPerfil(context, n.autor!.usuario),
+        ),
+      for (final g in vistas) soloHistoria(g),
+    ];
     return SizedBox(
-      height: 158,
+      height: conHistorias ? 170 : 158,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: widget.relleno,
         children: [
           _Persona(
             nombre: 'Tu nota',
-            foto: mia?.autor?.fotoUrl ?? widget.miFoto,
+            foto: mia?.autor?.fotoUrl ?? miGrupo?.persona.fotoUrl ?? widget.miFoto,
             iniciales: widget.miNombre,
             nota: mia,
             invitar: mia == null,
+            historias: miGrupo,
+            conHistorias: conHistorias,
             alPulsar: mia == null ? _publicar : () => _ver(mia),
+            alVerHistorias: miGrupo == null ? null : () => _verHistorias(miGrupo.usuario),
+            alCrearHistoria: widget.historiasApi == null ? null : _crearHistoria,
           ),
-          for (final (i, n) in ajenas.indexed)
-            Entrada(
-              indice: i,
-              child: _Persona(
-                nombre: n.autor?.visible ?? '',
-                foto: n.autor?.fotoUrl ?? '',
-                iniciales: n.autor?.visible ?? '',
-                marco: n.autor?.marco ?? 'ninguno',
-                nota: n,
-                alPulsar: () => _ver(n),
-                alAbrirPerfil: n.autor == null ? null : () => abrirPerfil(context, n.autor!.usuario),
-              ),
-            ),
+          for (final (i, w) in otras.indexed) Entrada(indice: i, child: w),
         ],
       ),
     );
@@ -125,6 +194,10 @@ class _Persona extends StatelessWidget {
     this.invitar = false,
     this.marco = 'ninguno',
     this.alAbrirPerfil,
+    this.historias,
+    this.conHistorias = false,
+    this.alVerHistorias,
+    this.alCrearHistoria,
   });
 
   final String nombre;
@@ -136,31 +209,59 @@ class _Persona extends StatelessWidget {
   final VoidCallback alPulsar;
   final VoidCallback? alAbrirPerfil;
 
+  /// Sus historias (null si no tiene): aro de color si hay alguna sin ver; tocar la foto las abre.
+  final GrupoHistorias? historias;
+
+  /// ¿La fila enseña historias? (deja sitio para el aro aunque esta persona no tenga)
+  final bool conHistorias;
+  final VoidCallback? alVerHistorias;
+
+  /// Solo en la mía: el «+» para crear una historia.
+  final VoidCallback? alCrearHistoria;
+
   @override
-  Widget build(BuildContext context) => SizedBox(
-        width: 96,
-        child: Column(children: [
-          SizedBox(
-            height: 62,
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: BurbujaNota(nota: nota, invitar: invitar, alPulsar: alPulsar, ancho: 92),
+  Widget build(BuildContext context) {
+    final g = historias;
+    final hay = g != null && !g.vacio;
+    final avatar = AroHistorias(
+      hay: hay,
+      sinVer: g?.haySinVer ?? false,
+      radio: 30,
+      grosor: 2.6,
+      child: AvatarPerfil(nombre: iniciales.isEmpty ? '?' : iniciales, fotoUrl: foto, radio: 30, marco: marco),
+    );
+    return SizedBox(
+      width: 96,
+      child: Column(children: [
+        SizedBox(
+          height: 62,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: BurbujaNota(nota: nota, invitar: invitar, alPulsar: alPulsar, ancho: 92),
+          ),
+        ),
+        GestureDetector(
+          onTap: hay && alVerHistorias != null ? alVerHistorias : alPulsar,
+          onLongPress: alAbrirPerfil,
+          child: SizedBox(
+            height: conHistorias ? 72 : 60,
+            child: Center(
+              child: Stack(clipBehavior: Clip.none, children: [
+                avatar,
+                if (nota != null && nota!.miReaccion != null)
+                  Positioned(right: -4, bottom: -2, child: Text(nota!.miReaccion!, style: const TextStyle(fontSize: 18))),
+                if (alCrearHistoria != null)
+                  Positioned(right: hay ? 0 : -6, bottom: hay ? 0 : -4, child: BotonNuevaHistoria(alPulsar: alCrearHistoria!)),
+              ]),
             ),
           ),
-          GestureDetector(
-            onTap: alPulsar,
-            onLongPress: alAbrirPerfil,
-            child: Stack(clipBehavior: Clip.none, children: [
-              AvatarPerfil(nombre: iniciales.isEmpty ? '?' : iniciales, fotoUrl: foto, radio: 30, marco: marco),
-              if (nota != null && nota!.miReaccion != null)
-                Positioned(right: -4, bottom: -2, child: Text(nota!.miReaccion!, style: const TextStyle(fontSize: 18))),
-            ]),
-          ),
-          const SizedBox(height: 5),
-          Text(nombre, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: C.texto2)),
-        ]),
-      );
+        ),
+        const SizedBox(height: 5),
+        Text(nombre, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: C.texto2)),
+      ]),
+    );
+  }
 }
 
 /// Lo de Inicio: el aviso de la semana (una vez por semana, solo si pasó algo) y la fila de notas de
@@ -220,7 +321,11 @@ class _PerfilSocialInicioState extends State<PerfilSocialInicio> {
                 alCerrar: () => setState(() => _semana = null),
               ),
       ),
-      FilaNotas(key: ValueKey(_cuenta), api: api, miNombre: Caudal.leer(context).cuenta.usuario),
+      FilaNotas(
+          key: ValueKey(_cuenta),
+          api: api,
+          historiasApi: historiasApiDe(context),
+          miNombre: Caudal.leer(context).cuenta.usuario),
     ]);
   }
 }

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../nucleo/catalogo.dart';
 import '../../nucleo/fondo_app.dart';
 import '../../nucleo/gif_perfil.dart';
+import '../../nucleo/mi_foto.dart';
 import '../../nucleo/nube.dart';
 import '../../nucleo/social.dart';
 import '../comunes.dart';
@@ -282,6 +283,8 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
         nombre: _nombre.text, frase: _frase.text, bio: _bio.text, artistaFav: _artista.text, fotoUrl: foto, bannerUrl: banner,
       );
       final quedo = await social.guardarPerfil(p);
+      // el botón «Tú» del Inicio enseña tu foto nueva al momento
+      unawaited(MiFoto.poner(social.yo, quedo.fotoUrl));
       if (!mounted) return;
       if (p.perfilPublico && !quedo.perfilPublico) {
         _aviso('Guardado. Tu perfil sigue privado: los perfiles públicos son solo para mayores de 18 años.');

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
 from .. import iconos, imagenes
 from ..componentes import Puntitos, fuente
-from ..estilos import C
+from ..estilos import C, degradado_acento
 
 FILAS = 2
 MAX_PAGINAS = 3
@@ -189,8 +189,9 @@ class _Lienzo(QWidget):
         p.setClipPath(ruta)
         if el.get("especial") == "me_gusta":
             g = QLinearGradient(r.topLeft(), r.bottomRight())
-            g.setColorAt(0, QColor("#5B3DF5"))
-            g.setColorAt(1, QColor("#22D3EE"))
+            hondo, acento = degradado_acento()          # sale del color elegido en Aspecto
+            g.setColorAt(0, QColor(hondo))
+            g.setColorAt(1, QColor(acento))
             p.fillRect(r, g)
             lado = int(r.width() * 0.34)
             p.drawPixmap(int(r.center().x() - lado / 2), int(r.center().y() - lado * 0.6),

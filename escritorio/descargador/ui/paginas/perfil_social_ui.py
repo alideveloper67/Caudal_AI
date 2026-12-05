@@ -2016,6 +2016,8 @@ class AjustesPerfilSocial(QWidget):
         for w in (self.chk_visitas, self.nota_visitas, self.chk_mural, self.nota_mural, self.chk_suenan,
                   self.nota_suenan):
             v.addWidget(w)
+        from .chat_musical import InterruptorMostrarEscuchando
+        v.addWidget(InterruptorMostrarEscuchando(ctx))     # «Mostrar lo que escucho» (se ve si la nube lo tiene)
         for w in (self.chk_visitas, self.nota_visitas, self.chk_mural, self.nota_mural):
             w.setVisible(False)
         self.chk_suenan.setChecked(PS.presentaciones_suenan(getattr(ctx, "ajustes", None)))

@@ -205,7 +205,53 @@ ControlFragmento controlDeReproductor(Reproductor r) => ControlFragmento(
       reproducir: (p) => r.reproducirPista(p, conRadio: false, modo: 'audio'),
       buscar: r.buscar,
       pausar: r.pausar,
+      instantanea: () => _FotoReproductor.de(r),
+      restaurar: (f) => f is _FotoReproductor ? f.volver(r) : r.pausar(),
     );
+
+/// Lo que sonaba antes de un fragmento (canción, cola, segundo y si sonaba), para volver a ello al
+/// terminar sin pisarlo: si sonaba, sigue donde iba; si estaba en pausa, queda en pausa.
+class _FotoReproductor {
+  _FotoReproductor._(this.actual, this.secuencia, this.original, this.proximas, this.pos, this.contexto,
+      this.posicion, this.sonaba, this.modo);
+
+  static _FotoReproductor de(Reproductor r) => _FotoReproductor._(
+        r.actual == null ? null : Map<String, dynamic>.from(r.actual!),
+        List.of(r.secuencia),
+        List.of(r.original),
+        List.of(r.proximas),
+        r.pos,
+        r.contexto,
+        r.posicion.value,
+        r.estado == EstadoRepro.sonando,
+        r.modo,
+      );
+
+  final Json? actual;
+  final List<Json> secuencia;
+  final List<Json> original;
+  final List<Json> proximas;
+  final int pos;
+  final Json? contexto;
+  final Duration posicion;
+  final bool sonaba;
+  final String modo;
+
+  Future<void> volver(Reproductor r) async {
+    final a = actual;
+    if (a == null || secuencia.isEmpty || pos < 0 || pos >= secuencia.length) {
+      await r.pausar();
+      return;
+    }
+    // vuelve la misma cola en el mismo sitio, desde el segundo en que iba
+    await r.reproducirLista(secuencia, inicio: pos, contexto: contexto, modo: modo, desde: posicion);
+    r.original = original;
+    r.proximas
+      ..clear()
+      ..addAll(proximas);
+    if (!sonaba) await r.pausar();
+  }
+}
 
 /// Abre la dedicatoria a pantalla completa. Si es de otra persona ([mia] falso), suena un fragmento al
 /// abrirla; si es mía, solo se ve (y se puede escuchar con el botón).

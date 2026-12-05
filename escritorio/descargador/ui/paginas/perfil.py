@@ -34,6 +34,7 @@ class PaginaPerfil(Pagina):
         self.p = None
         self.ps = None                 # lo social nuevo (None: la nube aún no lo tiene o no se puede ver)
         self.actividad = None          # mi semana (solo en el mío)
+        self.temporada_de = None       # marco de temporada e insignias de otra persona (temporadas.sql)
         self.franja = None
         self._visita_hecha = False     # la visita se anota una vez por cada vez que se abre
         self._presentacion_sonada = False
@@ -81,15 +82,24 @@ class PaginaPerfil(Pagina):
                 except Exception:  # noqa: BLE001
                     act = None
             return ps, act
-        with ThreadPoolExecutor(max_workers=1) as hilo:
+
+        def temporada():
+            if api is None or mio:
+                return None
+            from ... import temporadas as T
+            return T.de(api.sesion, usuario)
+        with ThreadPoolExecutor(max_workers=2) as hilo:
             futuro = hilo.submit(social)
+            futuro_t = hilo.submit(temporada)
             p = self.social.ver_perfil(usuario)
             ps, act = futuro.result()
-        return p, ps, act
+            temp = futuro_t.result()
+        return p, ps, act, temp
 
     def _llego(self, r):
-        p, ps, act = r
+        p, ps, act, *resto = r
         self.ps, self.actividad = ps, act
+        self.temporada_de = resto[0] if resto else None
         self._pintar(p)
         if p is not None and not p["es_mio"] and not self._visita_hecha and self.api is not None:
             self._visita_hecha = True
@@ -144,6 +154,9 @@ class PaginaPerfil(Pagina):
         poner(est)
         if p["afinidad"] is not None:
             poner(self._afinidad(p, color))
+        if not p["es_mio"] and p.get("id"):
+            from .chat_musical import LoQueLosDosAman
+            col.addWidget(LoQueLosDosAman(self.ctx, p["id"], S.nombre_visible(p)))   # se muestra sola si hay algo
         if p["bio"] or p["artista_fav"] or p["generos"]:
             poner(self._sobre(p, color))
         elif p["es_mio"]:
@@ -152,6 +165,9 @@ class PaginaPerfil(Pagina):
             poner(self._favorita(p, color))
         if ps is not None:
             poner(self._vitrinas(p, ps, color))
+        temporadas = self._temporadas(p)
+        if temporadas is not None:
+            poner(temporadas)
         if p["insignias"]:
             poner(self._insignias(p))
         if p["top_artistas"] or p["top_canciones"]:
@@ -195,6 +211,11 @@ class PaginaPerfil(Pagina):
             fila.addStretch(1)
             cv.addLayout(fila)
         marco, efecto = self._premium_de(p)
+        # el marco de temporada, si la persona lo eligió y su temporada está activa, va en lugar del de
+        # donador y del Aro Caudal (que vuelven solos al terminar la temporada)
+        temporada = self._marco_temporada(p)
+        if temporada:
+            marco = None
         # con su color de donador, si tiene (el mío sale al instante del gestor premium)
         nombre = nombre_efecto(S.nombre_visible(p), f"color:{C['texto']};font-size:32px;font-weight:900;",
                                efecto, True, siempre=True, ctx=self.ctx, usuario=p.get("usuario"))
@@ -219,8 +240,10 @@ class PaginaPerfil(Pagina):
             self.fiesta = PSU.FiestaCumple(animar, padre=self.fondo)
             self.fiesta.setGeometry(0, 0, 2000, alto_fondo)
             self.fiesta.raise_()
+        else:
+            self._decoracion_temporada(temporada, alto_fondo, animar)
         self.aro = None
-        if ps is not None and ps["aro"] and _sin_marco(marco):
+        if ps is not None and ps["aro"] and _sin_marco(marco) and not temporada:
             self.aro = PSU.AroCaudal(148, 4, animar, padre=cont)
             self.aro.move(26 - self.aro.margen, alto_fondo - 78 - self.aro.margen)
             self.aro.raise_()
@@ -228,6 +251,16 @@ class PaginaPerfil(Pagina):
                        animar=True, marco=marco, marco_siempre=True, persona_id=p.get("id"))
         av.move(26, alto_fondo - 78)
         av.raise_()
+        self.marco_temporada = None
+        if temporada:
+            from ..temporadas_ui import MarcoTemporada
+            self.marco_temporada = MarcoTemporada(148, temporada, animar, padre=cont)
+            self.marco_temporada.centrar_en(av)
+            self.marco_temporada.raise_()
+        # las historias musicales: aro de colores alrededor de la foto (y el «+» en el mío)
+        from .historias_ui import HistoriasEnAvatar
+        self.historias = HistoriasEnAvatar(self.ctx, av, p["usuario"], propio=p["es_mio"],
+                                           puede_responder=p.get("relacion") == "amigo") if ps is not None else None
         self.burbuja = None
         if ps is not None and (ps["nota"] is not None or p["es_mio"]):
             b = PSU.BurbujaNota(ps["nota"], invitar=p["es_mio"], color=color, ancho=164, animar=animar, padre=cont)
@@ -428,6 +461,53 @@ class PaginaPerfil(Pagina):
         if ventana is None or not ventana.isMinimized():
             self._callar_presentacion()
         super().hideEvent(e)
+
+    # ------------------------------------------------------------ temporadas
+    def _marco_temporada(self, p):
+        """El marco de temporada que se ve hoy (el mío sale al instante de este equipo)."""
+        if p.get("privado") and not p.get("es_mio"):
+            return None
+        from ... import temporadas as T
+        if p.get("es_mio"):
+            return T.ESTADO.marco_mio()
+        return (self.temporada_de or {}).get("marco")
+
+    def _decoracion_temporada(self, temporada, alto_fondo, animar):
+        """Nieve, corazones, calabazas... sobre la cabecera mientras dura la temporada."""
+        from ... import temporadas as T
+        deco = temporada or (T.ESTADO.principal() or {}).get("id")
+        self.decoracion = None
+        if not deco:
+            return
+        from ..temporadas_ui import DecoracionTemporada
+        self.decoracion = DecoracionTemporada(deco, animar, padre=self.fondo)
+        self.decoracion.setGeometry(0, 0, 2000, alto_fondo)
+        self.decoracion.raise_()
+
+    def _temporadas(self, p):
+        """Insignias de temporada (en el mío, además, la temporada activa con su marco)."""
+        if p["privado"] and not p["es_mio"]:
+            return None
+        try:
+            from ..temporadas_ui import SeccionTemporadas
+            self.seccion_temporadas = SeccionTemporadas(self.ctx, p["es_mio"], self.temporada_de)
+        except Exception:  # noqa: BLE001 - las temporadas nunca deben romper el perfil
+            return None
+        if p["es_mio"] and not getattr(self, "_temporada_conectada", False):
+            from ... import temporadas as T
+            self._temporada_conectada = True          # una sola vez por página
+            T.ESTADO.cambiado.connect(self._temporada_cambio)
+        return self.seccion_temporadas
+
+    def _temporada_cambio(self):
+        """Me puse o me quité el marco: se repinta la cabecera."""
+        from ... import temporadas as T
+        try:
+            actual = self.marco_temporada.t["id"] if self.marco_temporada is not None else None
+        except RuntimeError:
+            actual = None
+        if self.p is not None and self.p.get("es_mio") and T.ESTADO.marco_mio() != actual:
+            self._pintar(self.p)
 
     def _premium_de(self, p):
         """(marco, efecto) de esta persona. En mi perfil se ve al instante lo que acabo de elegir."""

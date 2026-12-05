@@ -126,7 +126,8 @@ void main() {
 
     testWidgets('elegir tu propio color desde Aspecto', (t) async {
       await _montar(t, const AspectoPagina());
-      expect(find.text('Elegir…'), findsNWidgets(2)); // color y fondo
+      // color y fondo (el de fondo puede quedar más abajo, tras «Adornos de temporada»)
+      expect(find.text('Elegir…', skipOffstage: false), findsNWidgets(2));
       await t.tap(find.text('Elegir…').first);
       await t.pumpAndSettle();
       expect(find.byType(SelectorColor), findsOneWidget);

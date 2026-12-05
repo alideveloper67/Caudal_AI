@@ -160,6 +160,8 @@ class PaginaInicio(Pagina):
         self.cuerpo.addWidget(t)
         from ..cumpleanos_ui import AvisoCumple      # «Hoy es tu cumple» y los amigos que cumplen hoy
         self.cuerpo.addWidget(AvisoCumple(ctx))
+        from ..temporadas_ui import TemporadaInicio   # «¡Llegó Navidad! Gana el marco de nieve»
+        self.cuerpo.addWidget(TemporadaInicio(ctx))
         from .notas_fila import PerfilSocialInicio  # aviso de la semana y notas de mis amigos
         self.perfil_social = PerfilSocialInicio(ctx)
         self.cuerpo.addWidget(self.perfil_social)

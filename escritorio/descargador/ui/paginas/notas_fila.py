@@ -4,16 +4,20 @@ después las de mis amigos, cada una como burbuja sobre su foto. Va arriba en In
 En Inicio, además, el aviso de la semana: «Esta semana 3 personas vieron tu perfil…».
 
 Igual que app/lib/ui/paginas/notas_fila.dart. Sin el SQL nuevo en la nube, no aparece nada.
+Con las historias musicales (supabase/historias.sql), las fotos de quien tiene historias llevan el aro
+de colores (gris si ya las vi) y abren el visor; quien solo tiene historias también sale en la fila.
 """
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
+from ... import historias as H
 from ... import perfil_social as PS
 from ...hilos import en_segundo_plano
 from .. import iconos
 from ..estilos import C
 from . import perfil_comun as PC
+from .historias_ui import AroHistorias, BotonNuevaHistoria, abrir_historias, crear_historia
 from .perfil_social_ui import BurbujaNota, DialogoPublicarNota, DialogoVerNota, quieto
 
 
@@ -21,8 +25,10 @@ class _Persona(QWidget):
     """Una persona de la fila: su burbuja arriba, su foto y su nombre. Clic en la burbuja: ver la nota;
     clic en la foto: su perfil."""
 
-    def __init__(self, nombre, foto, nota=None, invitar=False, marco=None, animar=True, iniciales=None, padre=None):
+    def __init__(self, nombre, foto, nota=None, invitar=False, marco=None, animar=True, iniciales=None, padre=None,
+                 historias=None, con_historias=False, crear_historia=False):
         super().__init__(padre)
+        self.historias = historias        # su grupo de historias (o None)
         self.setFixedWidth(132)
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -31,17 +37,28 @@ class _Persona(QWidget):
         self.burbuja = BurbujaNota(nota, invitar=invitar, ancho=120, animar=animar)
         v.addWidget(self.burbuja, 0, Qt.AlignHCenter)
         self.foto = QPushButton()
-        self.foto.setFixedSize(68, 68)
+        borde = 8 if con_historias else 2     # con historias, sitio para el aro alrededor de la foto
+        self.foto.setFixedSize(64 + 2 * borde, 64 + 2 * borde)
         self.foto.setCursor(Qt.PointingHandCursor)
         self.foto.setFocusPolicy(Qt.NoFocus)
         self.foto.setStyleSheet("QPushButton{background:transparent;border:none;}")
         av = PC.Avatar(64, iniciales or nombre, None, foto, anillo=C["acento"] if nota is not None else None, padre=self.foto,
                        marco=marco)
-        av.move(2, 2)
+        av.move(borde, borde)
+        self.aro = None
+        if con_historias:
+            hay = bool(historias and historias["historias"])
+            self.aro = AroHistorias(64, hay, hay and (H.hay_sin_ver(historias) or historias["es_mio"]),
+                                    grosor=3.0, separacion=2, animar=animar, padre=self.foto)
+            self.aro.centrar_en(av)
         if nota is not None and nota.get("mi_reaccion"):
             r = QLabel(nota["mi_reaccion"], self.foto)
             r.setStyleSheet("background:transparent;font-size:17px;")
-            r.move(46, 44)
+            r.move(44 + borde, 42 + borde)
+        self.mas = None
+        if crear_historia:
+            self.mas = BotonNuevaHistoria(22, self.foto)
+            self.mas.move(64 + borde - 20, 64 + borde - 20)
         v.addWidget(self.foto, 0, Qt.AlignHCenter)
         n = PC.etiqueta(nombre, f"color:{C['texto2']};font-size:12px;font-weight:700;", False)
         n.setAlignment(Qt.AlignHCenter)
@@ -55,12 +72,16 @@ class FilaNotas(QWidget):
     """La fila de burbujas. Con `notas` ya cargadas (pruebas) no pide nada. Sin notas de amigos no se
     ve, salvo con `mostrar_vacia` (solo con mi «+ Tu nota»)."""
 
-    def __init__(self, ctx, api, notas=None, mi_nombre="", mi_foto=None, mostrar_vacia=False, padre=None):
+    def __init__(self, ctx, api, notas=None, mi_nombre="", mi_foto=None, mostrar_vacia=False, padre=None,
+                 historias_api=None, historias=None):
         super().__init__(padre)
         self.ctx, self.api = ctx, api
         self.mi_nombre, self.mi_foto, self.mostrar_vacia = mi_nombre, mi_foto, mostrar_vacia
         self.notas = None
         self.personas = []
+        # las historias: con la API de la cuenta (si hay notas de la nube) o ya cargadas (pruebas)
+        self.h_api = historias_api if historias_api is not None else (H.api_de(ctx) if api is not None else None)
+        self.grupos = list(historias) if historias is not None else None
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         self.area = QScrollArea()
@@ -76,17 +97,36 @@ class FilaNotas(QWidget):
             self.poner(notas)
         else:
             self.cargar()
+        if historias is None:
+            self.cargar_historias()
 
     def cargar(self):
         if self.api is None:
             return
         en_segundo_plano(self.api.notas_amigos, ok=self.poner, error=lambda _e: None, dueno=self)
 
+    def cargar_historias(self):
+        if self.h_api is None:
+            return
+        en_segundo_plano(self.h_api.amigos, ok=self.poner_historias, error=lambda _e: None, dueno=self)
+
+    def poner_historias(self, grupos):
+        self.grupos = list(grupos or [])
+        self.poner(self.notas or [])
+
+    def _grupo_de(self, usuario):
+        return next((g for g in self.grupos or [] if g["persona"]["usuario"] == usuario and g["historias"]), None)
+
     def poner(self, notas):
         self.notas = list(notas or [])
         mia = next((n for n in self.notas if n["es_mia"]), None)
         ajenas = [n for n in self.notas if not n["es_mia"]]
-        if not ajenas and not self.mostrar_vacia:
+        grupos = [g for g in self.grupos or [] if g["historias"]]
+        mis_h = next((g for g in grupos if g["es_mio"]), None)
+        con_nota = {(n.get("autor") or {}).get("usuario") for n in ajenas}
+        solo_h = [g for g in grupos if not g["es_mio"] and g["persona"]["usuario"] not in con_nota]
+        con_h = self.h_api is not None or bool(grupos)
+        if not ajenas and not solo_h and not self.mostrar_vacia:
             self.hide()
             return
         interior = QWidget()
@@ -97,20 +137,49 @@ class FilaNotas(QWidget):
         animar = not quieto(self.ctx)
         self.personas = []
         foto = ((mia or {}).get("autor") or {}).get("foto_url") or self.mi_foto
-        yo = _Persona("Tu nota", foto, mia, invitar=mia is None, animar=animar, iniciales=self.mi_nombre or None)
+        yo = _Persona("Tu nota", foto, mia, invitar=mia is None, animar=animar, iniciales=self.mi_nombre or None,
+                      historias=mis_h, con_historias=con_h, crear_historia=self.h_api is not None)
         yo.burbuja.pulsado.connect(self.publicar if mia is None else (lambda n=mia: self.ver(n)))
-        yo.foto.clicked.connect(lambda _=False, n=mia: self.publicar() if n is None else self.ver(n))
-        yo.foto.setToolTip("Publicar una nota musical" if mia is None else "Ver tu nota")
+        if mis_h is not None:
+            yo.foto.clicked.connect(lambda _=False, g=mis_h: self.ver_historias(g))
+            yo.foto.setToolTip("Ver tus historias")
+        else:
+            yo.foto.clicked.connect(lambda _=False, n=mia: self.publicar() if n is None else self.ver(n))
+            yo.foto.setToolTip("Publicar una nota musical" if mia is None else "Ver tu nota")
+        if yo.mas is not None:
+            yo.mas.clicked.connect(lambda _=False: self.crear_historia())
         h.addWidget(yo)
         self.personas.append(yo)
-        for n in ajenas:
-            autor = n.get("autor") or {}
-            p = _Persona(PS.visible(autor), autor.get("foto_url"), n, marco=autor.get("marco"), animar=animar)
-            p.burbuja.pulsado.connect(lambda n=n: self.ver(n))
-            p.foto.setToolTip(f"Ver el perfil de {PS.visible(autor)}")
-            p.foto.clicked.connect(lambda _=False, u=autor.get("usuario"): self._abrir_perfil(u))
+
+        def solo_historias(g):
+            pe = g["persona"]
+            p = _Persona(PS.visible(pe), pe.get("foto_url"), None, marco=pe.get("marco"), animar=animar,
+                         historias=g, con_historias=True)
+            p.foto.setToolTip(f"Ver las historias de {PS.visible(pe)}")
+            p.foto.clicked.connect(lambda _=False, g=g: self.ver_historias(g))
             h.addWidget(p)
             self.personas.append(p)
+        # primero las historias sin ver, luego las notas y al final las historias ya vistas
+        for g in solo_h:
+            if H.hay_sin_ver(g):
+                solo_historias(g)
+        for n in ajenas:
+            autor = n.get("autor") or {}
+            g = self._grupo_de(autor.get("usuario"))
+            p = _Persona(PS.visible(autor), autor.get("foto_url"), n, marco=autor.get("marco"), animar=animar,
+                         historias=g, con_historias=con_h)
+            p.burbuja.pulsado.connect(lambda n=n: self.ver(n))
+            if g is not None:
+                p.foto.setToolTip(f"Ver las historias de {PS.visible(autor)}")
+                p.foto.clicked.connect(lambda _=False, g=g: self.ver_historias(g))
+            else:
+                p.foto.setToolTip(f"Ver el perfil de {PS.visible(autor)}")
+                p.foto.clicked.connect(lambda _=False, u=autor.get("usuario"): self._abrir_perfil(u))
+            h.addWidget(p)
+            self.personas.append(p)
+        for g in solo_h:
+            if not H.hay_sin_ver(g):
+                solo_historias(g)
         h.addStretch(1)
         self.area.setWidget(interior)
         alto = max(x.sizeHint().height() for x in self.personas) + 14
@@ -123,6 +192,32 @@ class FilaNotas(QWidget):
                 self.ctx.navegar({"pagina": "perfil", "usuario": usuario})
             except Exception:  # noqa: BLE001
                 pass
+
+    # ---- historias
+    def orden_historias(self):
+        """Los grupos en el orden de la fila (para pasar de una persona a la siguiente en el visor)."""
+        orden = []
+        for p in self.personas:
+            if p.historias is not None and p.historias["historias"] and p.historias not in orden:
+                orden.append(p.historias)
+        return orden
+
+    def ver_historias(self, g):
+        orden = self.orden_historias()
+        if g not in orden:
+            orden = [g]
+        grupos, borro = abrir_historias(self.ctx, orden, self.h_api, orden.index(g),
+                                        puede_responder=lambda x: not x["es_mio"], padre=self.window())
+        vistos = {x["persona"]["usuario"]: x for x in grupos}
+        self.grupos = [vistos.get(x["persona"]["usuario"], x) for x in self.grupos or []]
+        if borro:
+            self.cargar_historias()
+        else:
+            self.poner(self.notas or [])
+
+    def crear_historia(self):
+        if crear_historia(self.ctx, self.h_api, self.window()) is not None:
+            self.cargar_historias()
 
     def publicar(self):
         if self.api is None:

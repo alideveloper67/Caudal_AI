@@ -263,8 +263,8 @@ class PaginaColeccion(Pagina):
             cab.portada.imagen_soltada.connect(self._cambiar_portada)
         cab.color_listo.connect(self.set_color)
         if datos.get("especial"):
-            colores = {"me_gusta": "#3F2CB8", "musica": "#0E5E73", "videos": "#7A3413"}
-            self.set_color(colores[datos["especial"]])
+            from ..estilos import color_cabecera_especial      # sale del color elegido en Aspecto
+            self.set_color(color_cabecera_especial(datos["especial"]))
             _portada_especial(cab.portada, datos["especial"])
         elif datos.get("miniatura"):
             cab.set_portada(datos["miniatura"])
@@ -755,8 +755,8 @@ def _portada_especial(widget, especial):
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
 
-    colores = {"me_gusta": ("#5B3DF5", "#22D3EE"), "musica": ("#0E7490", "#22D3EE"),
-               "videos": ("#7C2D12", "#F97316")}[especial]
+    from ..estilos import colores_especial
+    colores = colores_especial(especial)
     icono = {"me_gusta": "corazon_lleno", "musica": "descargado", "videos": "video"}[especial]
 
     def pintar(_e):
