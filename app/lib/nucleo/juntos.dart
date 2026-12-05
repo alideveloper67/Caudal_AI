@@ -70,6 +70,105 @@ Duration posicionEsperada({required int posMs, required bool sonando, required i
   return Duration(milliseconds: posMs + (transcurrido * velocidad).round());
 }
 
+// ============================================================ cambiar la cancion
+
+/// Lo que cualquiera de la sala puede pedirle al anfitrion (evento `pedir`).
+const accionesPedir = {'pista', 'siguiente', 'anterior', 'pausa', 'seguir', 'ir'};
+
+/// Lo minimo entre dos cambios de una misma persona (lo controla quien pide).
+const intervaloPedidos = Duration(seconds: 2);
+
+/// El anfitrion admite un poco menos de [intervaloPedidos]: la red puede juntar dos
+/// pedidos que salieron bien separados.
+const intervaloPedidosAnfitrion = Duration(milliseconds: 1800);
+
+/// Si en este tiempo no llega un `estado` con el cambio, el anfitrion no lo aplico
+/// (version vieja que no entiende `pedir`, «Solo yo», o se perdio por el camino).
+const esperaPedido = Duration(seconds: 4);
+
+/// Un pedido limpio, o nulo si no sirve. Una cancion pedida debe estar en internet
+/// (`video_id`): un archivo del aparato de quien pide no le sirve a nadie mas.
+Map<String, dynamic>? pedidoValido(Object? d) {
+  if (d is! Map) return null;
+  final accion = '${d['accion'] ?? ''}';
+  if (!accionesPedir.contains(accion)) return null;
+  final de = '${d['de'] ?? ''}';
+  final n = '${d['n'] ?? ''}';
+  if (de.isEmpty || n.isEmpty || n.length > 64) return null;
+  var nombre = '${d['nombre'] ?? ''}'.trim();
+  if (nombre.isEmpty) nombre = 'Alguien';
+  if (nombre.length > 40) nombre = nombre.substring(0, 40);
+  final r = <String, dynamic>{
+    'de': de, 'n': n, 'accion': accion, 'nombre': nombre,
+    'a': '${d['a'] ?? ''}', 'desde': '${d['desde'] ?? ''}',
+  };
+  if (accion == 'pista') {
+    final p = d['pista'];
+    if (p is! Map) return null;
+    final limpia = pistaParaCompartir(p.cast<String, dynamic>());
+    if ('${limpia['video_id'] ?? ''}'.isEmpty) return null;
+    r['pista'] = limpia;
+  }
+  if (accion == 'ir') {
+    final pos = d['pos'];
+    if (pos is! num || pos < 0) return null;
+    r['pos'] = pos.round();
+  }
+  return r;
+}
+
+/// Lo que ve la sala cuando alguien cambia algo («Ana puso «Flores»»).
+String textoCambio(Map ult) {
+  final quien = '${ult['nombre'] ?? ''}'.trim().isEmpty ? 'Alguien' : '${ult['nombre']}'.trim();
+  switch ('${ult['accion'] ?? ''}') {
+    case 'pista':
+      final t = '${ult['titulo'] ?? ''}'.trim();
+      return t.isEmpty ? '$quien cambió la canción.' : '$quien puso «$t».';
+    case 'siguiente':
+      return '$quien pasó a la siguiente canción.';
+    case 'anterior':
+      return '$quien volvió a la canción anterior.';
+    case 'pausa':
+      return '$quien pausó la música.';
+    case 'seguir':
+      return '$quien reanudó la música.';
+    case 'ir':
+      final s = ((ult['pos'] as num?)?.toInt() ?? 0) ~/ 1000;
+      return '$quien movió la canción a ${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}.';
+  }
+  return '$quien cambió la canción.';
+}
+
+/// El anfitrion no aplica dos veces el mismo pedido (mismo `n`) ni mas de uno cada
+/// [intervalo] de una misma persona: asi no hay bucles ni dobles cambios.
+class FiltroPedidos {
+  FiltroPedidos({this.intervalo = intervaloPedidosAnfitrion, this.recordar = 200});
+  final Duration intervalo;
+  final int recordar;
+  final _vistos = <String>{}; // conserva el orden de llegada
+  final _ultimo = <String, int>{};
+
+  bool admitir(String n, String de, int ahora) {
+    if (!_vistos.add(n)) return false;
+    if (_vistos.length > recordar) _vistos.remove(_vistos.first);
+    final u = _ultimo[de];
+    if (u != null && ahora - u < intervalo.inMilliseconds) return false;
+    _ultimo[de] = ahora;
+    return true;
+  }
+}
+
+/// Un pedido mandado que espera su `estado` de vuelta.
+class _Pendiente {
+  _Pendiente(this.n, this.accion, this.en, this.desde, this.local, this.clavePedida);
+  final String n;
+  final String accion;
+  final int en;
+  final String desde; // la cancion de la sala cuando se pidio
+  final bool local; // salio de tocar el reproductor (no se le corrige mientras espera)
+  final String clavePedida;
+}
+
 // ====================================================================== canal
 
 /// Un canal de Supabase Realtime (protocolo Phoenix 1.0.0) con latido y
@@ -328,6 +427,11 @@ abstract class ControlJuntos implements Listenable {
   Future<void> buscar(Duration p);
   Future<void> pausar();
   Future<void> reanudar();
+
+  /// El anfitrion pone ya esta cancion (la cola que tenia sigue detras).
+  Future<void> tocarAhora(Json pista);
+  Future<void> siguiente();
+  Future<void> anterior();
 }
 
 // ======================================================================= sala
@@ -386,18 +490,29 @@ class SalaJuntos extends ChangeNotifier {
       required bool anfitrion, String? urlBase, String? clave})
       : miId = List.generate(12, (_) => _alfabeto[_azar.nextInt(_alfabeto.length)]).join(),
         _soyAnfitrionInicial = anfitrion {
-    canal = CanalRealtime('realtime:juntos-$codigo',
-        clavePresencia: miId,
-        alMensaje: _alMensaje,
-        alPresencia: _alPresencia,
-        alEstadoConexion: (c) {
-          conectado = c;
-          if (c) _alReconectar();
-          notifyListeners();
-        },
-        urlBase: urlBase,
-        clave: clave);
+    void alConexion(bool c) {
+      conectado = c;
+      if (c) _alReconectar();
+      notifyListeners();
+    }
+
+    final prueba = canalDePrueba;
+    canal = prueba != null
+        ? prueba('realtime:juntos-$codigo', miId, _alMensaje, _alPresencia, alConexion)
+        : CanalRealtime('realtime:juntos-$codigo',
+            clavePresencia: miId,
+            alMensaje: _alMensaje,
+            alPresencia: _alPresencia,
+            alEstadoConexion: alConexion,
+            urlBase: urlBase,
+            clave: clave);
   }
+
+  /// Solo para pruebas: un canal sin red en lugar del de Supabase.
+  @visibleForTesting
+  static CanalRealtime Function(String tema, String clavePresencia,
+      void Function(String, Map<String, dynamic>) alMensaje, void Function() alPresencia,
+      void Function(bool) alConexion)? canalDePrueba;
 
   /// La sala abierta en la app (una a la vez). La pantalla la mira.
   static final ValueNotifier<SalaJuntos?> activa = ValueNotifier(null);
@@ -448,6 +563,55 @@ class SalaJuntos extends ChangeNotifier {
   int _envPos = 0;
   int _envEn = 0;
   int _envForzado = 0;
+
+  // --- cambiar la cancion entre todos (evento `pedir`)
+  /// Ajuste del anfitrion: «Todos pueden cambiar la canción» (true) o «Solo yo».
+  bool todosPueden = true;
+  final _filtro = FiltroPedidos();
+  Map<String, dynamic>? _ultPedido; // el ultimo pedido aplicado: viaja en `estado` como `ult`
+  Map<String, dynamic>? _por; // quien puso la cancion que suena
+  String _porClave = '';
+  (String, Map<String, dynamic>)? _porEsperado; // la que se esta poniendo por un pedido
+  int _contadorPedidos = 0;
+  int _ultimoPedidoEn = 0;
+  _Pendiente? _pendiente;
+  final _ultVistos = <String>{};
+  bool _estadoVisto = false;
+  // lo ultimo visto en el reproductor del invitado (para notar lo que toca el usuario)
+  String _claveLocal = '';
+  bool _sonandoLocal = false;
+  String _claveTic = '';
+  int _posLocal = 0;
+  int _posLocalEn = 0;
+  bool _cargabaLocal = false;
+  int _accionPropiaEn = 0;
+
+  /// ¿Puedo cambiar la canción? El anfitrión siempre; los demás si él no puso «Solo yo».
+  bool get puedoCambiar => soyAnfitrion || ultimoEstado?['todos'] != false;
+
+  /// ¿Suena la música de la sala (o está en pausa)?
+  bool get salaSuena => soyAnfitrion ? control.sonando : ultimoEstado?['sonando'] == true;
+
+  /// Se mandó un cambio y aún no volvió aplicado.
+  bool get esperandoCambio => _pendiente != null;
+
+  /// Quién puso la canción que suena: {de, nombre}, o nulo.
+  Map<String, dynamic>? get porSala {
+    if (soyAnfitrion) return _por;
+    final p = ultimoEstado?['por'];
+    return p is Map ? p.cast<String, dynamic>() : null;
+  }
+
+  /// «Puesta por Ana» / «La pusiste tú», o nulo si no se sabe.
+  String? get textoPuestaPor {
+    final p = porSala;
+    if (p == null || pistaSala == null) return null;
+    if (p['de'] == miId) return 'La pusiste tú';
+    final n = '${p['nombre'] ?? ''}'.trim();
+    return n.isEmpty ? null : 'Puesta por $n';
+  }
+
+  String get _nombreAnfitrion => anfitrion?.nombre ?? 'quien pone la música';
 
   List<MiembroJuntos> get miembros {
     final l = canal.presentes.entries.map((e) => MiembroJuntos.desde(e.key, e.value)).toList()
@@ -544,8 +708,28 @@ class SalaJuntos extends ChangeNotifier {
     _reiniciarReloj();
     if (nuevo.id == miId) {
       aviso = 'Ahora eres quien pone la música.';
+      _heredarSala();
       _mandarEstado();
     }
+    notifyListeners();
+  }
+
+  /// Al pasar a poner la música se sigue con el ajuste de la sala y con quién puso lo que suena.
+  void _heredarSala() {
+    _pendiente = null;
+    final e = ultimoEstado;
+    if (e == null) return;
+    if (e['todos'] is bool) todosPueden = e['todos'] as bool;
+    final p = e['pista'];
+    _porClave = clavePista(p is Map ? p.cast<String, dynamic>() : null);
+    _por = e['por'] is Map ? (e['por'] as Map).cast<String, dynamic>() : null;
+  }
+
+  /// Anfitrión: «Todos pueden cambiar la canción» (true) o «Solo yo» (false).
+  void fijarTodosPueden(bool v) {
+    if (!soyAnfitrion || todosPueden == v) return;
+    todosPueden = v;
+    _mandarEstado();
     notifyListeners();
   }
 
@@ -566,7 +750,10 @@ class SalaJuntos extends ChangeNotifier {
   }
 
   void _alCambiarReproductor() {
-    if (!soyAnfitrion) return;
+    if (!soyAnfitrion) {
+      _vigilarInvitado();
+      return;
+    }
     final c = clavePista(control.pista);
     if (c != _envClave || control.sonando != _envSonando) _mandarEstado();
   }
@@ -579,6 +766,17 @@ class SalaJuntos extends ChangeNotifier {
     _envSonando = control.sonando;
     _envPos = control.posicion.inMilliseconds;
     _envEn = ahora;
+    // quien puso lo que suena: el que lo pidio, o el anfitrion si lo puso el
+    if (_envClave != _porClave) {
+      _porClave = _envClave;
+      final e = _porEsperado;
+      _porEsperado = null;
+      _por = p == null ? null : (e != null && e.$1 == _envClave ? e.$2 : {'de': miId, 'nombre': nombre});
+      // la pantalla muestra quién la puso (fuera de este paso: puede venir de otro aviso)
+      scheduleMicrotask(() {
+        if (!cerrada) notifyListeners();
+      });
+    }
     canal.difundir('estado', {
       'de': miId,
       'rango': _rangoAnfitrion,
@@ -587,7 +785,203 @@ class SalaJuntos extends ChangeNotifier {
       'pos': _envPos,
       'sonando': _envSonando,
       't': ahora,
+      // campos nuevos (las versiones viejas los ignoran)
+      'todos': todosPueden,
+      'por': _por,
+      'ult': _ultPedido,
     });
+  }
+
+  // ------------------------------------------------------ cambiar la cancion
+
+  /// Cambia lo que suena en la sala: [accion] es una de [accionesPedir]. Quien pone la
+  /// música lo hace en su reproductor; los demás se lo piden y su `estado` lo trae a todos.
+  /// Devuelve un texto para mostrar si no se pudo, o nulo si salió (o se pidió).
+  Future<String?> cambiar(String accion, {Json? pista, Duration? pos}) async {
+    if (cerrada || !accionesPedir.contains(accion)) return null;
+    if (soyAnfitrion) {
+      if (accion == 'pista' && pista == null) return null;
+      await _aplicar({
+        'accion': accion, 'de': miId, 'nombre': nombre,
+        if (pista != null) 'pista': Json.of(pista),
+        if (pos != null) 'pos': pos.inMilliseconds,
+      }, propio: true);
+      return null;
+    }
+    final no = _motivoNoPedir(accion, pista);
+    if (no != null) return no;
+    _enviarPedido(accion, pista: pista, pos: pos, local: false);
+    return null;
+  }
+
+  /// Por qué un invitado no puede pedir esto ahora (nulo = sí puede).
+  String? _motivoNoPedir(String accion, Json? pista) {
+    if (anfitrionId == null) return 'Aún no hay nadie poniendo la música. Espera un momento.';
+    if (!puedoCambiar) return 'En esta sala solo $_nombreAnfitrion cambia la canción.';
+    if (accion == 'pista' && '${pista?['video_id'] ?? ''}'.isEmpty) {
+      return 'Esa canción está solo en tu aparato: los demás no la pueden oír. Elige una de internet.';
+    }
+    if (_ahora() - _ultimoPedidoEn < intervaloPedidos.inMilliseconds) {
+      return 'Espera un momento antes de volver a cambiar la canción.';
+    }
+    return null;
+  }
+
+  void _enviarPedido(String accion, {Json? pista, Duration? pos, required bool local}) {
+    final ahora = _ahora();
+    final n = '$miId-${++_contadorPedidos}';
+    final desde = clavePista(pistaSala);
+    final limpia = pista == null ? null : pistaParaCompartir(pista);
+    canal.difundir('pedir', {
+      'de': miId,
+      'a': anfitrionId,
+      'accion': accion,
+      'pista': ?limpia,
+      if (pos != null) 'pos': max(0, pos.inMilliseconds),
+      'nombre': nombre,
+      'n': n,
+      'desde': desde,
+    });
+    _ultimoPedidoEn = ahora;
+    _pendiente = _Pendiente(n, accion, ahora, desde, local, clavePista(limpia));
+    notifyListeners();
+  }
+
+  /// Anfitrión: llega un pedido de alguien de la sala.
+  void _alPedir(Map<String, dynamic> d) {
+    if (!soyAnfitrion) return;
+    final p = pedidoValido(d);
+    if (p == null || p['de'] == miId) return;
+    if ((p['a'] as String).isNotEmpty && p['a'] != miId) return;
+    if (!todosPueden) return;
+    if (!_filtro.admitir(p['n'] as String, p['de'] as String, _ahora())) return;
+    // pedido sobre una canción que ya no suena (p. ej. la anterior acabó a la vez): se ignora
+    final desde = p['desde'] as String;
+    if (p['accion'] != 'pista' && desde.isNotEmpty && desde != clavePista(control.pista)) return;
+    unawaited(_aplicar(p));
+  }
+
+  /// Hace en el reproductor propio lo pedido y lo anuncia con un `estado` (que lleva `ult`).
+  Future<void> _aplicar(Map<String, dynamic> p, {bool propio = false}) async {
+    final accion = p['accion'] as String;
+    final pista = p['pista'] is Map ? (p['pista'] as Map).cast<String, dynamic>() : null;
+    if (!propio) {
+      _ultPedido = {
+        'n': p['n'], 'de': p['de'], 'nombre': p['nombre'], 'accion': accion,
+        if (pista != null) 'titulo': '${pista['titulo'] ?? ''}',
+        if (p['pos'] != null) 'pos': p['pos'],
+      };
+      aviso = textoCambio(_ultPedido!);
+      notifyListeners();
+    }
+    try {
+      switch (accion) {
+        case 'pista':
+          if (pista == null) return;
+          _porEsperado = (clavePista(pista), {'de': p['de'], 'nombre': p['nombre']});
+          await control.tocarAhora(pista);
+        case 'siguiente':
+          await control.siguiente();
+        case 'anterior':
+          await control.anterior();
+        case 'pausa':
+          await control.pausar();
+        case 'seguir':
+          await control.reanudar();
+        case 'ir':
+          await control.buscar(Duration(milliseconds: (p['pos'] as num?)?.toInt() ?? 0));
+      }
+    } catch (_) {
+      _porEsperado = null;
+    }
+    // siempre: asi quien lo pidio sabe que llego (aunque no cambiara nada)
+    _mandarEstado();
+  }
+
+  /// Invitado: nota lo que el usuario toca en su reproductor (otra canción, pausa,
+  /// seguir…) y se lo pide al anfitrión en vez de deshacerlo.
+  void _vigilarInvitado() {
+    final clave = clavePista(control.pista);
+    final sonando = control.sonando;
+    final claveAntes = _claveLocal;
+    final sonabaAntes = _sonandoLocal;
+    _claveLocal = clave;
+    _sonandoLocal = sonando;
+    final e = ultimoEstado;
+    if (e == null || soyAnfitrion || cerrada || anfitrionId == null) return;
+    if (_aplicando || _cargandoClave.isNotEmpty || _ahora() - _accionPropiaEn < 1500) return;
+    if (_pendiente?.local == true) return;
+    final salaP = e['pista'] is Map ? (e['pista'] as Map).cast<String, dynamic>() : null;
+    final claveSala = clavePista(salaP);
+    // la canción de la sala acabó sola en este aparato: no es un cambio del usuario
+    if (_cercaDelFinal(salaP)) return;
+    if (clave != claveAntes && clave.isNotEmpty && clave != claveSala) {
+      final p = control.pista!;
+      final accion = p['_auto'] == true && claveAntes == claveSala ? 'siguiente' : 'pista';
+      _pedirDesdeReproductor(accion, pista: accion == 'pista' ? p : null);
+    } else if (clave == claveSala && clave.isNotEmpty && clave == claveAntes && !control.cargando) {
+      final salaSuena = e['sonando'] == true;
+      if (sonabaAntes && !sonando && salaSuena) {
+        _pedirDesdeReproductor('pausa');
+      } else if (!sonabaAntes && sonando && !salaSuena) {
+        _pedirDesdeReproductor('seguir');
+      }
+    }
+  }
+
+  bool _cercaDelFinal(Json? p) {
+    final dur = ((p?['duracion'] as num?)?.toInt() ?? 0) * 1000;
+    return dur > 0 && _posLocal >= dur - 4000;
+  }
+
+  /// Invitado: el usuario movió la barra de su reproductor (cada 0,5 s).
+  void _vigilarSalto(int ahora) {
+    final clave = clavePista(control.pista);
+    final pos = control.posicion.inMilliseconds;
+    final sonando = control.sonando;
+    final antes = _posLocal;
+    final antesEn = _posLocalEn;
+    final misma = clave == _claveTic;
+    final cargaba = _cargabaLocal;
+    _claveTic = clave;
+    _posLocal = pos;
+    _posLocalEn = ahora;
+    _cargabaLocal = control.cargando;
+    final e = ultimoEstado;
+    if (e == null || !misma || antesEn == 0 || cargaba || control.cargando || _aplicando) return;
+    if (_cargandoClave.isNotEmpty || ahora - _ultimoSalto < 2500 || ahora - _accionPropiaEn < 1500) return;
+    if (_pendiente?.local == true) return;
+    final salaP = e['pista'] is Map ? (e['pista'] as Map).cast<String, dynamic>() : null;
+    if (clave.isEmpty || clave != clavePista(salaP)) return;
+    final avance = pos - antes;
+    final esperado = sonando ? ahora - antesEn : 0;
+    // un corte de red solo frena la canción (avance ~0): un salto la mueve de golpe
+    if (avance > esperado + 3000 || avance < -2000) {
+      _pedirDesdeReproductor('ir', pos: Duration(milliseconds: pos));
+    }
+  }
+
+  void _pedirDesdeReproductor(String accion, {Json? pista, Duration? pos}) {
+    final no = _motivoNoPedir(accion, pista);
+    if (no != null) {
+      // no se puede: el siguiente paso de _seguir lo deja como en la sala
+      aviso = no;
+      notifyListeners();
+      return;
+    }
+    _enviarPedido(accion, pista: pista, pos: pos, local: true);
+  }
+
+  /// Texto si el pedido no volvió a tiempo.
+  String _textoSinRespuesta() {
+    final e = ultimoEstado;
+    final quien = _nombreAnfitrion;
+    if (e != null && !e.containsKey('todos')) {
+      return '$quien tiene una versión de Caudal que aún no deja a los demás cambiar la canción. '
+          'Pídele que actualice la app.';
+    }
+    if (e?['todos'] == false) return 'En esta sala solo $quien cambia la canción.';
+    return 'Tu cambio no llegó a $quien. Inténtalo otra vez.';
   }
 
   void _cadaMedioSegundo() {
@@ -601,6 +995,16 @@ class SalaJuntos extends ChangeNotifier {
         _mandarEstado();
       }
     } else {
+      final ahora = _ahora();
+      final pend = _pendiente;
+      if (pend != null && ahora - pend.en > esperaPedido.inMilliseconds) {
+        // no volvió: versión vieja del anfitrión, «Solo yo» o se perdió (se vuelve a lo de la sala)
+        _pendiente = null;
+        aviso = _textoSinRespuesta();
+        notifyListeners();
+      }
+      _vigilarInvitado();
+      _vigilarSalto(ahora);
       _seguir();
     }
   }
@@ -612,6 +1016,8 @@ class SalaJuntos extends ChangeNotifier {
     switch (ev) {
       case 'estado':
         _alEstado(d);
+      case 'pedir':
+        _alPedir(d);
       case 'hola':
         // alguien entro: que reciba ya lo que suena (y lo ultimo del chat)
         if (soyAnfitrion) {
@@ -646,6 +1052,7 @@ class SalaJuntos extends ChangeNotifier {
         _reiniciarReloj();
         if (soyAnfitrion) {
           aviso = 'Te pasaron el mando: ahora pones la música.';
+          _heredarSala();
           _mandarEstado();
         }
         notifyListeners();
@@ -677,8 +1084,34 @@ class SalaJuntos extends ChangeNotifier {
     _esperaAnfitrion?.cancel();
     ultimoEstado = d;
     _recibidoEn = _ahora();
+    _alUltimoCambio(d);
     _seguir();
     notifyListeners();
+  }
+
+  /// Invitado: el `estado` trae el último cambio pedido (`ult`): si es el mío, ya llegó;
+  /// si es de otro, se avisa. Lo que había al entrar no se avisa.
+  void _alUltimoCambio(Map<String, dynamic> d) {
+    final ult = d['ult'];
+    final pend = _pendiente;
+    if (ult is Map) {
+      final n = '${ult['n'] ?? ''}';
+      if (n.isNotEmpty && _ultVistos.add(n)) {
+        if (_ultVistos.length > 200) _ultVistos.remove(_ultVistos.first);
+        if (pend != null && pend.n == n) {
+          _pendiente = null;
+        } else if (_estadoVisto && ult['de'] != miId) {
+          aviso = textoCambio(ult);
+        }
+      }
+    }
+    final p = d['pista'];
+    final clave = clavePista(p is Map ? p.cast<String, dynamic>() : null);
+    if (_pendiente != null) {
+      // la sala ya pasó a otra cosa: lo pedido sobre la anterior ya no cuenta
+      if (pend!.accion == 'pista' ? clave == pend.clavePedida : clave != pend.desde) _pendiente = null;
+    }
+    _estadoVisto = true;
   }
 
   void _medirReloj() {
@@ -705,7 +1138,10 @@ class SalaJuntos extends ChangeNotifier {
   Future<void> _seguir() async {
     final e = ultimoEstado;
     if (e == null || soyAnfitrion || _aplicando || cerrada) return;
+    // lo que tocó el usuario espera su respuesta (máx. [esperaPedido]) sin deshacerse
+    if (_pendiente?.local == true) return;
     _aplicando = true;
+    var actuo = false; // lo que se hace aqui no es del usuario (ver _vigilarInvitado)
     try {
       final pista = e['pista'] is Map ? (e['pista'] as Map).cast<String, dynamic>() : null;
       final sonando = e['sonando'] == true;
@@ -717,7 +1153,10 @@ class SalaJuntos extends ChangeNotifier {
         diferencia: _mejorIda == null ? ((e['t'] as num?)?.toInt() ?? _recibidoEn) - _recibidoEn : diferenciaReloj,
       );
       if (pista == null) {
-        if (control.sonando) await control.pausar();
+        if (control.sonando) {
+          actuo = true;
+          await control.pausar();
+        }
         return;
       }
       final clave = clavePista(pista);
@@ -729,6 +1168,7 @@ class SalaJuntos extends ChangeNotifier {
           return;
         }
         _cargandoClave = clave;
+        actuo = true;
         await control.cargar(pista, inicio: esperada, pausado: !sonando);
         _cargandoClave = '';
         _ultimoSalto = 0;
@@ -736,14 +1176,17 @@ class SalaJuntos extends ChangeNotifier {
       }
       if (control.cargando) return;
       if (sonando && !control.sonando) {
+        actuo = true;
         await control.reanudar();
       } else if (!sonando && control.sonando) {
+        actuo = true;
         await control.pausar();
       }
       final desfase = (control.posicion - esperada).inMilliseconds.abs();
       final ahora = _ahora();
       if (desfase > desfaseMaximo.inMilliseconds && ahora - _ultimoSalto > 2000) {
         _ultimoSalto = ahora;
+        actuo = true;
         // un poco por delante: el salto tarda en hacerse
         await control.buscar(esperada + (sonando ? const Duration(milliseconds: 150) : Duration.zero));
       }
@@ -751,6 +1194,11 @@ class SalaJuntos extends ChangeNotifier {
       _cargandoClave = '';
     } finally {
       _aplicando = false;
+      if (actuo) {
+        _accionPropiaEn = _ahora();
+        _claveLocal = clavePista(control.pista);
+        _sonandoLocal = control.sonando;
+      }
     }
   }
 

@@ -31,10 +31,18 @@ class LetrasCache {
   static const _clave = 'letras_cache_2';
   static const _claveAntes = 'letras_cache';
   static const _claveDesfases = 'letra_desfases';
+  static const _claveFijas = 'letras_fijas';
 
   Coleccion? _col;
   // en orden de uso: la primera es la más antigua
   final Map<String, Map<String, dynamic>> _mem = {};
+
+  /// Las letras de lo descargado (letras_sin_conexion.dart): no cuentan para el [tope] ni se
+  /// borran por antiguas; se sueltan al borrar la descarga. Así suenan con letra sin internet.
+  final Map<String, Map<String, dynamic>> _fijas = {};
+
+  /// Las que hay que fijar en cuanto llegue su letra (se pidió fijar y aún no estaba).
+  final Set<String> _porFijar = {};
 
   /// Las de antes de la v2: solo se usan si no hay internet para volver a pedirlas.
   final Map<String, Map<String, dynamic>> _antes = {};
@@ -74,9 +82,17 @@ class LetrasCache {
     if (identical(_col, c)) return;
     _guardando?.cancel();
     _guardando = null;
+    // las fijas de la cuenta que sale no se pierden: lo pendiente se escribe ya, en la suya
+    if (_guardandoFijas?.isActive ?? false) {
+      _col?.guardarEstado(_claveFijas, Map<String, dynamic>.from(_fijas)).catchError((_) {});
+    }
     _col = c;
+    _guardandoFijas?.cancel();
+    _guardandoFijas = null;
     _mem.clear();
     _antes.clear();
+    _fijas.clear();
+    _porFijar.clear();
     _desfases.clear();
     _cotejadas.clear();
     _enVuelo.clear();
@@ -103,6 +119,15 @@ class LetrasCache {
       }
     } catch (_) {}
     try {
+      final f = await c.estado(_claveFijas);
+      if (identical(_col, c) && f is Map) {
+        for (final e in f.entries) {
+          if (e.value is Map) _fijas.putIfAbsent('${e.key}', () => Map<String, dynamic>.from(e.value as Map));
+        }
+        if (_fijas.isNotEmpty) cambios.avisar();
+      }
+    } catch (_) {}
+    try {
       final d = await c.estado(_clave);
       if (!identical(_col, c) || d is! Map) return;
       for (final e in d.entries) {
@@ -123,13 +148,76 @@ class LetrasCache {
   /// Lo que se sabe de una canción, sin pedir nada a la red.
   Map<String, dynamic>? de(String clave) {
     final l = _mem.remove(clave);
-    if (l == null) return null;
+    // la copia fija de lo descargado vale aunque ya no esté entre las recientes
+    if (l == null) return _fijas[clave];
     _mem[clave] = l; // pasa a ser la más reciente
     return l;
   }
 
   /// Todas las letras guardadas (clave -> letra), sin cambiar su orden de uso.
-  Map<String, Map<String, dynamic>> get todas => Map.unmodifiable({..._antes, ..._mem});
+  Map<String, Map<String, dynamic>> get todas => Map.unmodifiable({..._antes, ..._fijas, ..._mem});
+
+  // ------------------------------------------------------------ fijas (lo descargado, sin conexión)
+
+  /// ¿Tiene [clave] su letra guardada para siempre (sin conexión)?
+  bool fijada(String clave) => _fijas.containsKey(clave);
+
+  /// Cuántas letras hay guardadas sin conexión.
+  int get cuantasFijas => _fijas.length;
+
+  /// Las claves con letra guardada sin conexión.
+  Set<String> get clavesFijas => Set.unmodifiable(_fijas.keys);
+
+  /// Guarda para siempre la letra de [pista] (la sincronizada si existe; si no, la normal): de lo ya
+  /// visto o, si no está y [red], de internet. Devuelve true si quedó guardada.
+  Future<bool> fijar(Map<String, dynamic> pista, {bool red = true}) async {
+    final clave = '${pista['clave'] ?? ''}';
+    if (clave.isEmpty) return false;
+    await listo();
+    if (_fijas.containsKey(clave)) return true;
+    final hecha = _mem[clave] ?? _antes[clave];
+    if (hecha != null && !_vacia(hecha)) {
+      _fijas[clave] = hecha;
+      _programarGuardadoFijas();
+      cambios.avisar();
+      return true;
+    }
+    if (!red) return false;
+    _porFijar.add(clave);
+    try {
+      await obtener(pista);
+    } finally {
+      _porFijar.remove(clave);
+    }
+    // mientras se pedía, la persona pudo elegir otra (esa no pasa por aquí)
+    final l = _mem[clave];
+    if (!_fijas.containsKey(clave) && l != null && !_vacia(l)) {
+      _fijas[clave] = l;
+      _programarGuardadoFijas();
+      cambios.avisar();
+    }
+    return _fijas.containsKey(clave);
+  }
+
+  /// Suelta la copia fija de [clave] (se borró la descarga): vuelve a ser una letra vista más.
+  void soltar(String clave) {
+    _porFijar.remove(clave);
+    if (_fijas.remove(clave) == null) return;
+    _programarGuardadoFijas();
+    cambios.avisar();
+  }
+
+  Timer? _guardandoFijas;
+  void _programarGuardadoFijas() {
+    final c = _col;
+    if (c == null) return;
+    _guardandoFijas?.cancel();
+    _guardandoFijas = Timer(const Duration(seconds: 2), () {
+      _guardandoFijas = null;
+      if (!identical(_col, c)) return;
+      c.guardarEstado(_claveFijas, Map<String, dynamic>.from(_fijas)).catchError((_) {});
+    });
+  }
 
   static bool _vacia(Map<String, dynamic> l) =>
       lineasConTiempo(l).isEmpty && '${l['texto'] ?? ''}'.trim().isEmpty;
@@ -157,6 +245,11 @@ class LetrasCache {
       // pendiente de comparar el sonido con la canción oficial
       if ('${letra['ref'] ?? ''}'.isNotEmpty && letra['elegida'] != true) 'ref': '${letra['ref']}',
     };
+    // la copia sin conexión sigue a la buena: la elegida a mano o la puesta a tiempo por el sonido
+    if (_fijas.containsKey(clave) || _porFijar.contains(clave)) {
+      _fijas[clave] = _mem[clave]!;
+      _programarGuardadoFijas();
+    }
     while (_mem.length > tope) {
       _mem.remove(_mem.keys.first);
     }
@@ -256,6 +349,14 @@ class LetrasCache {
     _mem.remove(clave);
     _cotejadas.remove(clave);
     _antes.remove(clave);
+    final fija = _fijas.remove(clave);
+    if (fija != null) {
+      // era de una descarga: la nueva que se encuentre queda guardada en su lugar, y sin internet
+      // se sigue viendo la de antes
+      _antes[clave] = fija;
+      _porFijar.add(clave);
+      _programarGuardadoFijas();
+    }
     if (_desfases.remove(clave) != null) _guardarDesfases();
     _programarGuardado();
     cambios.avisar();

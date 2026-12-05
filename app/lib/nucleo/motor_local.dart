@@ -51,6 +51,9 @@ class MotorLocal {
 
   YoutubeExplode get cliente => _yt;
 
+  /// Tras un «confirma que no eres un bot»: la siguiente petición va con otra identidad anónima.
+  void renovarIdentidad() => _vision.olvidarVisitante();
+
   Future<StreamManifest> _manifiesto(VideoId id, {int empezarEn = 0}) async {
     Object? ultimoFallo;
     // empezarEn > 0: el enlace del primer cliente no se pudo abrir, se prueba otro

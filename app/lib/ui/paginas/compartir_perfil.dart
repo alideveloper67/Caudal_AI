@@ -9,28 +9,33 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../nucleo/perfil_social.dart';
 import '../../nucleo/social.dart';
 import '../comunes.dart';
+import '../premium/marcos.dart' show AvatarMarco;
 import '../tema.dart';
 import 'perfil_comun.dart';
+import 'perfil_social_ui.dart' show AroCaudal, BurbujaNota, colorConAnimo;
 
 /// «Compartir mi perfil»: una imagen vertical (9:16, la medida de un estado de
 /// WhatsApp o una historia) con el perfil completo: foto, nombre, títulos, frase,
-/// descripción, canción favorita, géneros, artistas, insignias y los números.
-Future<void> compartirPerfil(BuildContext context, Perfil perfil) {
+/// descripción, canción favorita, géneros, artistas, insignias y los números. Con [social], además la
+/// nota del momento, la racha, el ánimo (que tiñe la tarjeta) y el Aro Caudal.
+Future<void> compartirPerfil(BuildContext context, Perfil perfil, {PerfilSocial? social}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: C.superficie,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-    builder: (_) => _HojaCompartirPerfil(perfil: perfil),
+    builder: (_) => _HojaCompartirPerfil(perfil: perfil, social: social),
   );
 }
 
 class _HojaCompartirPerfil extends StatefulWidget {
-  const _HojaCompartirPerfil({required this.perfil});
+  const _HojaCompartirPerfil({required this.perfil, this.social});
   final Perfil perfil;
+  final PerfilSocial? social;
 
   @override
   State<_HojaCompartirPerfil> createState() => _HojaCompartirPerfilState();
@@ -110,7 +115,7 @@ class _HojaCompartirPerfilState extends State<_HojaCompartirPerfil> {
                 constraints: const BoxConstraints(maxWidth: 340),
                 child: RepaintBoundary(
                   key: _clave,
-                  child: AspectRatio(aspectRatio: 9 / 16, child: TarjetaPerfilCompartible(perfil: _p, estilo: _estilo)),
+                  child: AspectRatio(aspectRatio: 9 / 16, child: TarjetaPerfilCompartible(perfil: _p, estilo: _estilo, social: widget.social)),
                 ),
               ),
             ),
@@ -151,14 +156,22 @@ class _HojaCompartirPerfilState extends State<_HojaCompartirPerfil> {
 /// La tarjeta del perfil (9:16). Todo escala con el ancho, así la imagen sale
 /// igual de bien en cualquier pantalla.
 class TarjetaPerfilCompartible extends StatelessWidget {
-  const TarjetaPerfilCompartible({super.key, required this.perfil, this.estilo = 0});
+  const TarjetaPerfilCompartible({super.key, required this.perfil, this.estilo = 0, this.social});
   final Perfil perfil;
   final int estilo;
+
+  /// La nota, la racha, el ánimo y el aro (si se pudieron leer).
+  final PerfilSocial? social;
 
   @override
   Widget build(BuildContext context) {
     final p = perfil;
-    final color = colorDelPerfil(p.colorPerfil);
+    final ps = social;
+    final animo = ps?.animo;
+    final nota = ps?.nota;
+    final racha = ps?.racha;
+    final aro = (ps?.aro ?? false) && !AvatarMarco.tiene(p.marco);
+    final color = colorConAnimo(colorDelPerfil(p.colorPerfil), animo);
     final claro = estilo == 2;
     final tinta = claro ? const Color(0xFF14161B) : Colors.white;
     final tenue = claro ? const Color(0xFF14161B).withValues(alpha: 0.62) : Colors.white.withValues(alpha: 0.72);
@@ -187,6 +200,19 @@ class TarjetaPerfilCompartible extends StatelessWidget {
         borderRadius: BorderRadius.circular(22 * k),
         child: Stack(fit: StackFit.expand, children: [
           DecoratedBox(decoration: BoxDecoration(gradient: fondo)),
+          // dos luces difusas (el color del perfil y el del ánimo) para que la tarjeta brille
+          if (!claro) ...[
+            Positioned(
+              left: -90 * k, top: 120 * k, width: 260 * k, height: 260 * k,
+              child: DecoratedBox(decoration: BoxDecoration(shape: BoxShape.circle,
+                  gradient: RadialGradient(colors: [color.withValues(alpha: 0.45), color.withValues(alpha: 0)]))),
+            ),
+            Positioned(
+              right: -110 * k, bottom: 60 * k, width: 300 * k, height: 300 * k,
+              child: DecoratedBox(decoration: BoxDecoration(shape: BoxShape.circle,
+                  gradient: RadialGradient(colors: [(animo?.tono ?? C.violeta).withValues(alpha: 0.35), Colors.transparent]))),
+            ),
+          ],
           // la imagen de fondo del perfil, si tiene, tenue arriba
           if (p.bannerUrl.isNotEmpty && estilo != 2)
             Positioned(
@@ -211,17 +237,26 @@ class TarjetaPerfilCompartible extends StatelessWidget {
                 if (p.numero != null)
                   Text('N.º ${p.numero}', style: TextStyle(fontSize: 12 * k, fontWeight: FontWeight.w800, color: tenue)),
               ]),
-              SizedBox(height: 18 * k),
-              // foto con aro del color del perfil
-              Container(
-                padding: EdgeInsets.all(3.5 * k),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: claro ? color : color.withValues(alpha: 0.95), width: 2.5 * k),
-                  boxShadow: [BoxShadow(color: color.withValues(alpha: 0.45), blurRadius: 26 * k)],
+              SizedBox(height: (nota == null ? 18 : 8) * k),
+              // la nota del momento, como burbuja sobre la foto
+              if (nota != null)
+                Padding(
+                  padding: EdgeInsets.only(left: 70 * k),
+                  child: BurbujaNota(nota: nota, color: color, ancho: 170 * k, animar: false),
                 ),
-                child: AvatarPerfil(nombre: nombre, fotoUrl: p.fotoUrl, color: color, radio: 52 * k, marco: p.marco),
-              ),
+              // foto con aro del color del perfil (o el Aro Caudal si completó su perfil)
+              Builder(builder: (_) {
+                final foto = Container(
+                  padding: EdgeInsets.all(3.5 * k),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: aro ? null : Border.all(color: claro ? color : color.withValues(alpha: 0.95), width: 2.5 * k),
+                    boxShadow: [BoxShadow(color: color.withValues(alpha: 0.45), blurRadius: 26 * k)],
+                  ),
+                  child: AvatarPerfil(nombre: nombre, fotoUrl: p.fotoUrl, color: color, radio: 52 * k, marco: p.marco),
+                );
+                return aro ? AroCaudal(radio: 56 * k, grosor: 3 * k, animar: false, child: foto) : foto;
+              }),
               SizedBox(height: 12 * k),
               Text(nombre,
                   textAlign: TextAlign.center,
@@ -230,6 +265,16 @@ class TarjetaPerfilCompartible extends StatelessWidget {
                   style: TextStyle(fontSize: 26 * k, fontWeight: FontWeight.w900, height: 1.1, color: tinta, letterSpacing: -0.5)),
               SizedBox(height: 2 * k),
               Text('@${p.usuario}', style: TextStyle(fontSize: 14 * k, fontWeight: FontWeight.w700, color: tenue)),
+              // el ánimo y la racha
+              if (animo != null || (racha != null && racha.actual > 0)) ...[
+                SizedBox(height: 9 * k),
+                Wrap(alignment: WrapAlignment.center, spacing: 6 * k, runSpacing: 6 * k, children: [
+                  if (animo != null)
+                    _Pastilla(k: k, color: animo.tono, texto: '${animo.emoji}  ${animo.nombre}', claro: claro),
+                  if (racha != null && racha.actual > 0)
+                    _Pastilla(k: k, color: const Color(0xFFFF7A45), texto: '🔥  ${racha.texto}', claro: claro),
+                ]),
+              ],
               if (p.titulos.isNotEmpty || p.fundador || p.esArtista) ...[
                 SizedBox(height: 9 * k),
                 DistincionesPerfil(titulos: p.titulos, fundador: p.fundador, numero: p.numero, artista: p.esArtista, compacto: true),
@@ -351,6 +396,27 @@ class TarjetaPerfilCompartible extends StatelessWidget {
       );
     });
   }
+}
+
+class _Pastilla extends StatelessWidget {
+  const _Pastilla({required this.k, required this.color, required this.texto, required this.claro});
+  final double k;
+  final Color color;
+  final String texto;
+  final bool claro;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: EdgeInsets.symmetric(horizontal: 10 * k, vertical: 4 * k),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          color: color.withValues(alpha: claro ? 0.16 : 0.24),
+          border: Border.all(color: color.withValues(alpha: 0.6), width: 1 * k),
+        ),
+        child: Text(texto,
+            style: TextStyle(fontSize: 11.5 * k, fontWeight: FontWeight.w800,
+                color: claro ? Color.lerp(color, Colors.black, 0.55) : Color.lerp(color, Colors.white, 0.6))),
+      );
 }
 
 class _Numero extends StatelessWidget {

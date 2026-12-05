@@ -5,6 +5,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../nucleo/ahorro.dart';
 import '../../nucleo/coleccion.dart';
 import '../../nucleo/espectro.dart';
 import '../../nucleo/premium_letras.dart';
@@ -143,8 +144,8 @@ class _VisualizadorPaginaState extends State<VisualizadorPagina> with SingleTick
   }
 
   void _paso(Duration t) {
-    // ~30 cuadros por segundo: de sobra, y la mitad de gasto
-    if (t - _antes < const Duration(milliseconds: 30)) return;
+    // ~30 cuadros por segundo: de sobra, y la mitad de gasto (con el ahorro de batería, ~15)
+    if (t - _antes < (Ahorro.i.activo ? const Duration(milliseconds: 64) : const Duration(milliseconds: 30))) return;
     final dt = (t - _antes).inMicroseconds / 1e6;
     _antes = t;
     final r = _r;

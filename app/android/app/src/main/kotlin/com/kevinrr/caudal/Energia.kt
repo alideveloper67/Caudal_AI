@@ -2,8 +2,10 @@ package com.kevinrr.caudal
 
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -110,6 +112,43 @@ object Energia {
         abrirAjusteBateria(contexto)
     }
 
+    /**
+     * La batería, para el «Ahorro» automático (nucleo/ahorro.dart): nivel (0..100, -1 si no se sabe),
+     * si está cargando y si el ahorro de energía del sistema está puesto. El aviso fijo
+     * ACTION_BATTERY_CHANGED se lee sin registrar ningún receptor.
+     */
+    private fun bateria(contexto: Context): Map<String, Any> {
+        var nivel = -1
+        var cargando = false
+        var ahorro = false
+        try {
+            val bm = contexto.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            nivel = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        } catch (_: Exception) {
+        }
+        try {
+            val fijo: Intent? = contexto.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (fijo != null) {
+                val estado = fijo.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                cargando = estado == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    estado == BatteryManager.BATTERY_STATUS_FULL
+                if (nivel !in 0..100) {
+                    val n = fijo.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val escala = fijo.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                    if (n >= 0 && escala > 0) nivel = n * 100 / escala
+                }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val pm = contexto.getSystemService(Context.POWER_SERVICE) as PowerManager
+            ahorro = pm.isPowerSaveMode
+        } catch (_: Exception) {
+        }
+        if (nivel !in 0..100) nivel = -1
+        return mapOf("nivel" to nivel, "cargando" to cargando, "ahorro" to ahorro)
+    }
+
     /** El fabricante, para dar los pasos de su menú (Samsung tiene además «Apps en suspensión»). */
     private fun fabricante(): String = (Build.MANUFACTURER ?: "").lowercase()
 
@@ -127,6 +166,7 @@ object Energia {
                     resultado.success(null)
                 }
                 "fabricante" -> resultado.success(fabricante())
+                "bateria" -> resultado.success(bateria(app))
                 "abrirAjusteBateria" -> {
                     abrirAjusteBateria(app)
                     resultado.success(null)

@@ -10,6 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../nucleo/ahorro.dart';
 import '../../nucleo/ajustes.dart';
 import '../../nucleo/catalogo.dart';
 import '../../nucleo/calidad_sonido.dart';
@@ -264,7 +265,8 @@ class _ReproductorPaginaState extends State<ReproductorPagina> with SingleTicker
   /// El escenario elegido para el fondo del reproductor. Solo con beneficios (si no, null: fondo normal).
   EscenarioDef? _escenarioDelReproductor(Ajustes a) {
     final clave = a.texto('escenario_reproductor');
-    if (clave.isEmpty || !Premium.i.activo) return null;
+    // con el ahorro de batería (nucleo/ahorro.dart) el fondo animado se queda en el normal
+    if (clave.isEmpty || !Premium.i.activo || Ahorro.i.activo) return null;
     return escenarioPorClave(clave);
   }
 

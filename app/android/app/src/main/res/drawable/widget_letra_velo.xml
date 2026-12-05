@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Velo del widget grande de la letra: oscurece la caratula difuminada para que el texto blanco
+     se lea con cualquier portada (mas oscuro abajo, donde va el verso) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:startColor="#80101014"
+        android:centerColor="#A6101014"
+        android:endColor="#D9101014"/>
+    <corners android:radius="20dp"/>
+</shape>

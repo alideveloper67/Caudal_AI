@@ -5,6 +5,7 @@ import '../../nucleo/sonoridad.dart';
 import '../plataforma.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import 'audifonos_pagina.dart';
 import 'eq_avanzado_pagina.dart';
 
 const bandasHz = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
@@ -338,6 +339,7 @@ class _HojaSonidoState extends State<_HojaSonido> {
               ),
               const SizedBox(height: 4),
               const BotonEqAvanzado(),
+              const BotonAudifonos(),
               const Divider(height: 30),
               // ---- velocidad
               Row(children: [

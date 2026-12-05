@@ -81,6 +81,11 @@ class Ajustes extends ChangeNotifier {
     // con wifi, baja sola tus me gusta y lo mas escuchado (ver DescargaInteligente)
     'descarga_inteligente': false,
     'descarga_inteligente_gb': 5, // tope de espacio, en GB
+    // con wifi, deja listas en el teléfono las próximas 3 de la cola (nucleo/cache_previa.dart); tope en MB
+    'cache_previa': true,
+    'cache_previa_mb': 300,
+    // «Ahorro» de batería y datos (nucleo/ahorro.dart): automatico | siempre | nunca
+    'ahorro': 'automatico',
     // fundido que recorta los silencios del final y del inicio
     'transicion_dj': true,
     // «Mezcla DJ»: enlaza las canciones como un DJ (la siguiente entra antes del

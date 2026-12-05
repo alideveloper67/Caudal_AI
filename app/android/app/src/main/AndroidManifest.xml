@@ -124,7 +124,32 @@
                 android:resource="@xml/caudal_widget_info"/>
         </receiver>
 
-        <!-- modo coche: aviso al conectar el Bluetooth del coche con Caudal cerrado -->
+        <!-- widget grande: la letra en vivo sobre la caratula difuminada (CaudalWidgetLetra.kt) -->
+        <receiver
+            android:name=".CaudalWidgetLetra"
+            android:label="@string/widget_letra_nombre"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/caudal_widget_letra_info"/>
+        </receiver>
+
+        <!-- atajo «Caudal» en los Ajustes rapidos: play/pausa y el titulo (CaudalTile.kt) -->
+        <service
+            android:name=".CaudalTile"
+            android:label="@string/atajo_rapido_nombre"
+            android:icon="@drawable/ic_notificacion"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
+
+        <!-- modo coche y «Al conectar el Bluetooth»: aviso del coche o seguir con lo ultimo con Caudal cerrado -->
         <receiver
             android:name=".CocheReceptor"
             android:exported="true"

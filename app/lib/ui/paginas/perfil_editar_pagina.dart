@@ -19,6 +19,8 @@ import '../tema.dart';
 import 'donar.dart';
 import 'gif_buscador.dart';
 import 'perfil_comun.dart';
+import '../../nucleo/perfil_social.dart';
+import 'perfil_social_ui.dart' show AjustesPerfilSocial;
 
 /// Editar el perfil propio. Se cierra con `true` si se guardó algo.
 class PerfilEditarPagina extends StatefulWidget {
@@ -428,6 +430,11 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
           texto: 'Enseña tus artistas del mes y tus insignias en tu perfil.',
           valor: p.mostrarTop,
           alCambiar: (v) => setState(() => _p = p.copiar(mostrarTop: v)),
+        ),
+        // visitas, mural y presentaciones: se guardan al momento (supabase/perfil_social.sql)
+        AjustesPerfilSocial(
+          api: _social == null ? null : PerfilSocialApi.de(_social!.sesion),
+          usuario: Caudal.leer(context).cuenta.usuario,
         ),
       ],
     );

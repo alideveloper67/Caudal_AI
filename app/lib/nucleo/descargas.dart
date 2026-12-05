@@ -13,6 +13,7 @@ import 'capturador_oculto.dart';
 import 'extractores.dart';
 import 'formato.dart';
 import 'modelos.dart';
+import 'bloqueo_youtube.dart';
 import 'motor_local.dart';
 import 'plataforma.dart';
 import 'red.dart';
@@ -355,17 +356,34 @@ class GestorDescargas extends ChangeNotifier {
     final carpeta = await GestorDescargas.carpetaDeGuardado(
         d.esAudio, ajustes.guardarEnPublico);
 
+    Future<String> bajar() => _local.descargar(
+          url: d.url,
+          tipo: d.tipo,
+          calidad: d.calidad,
+          formatoAudio: d.formatoAudio,
+          carpeta: carpeta,
+          reforzarAudio: d.esAudio && ajustes.modoMusica,
+          cancelado: () => d.estado == EstadoDescarga.cancelada || d.pausada,
+          alProgresar: _avisarDelAvance(d),
+        );
+
     try {
-      final archivo = await _local.descargar(
-        url: d.url,
-        tipo: d.tipo,
-        calidad: d.calidad,
-        formatoAudio: d.formatoAudio,
-        carpeta: carpeta,
-        reforzarAudio: d.esAudio && ajustes.modoMusica,
-        cancelado: () => d.estado == EstadoDescarga.cancelada || d.pausada,
-        alProgresar: _avisarDelAvance(d),
-      );
+      String archivo;
+      try {
+        archivo = await bajar();
+      } catch (e) {
+        // YouTube frenó la conexión («confirma que no eres un bot»): un respiro y otra vez con
+        // una identidad anónima nueva, sin pedir ninguna cuenta
+        if (bloqueoDeYoutube(e) != BloqueoYoutube.bot ||
+            d.estado == EstadoDescarga.cancelada || d.pausada) {
+          rethrow;
+        }
+        d.detalle = 'Reintentando';
+        notifyListeners();
+        _local.renovarIdentidad();
+        await Future<void>.delayed(const Duration(seconds: 3));
+        archivo = await bajar();
+      }
 
       final tamano = await File(archivo).length();
       d.archivo = archivo;
@@ -402,9 +420,17 @@ class GestorDescargas extends ChangeNotifier {
     final texto = e.toString();
     final bajo = texto.toLowerCase();
 
-    if (bajo.contains('age') || bajo.contains('sign in') || bajo.contains('login')) {
-      return 'Ese video tiene restriccion de edad y YouTube pide iniciar '
-          'sesion para verlo. Prueba con otra version del mismo video.';
+    // antes bastaba con que dijera «age» (page, message, image...) para culpar a una cuenta:
+    // Caudal no pide cuenta de YouTube, ni para escuchar ni para descargar
+    switch (bloqueoDeYoutube(e)) {
+      case BloqueoYoutube.edad:
+        return 'YouTube no deja bajar ese videoclip por aqui. Busca la cancion en Caudal y '
+            'descarga la version de audio: esa si se puede.';
+      case BloqueoYoutube.bot:
+        return 'YouTube esta frenando tu conexion un momento (Caudal ya lo reintento). '
+            'Vuelve a darle en unos minutos.';
+      case null:
+        break;
     }
     if (bajo.contains('unavailable') || bajo.contains('not available')) {
       return 'Ese video ya no esta disponible en YouTube.';

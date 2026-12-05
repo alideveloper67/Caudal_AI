@@ -26,6 +26,7 @@ import 'estudio_pagina.dart';
 import 'juntos_pagina.dart';
 import 'me_gusta_externos_pagina.dart';
 import 'mensajes_pagina.dart';
+import 'notas_fila.dart';
 import 'resumen.dart';
 
 const espacioInferior = 84.0;
@@ -237,6 +238,8 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
               SliverToBoxAdapter(child: _Cabecera(saludo: nombre.isEmpty ? _saludo() : '${_saludo()}, $nombre',
                   inicial: s.cuenta.inicial, filtro: _filtro, alFiltrar: (f) => setState(() => _filtro = f), animos: _animos)),
               const SliverToBoxAdapter(child: CumpleInicio()),
+              // notas de mis amigos y el aviso semanal de mi perfil (no ocupa lugar si no hay nada)
+              const SliverToBoxAdapter(child: PerfilSocialInicio()),
               if (!_localListo && verAtajos)
                 const SliverToBoxAdapter(child: Esqueleto(forma: FormaEsqueleto.atajos))
               else if (verAtajos && _rejilla.length > 2)

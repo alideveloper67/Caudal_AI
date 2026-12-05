@@ -10,6 +10,8 @@ import '../premium/marcos.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'mensajes_pagina.dart';
+import '../../nucleo/perfil_social.dart';
+import 'notas_fila.dart';
 import 'perfil_comun.dart';
 
 /// Lo que saben las pantallas de amigos: amigos, solicitudes recibidas,
@@ -409,6 +411,13 @@ class _AmigosVistaState extends State<AmigosVista> {
           child: ListView(
             padding: const EdgeInsets.only(bottom: 120),
             children: [
+              // las notas de mis amigos (la mía primero), como burbujas sobre su foto
+              if (ctl.social != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: Esp.s),
+                  child: FilaNotas(api: PerfilSocialApi.de(ctl.social!.sesion), mostrarVacia: true,
+                      miNombre: Caudal.leer(context).cuenta.usuario),
+                ),
               _buscador(),
               if (ctl.enviadas.isNotEmpty) ...[
                 _titulo('Solicitudes enviadas'),

@@ -12,6 +12,11 @@ class ReproductorFalso extends ChangeNotifier implements ControlJuntos {
   int _desde = 0;
   int cargas = 0;
   int saltos = 0;
+  int tocadas = 0;
+  int siguientes = 0;
+  int anteriores = 0;
+  final List<Json> cola = []; // lo que sigue en el anfitrion
+  final List<Json> sonaron = [];
 
   int get _ahora => DateTime.now().millisecondsSinceEpoch;
 
@@ -55,7 +60,29 @@ class ReproductorFalso extends ChangeNotifier implements ControlJuntos {
     notifyListeners();
   }
 
-  /// Lo que haria el usuario del anfitrion.
+  @override
+  Future<void> tocarAhora(Json p) async {
+    tocadas++;
+    if (pista != null) sonaron.add(pista!);
+    poner(Json.of(p), Duration.zero);
+  }
+
+  @override
+  Future<void> siguiente() async {
+    siguientes++;
+    if (cola.isEmpty) return;
+    if (pista != null) sonaron.add(pista!);
+    poner(cola.removeAt(0), Duration.zero);
+  }
+
+  @override
+  Future<void> anterior() async {
+    anteriores++;
+    if (sonaron.isEmpty) return buscar(Duration.zero);
+    poner(sonaron.removeLast(), Duration.zero);
+  }
+
+  /// Lo que haria el usuario (de cualquiera).
   void poner(Json p, Duration en) {
     pista = p;
     _base = en.inMilliseconds;

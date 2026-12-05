@@ -19,6 +19,10 @@ import '../premium/nombre_color.dart';
 import '../premium/portada_perfil_ui.dart';
 import '../../nucleo/logros_vigia.dart';
 import '../logros_vitrina.dart';
+import '../../nucleo/cumpleanos.dart';
+import '../../nucleo/perfil_social.dart';
+import 'perfil_mural.dart';
+import 'perfil_social_ui.dart';
 
 /// El perfil de una persona. Sin [usuario] abre el perfil propio (con el
 /// botón para editarlo); con un usuario, el de esa persona (con amistad,
@@ -43,13 +47,145 @@ class _PerfilPaginaState extends State<PerfilPagina> {
   Social? _social;
   Object _marcaFoto = DateTime.now().millisecondsSinceEpoch;
 
+  // lo social para todos (supabase/perfil_social.sql): nota, presentación, racha, vitrina, ánimo...
+  PerfilSocialApi? _api;
+  PerfilSocial? _ps;
+  ActividadPerfil? _actividad;
+  bool _visitaAnotada = false;
+  final _recargarMural = ValueNotifier<int>(0);
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _social = socialDe(context);
+      final sesion = _social?.sesion;
+      _api = sesion == null ? null : PerfilSocialApi.de(sesion);
       _cargar();
     });
+  }
+
+  @override
+  void dispose() {
+    _recargarMural.dispose();
+    super.dispose();
+  }
+
+  /// Pide lo social del perfil. En el mío, además, la actividad de la semana; en el de otra persona,
+  /// anota la visita (una sola vez por apertura; el servidor no cuenta repetidas en 6 horas).
+  Future<void> _cargarSocial(Perfil p) async {
+    final api = _api;
+    if (api == null || (p.privado && !p.esMio)) return;
+    try {
+      if (p.esMio) await api.revisarCompleto();
+      final r = await Future.wait<Object?>([
+        api.de(p.usuario),
+        if (p.esMio) api.actividad(dias: 7),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _ps = r[0] as PerfilSocial?;
+        if (p.esMio) _actividad = r[1] as ActividadPerfil?;
+      });
+    } catch (_) {
+      // sin red: el perfil se ve como siempre
+    }
+    if (!p.esMio && !_visitaAnotada) {
+      _visitaAnotada = true;
+      await api.registrarVisita(p.usuario);
+    }
+  }
+
+  void _guardado(PerfilSocial? nuevo) {
+    if (nuevo != null && mounted) setState(() => _ps = nuevo);
+  }
+
+  Future<void> _conApi(Future<void> Function(PerfilSocialApi api) accion) async {
+    final api = _api;
+    if (api == null) {
+      _aviso(textoSinConexion(context));
+      return;
+    }
+    try {
+      await accion(api);
+    } catch (e) {
+      if (mounted) _aviso(Social.error(e));
+    }
+  }
+
+  Future<void> _tocarNota() async {
+    final p = _perfil;
+    final api = _api;
+    final ps = _ps;
+    if (p == null || api == null) return;
+    final n = ps?.nota;
+    if (n == null) {
+      if (!p.esMio) return;
+      final nueva = await publicarNota(context, api, perfilPublico: p.publico);
+      if (nueva != null && mounted) {
+        _aviso('Tu nota ya está arriba de tu foto durante 24 horas.');
+        _cargarSocial(p);
+      }
+      return;
+    }
+    // la escucha se anota al darle a «Escuchar» dentro de la hoja
+    await verNota(context, api, n,
+        usuario: p.usuario,
+        nombre: p.visible,
+        puedeReaccionar: p.relacion == Relacion.amigo,
+        perfilPublico: p.publico, alCambiar: (nueva) {
+      if (!mounted) return;
+      setState(() => _ps = _ps?.copiar(nota: nueva));
+      if (p.esMio) _cargarSocial(p);
+    });
+  }
+
+  Future<void> _editarAnimo() async {
+    final r = await elegirAnimo(context, _ps?.animo);
+    if (r == null) return;
+    await _conApi((api) async => _guardado(await api.guardarAnimo(r.animo)));
+  }
+
+  Future<void> _editarPresentacion() async {
+    final r = await elegirPresentacion(context, _ps?.presentacion);
+    if (r == null) return;
+    await _conApi((api) async => _guardado(await api.guardarPresentacion(r.presentacion)));
+  }
+
+  Future<void> _editarVitrina() async {
+    final p = _perfil;
+    final social = _social;
+    if (p == null) return;
+    final listas = social == null ? const <ListaPerfil>[] : await social.listasDePerfil(p.usuario);
+    if (!mounted) return;
+    final v = await elegirVitrina(context, _ps?.vitrina ?? const [], listas);
+    if (v == null) return;
+    await _conApi((api) async => _guardado(await api.guardarVitrina(v)));
+  }
+
+  Future<void> _alPaso(String paso) async {
+    switch (paso) {
+      case 'foto' || 'descripcion':
+        return _editar();
+      case 'nota':
+        return _tocarNota();
+      case 'vitrina':
+        return _editarVitrina();
+      case 'presentacion':
+        return _editarPresentacion();
+      case 'animo':
+        return _editarAnimo();
+    }
+  }
+
+  Future<void> _dedicarCumple() async {
+    final p = _perfil;
+    final api = _api;
+    if (p == null || api == null) return;
+    if (await dedicarEnMural(context, api, usuario: p.usuario, nombre: p.visible, cumple: true) && mounted) {
+      _aviso('Tu canción de cumpleaños quedó en el mural de ${p.visible}. 🎉');
+      _recargarMural.value++;
+    }
   }
 
   String get _usuario => widget.usuario ?? Caudal.leer(context).cuenta.usuario;
@@ -73,6 +209,7 @@ class _PerfilPaginaState extends State<PerfilPagina> {
         _error = null;
         _cargando = false;
       });
+      if (p != null) _cargarSocial(p);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -224,7 +361,7 @@ class _PerfilPaginaState extends State<PerfilPagina> {
             IconButton(
               tooltip: 'Compartir perfil',
               icon: const Icon(Icons.ios_share_rounded),
-              onPressed: () => compartirPerfil(context, p),
+              onPressed: () => compartirPerfil(context, p, social: _ps),
             ),
           if (p != null && !propio)
             PopupMenuButton<String>(
@@ -265,15 +402,44 @@ class _PerfilPaginaState extends State<PerfilPagina> {
   }
 
   Widget _contenido(Perfil p, bool propio) {
-    final color = colorDelPerfil(p.colorPerfil);
+    final ps = p.privado && !p.esMio ? null : _ps;
+    // el ánimo tiñe suavemente el perfil
+    final color = colorConAnimo(colorDelPerfil(p.colorPerfil), ps?.animo);
     final s = Caudal.of(context);
+    final cumple = (ps?.cumpleHoy ?? false) || Cumpleanos.i.esDe(p.id);
     final secciones = <Widget>[
       _Cabecera(
         perfil: p,
         color: color,
         marca: _marcaFoto,
         acciones: _acciones(p, propio),
+        social: ps,
+        cumple: cumple,
+        alNota: ps == null ? null : _tocarNota,
+        alAnimo: propio && ps != null ? _editarAnimo : null,
       ),
+      if (ps != null) ...[
+        FranjaPresentacion(
+          key: ValueKey('presentacion_${p.usuario}_${ps.presentacion?.cancion.videoId ?? ''}'),
+          presentacion: ps.presentacion,
+          usuario: p.usuario,
+          color: color,
+          api: _api,
+          propia: propio,
+          alEditar: propio ? _editarPresentacion : null,
+        ),
+        if (propio && ps.pasos != null)
+          ProgresoPerfil(
+            pasos: ps.pasos!,
+            completo: ps.completo,
+            alPaso: _alPaso,
+            usandoAro: ps.usarAroCompleto,
+            alCambiarAro: (v) => _conApi((api) async => _guardado(await api.guardar({'usar_aro_completo': v}))),
+          ),
+        if (propio && _actividad != null)
+          TarjetaVisitas(actividad: _actividad!, color: color, alPulsar: () => verVisitas(context, _actividad!)),
+        if (!propio && cumple && ps.puedoEscribirMural) BotonCumple(nombre: p.visible, alPulsar: _dedicarCumple),
+      ],
       // portada de donadores: la ve la propia persona y sus amigos (si no hay nada, no ocupa lugar)
       if (!p.privado || p.esMio)
         PortadaDePerfil(
@@ -288,6 +454,15 @@ class _PerfilPaginaState extends State<PerfilPagina> {
           logros: propio ? VigiaLogros.vigente?.logros : null,
           alCambiarVitrina: propio ? VigiaLogros.vigente?.pronto : null,
         ),
+        // y la vitrina musical: hasta 3 listas o canciones fijas
+        if (ps != null)
+          VitrinaMusical(
+            piezas: ps.vitrina,
+            color: color,
+            propia: propio,
+            alEditar: propio ? _editarVitrina : null,
+            alAbrir: (x) => abrirPiezaVitrina(context, x, propia: propio, social: _social),
+          ),
         if (!propio && p.afinidad != null) _Afinidad(valor: p.afinidad!, nombre: p.visible, color: color),
         if (propio && !p.publico)
           _AvisoPropio(
@@ -306,6 +481,22 @@ class _PerfilPaginaState extends State<PerfilPagina> {
           _AvisoPropio(
             icono: Icons.visibility_off_outlined,
             texto: 'Tus estadísticas están ocultas para los demás. Solo tú ves esta parte.',
+          ),
+        if (ps != null)
+          SeccionMural(
+            key: ValueKey('mural_${p.usuario}'),
+            usuario: p.usuario,
+            nombre: p.visible,
+            propio: propio,
+            color: color,
+            api: _api,
+            recargar: _recargarMural,
+            alCambiarAbierto: propio
+                ? (abierto) => _conApi((api) async {
+                      _guardado(await api.guardar({'mural_abierto': abierto}));
+                      if (mounted) _aviso(abierto ? 'Tu mural está abierto.' : 'Cerraste tu mural.');
+                    })
+                : null,
           ),
         SeccionListasPerfil(usuario: p.usuario, propio: propio, social: _social),
         _Seccion(
@@ -346,13 +537,33 @@ class _PerfilPaginaState extends State<PerfilPagina> {
       ],
       const SizedBox(height: 120),
     ];
-    return ListView(
+    final lista = ListView(
       padding: EdgeInsets.zero,
       physics: const AlwaysScrollableScrollPhysics(),
       children: [
         for (final (i, w) in secciones.indexed) Entrada(indice: i, child: w),
       ],
     );
+    final animo = ps?.animo;
+    if (animo == null) return lista;
+    // un resplandor suave del color del ánimo detrás de todo
+    return Stack(children: [
+      Positioned.fill(
+        child: IgnorePointer(
+          child: AnimatedContainer(
+            duration: Mov.color,
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(0, -0.35),
+                radius: 1.1,
+                colors: [animo.tono.withValues(alpha: 0.16), Colors.transparent],
+              ),
+            ),
+          ),
+        ),
+      ),
+      lista,
+    ]);
   }
 
   Widget _acciones(Perfil p, bool propio) {
@@ -385,11 +596,18 @@ class _PerfilPaginaState extends State<PerfilPagina> {
 // ============================================================ piezas
 
 class _Cabecera extends StatelessWidget {
-  const _Cabecera({required this.perfil, required this.color, required this.acciones, this.marca});
+  const _Cabecera({required this.perfil, required this.color, required this.acciones, this.marca, this.social,
+      this.cumple = false, this.alNota, this.alAnimo});
   final Perfil perfil;
   final Color color;
   final Widget acciones;
   final Object? marca;
+
+  /// Lo social para todos (nota, ánimo, racha, aro). Nulo mientras carga o si no se puede ver.
+  final PerfilSocial? social;
+  final bool cumple;
+  final VoidCallback? alNota;
+  final VoidCallback? alAnimo;
 
   @override
   Widget build(BuildContext context) {
@@ -401,6 +619,8 @@ class _Cabecera extends StatelessWidget {
       // imagen de fondo a todo el ancho; el avatar se solapa con su borde
       Stack(clipBehavior: Clip.none, alignment: Alignment.bottomCenter, children: [
         FondoBanner(color: color, bannerUrl: p.bannerUrl, marca: marca, alto: alto),
+        // el día de su cumpleaños: confeti y globos
+        if (cumple) const Positioned.fill(child: FiestaCumple()),
         Positioned(
           bottom: -52,
           child: Hero(
@@ -410,23 +630,39 @@ class _Cabecera extends StatelessWidget {
               builder: (context, _) {
                 // lo mío sale del teléfono (se ve al instante al personalizar); lo de otros, del servidor
                 final marco = p.esMio ? Premium.i.marcoEfectivo : p.marco;
-                return Container(
+                // el Aro Caudal (perfil completo) solo cuando no lleva un marco de donador
+                final aro = (social?.aro ?? false) && !AvatarMarco.tiene(marco);
+                final foto = Container(
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: C.fondo,
-                    // con marco de donador el aro lo pone el marco
-                    border: AvatarMarco.tiene(marco) ? null : Border.all(color: color.withValues(alpha: 0.95), width: 2.5),
+                    // con marco de donador (o con el Aro Caudal) el aro lo pone el marco
+                    border: AvatarMarco.tiene(marco) || aro ? null : Border.all(color: color.withValues(alpha: 0.95), width: 2.5),
                     boxShadow: [BoxShadow(color: color.withValues(alpha: 0.4), blurRadius: 26, spreadRadius: 1)],
                   ),
                   child: AvatarPerfil(
                       nombre: p.visible, fotoUrl: p.fotoUrl, color: color, radio: 54, marca: marca,
                       marco: marco, animar: true, userId: p.id),
                 );
+                return aro ? AroCaudal(radio: 58, child: foto) : foto;
               },
             ),
           ),
         ),
+        // la nota: una burbuja sobre la foto (en el mío, sin nota, la invitación a publicar una)
+        if (social != null && (social!.nota != null || p.esMio))
+          Positioned(
+            bottom: 70,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 86),
+                child: BurbujaNota(nota: social!.nota, invitar: p.esMio, alPulsar: alNota, color: color, ancho: 150),
+              ),
+            ),
+          ),
       ]),
       // panel de cristal con los datos
       Padding(
@@ -463,6 +699,15 @@ class _Cabecera extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text('@${p.usuario}', style: estiloSecundario),
+                // ánimo y racha
+                if (social != null &&
+                    (social!.animo != null || alAnimo != null || (social!.racha != null && (social!.racha!.actual > 0 || p.esMio)))) ...[
+                  const SizedBox(height: 10),
+                  Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 8, children: [
+                    ChipAnimo(animo: social!.animo, propio: alAnimo != null, alPulsar: alAnimo),
+                    if (social!.racha != null && (social!.racha!.actual > 0 || p.esMio)) LlamaRacha(racha: social!.racha!),
+                  ]),
+                ],
                 if (p.titulos.isNotEmpty || p.fundador || p.esArtista) ...[
                   const SizedBox(height: 10),
                   DistincionesPerfil(titulos: p.titulos, fundador: p.fundador, numero: p.numero, artista: p.esArtista),

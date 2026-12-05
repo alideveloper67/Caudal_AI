@@ -62,7 +62,8 @@ Todos los tiempos son **int en ms Unix**; posiciones **int en ms**.
 
 | evento | lo manda | payload |
 |---|---|---|
-| `estado` | anfitrión | `{"de":str miId, "rango":int (entro del anfitrión), "seq":int creciente, "pista":obj\|null, "pos":int ms, "sonando":bool, "t":int ms reloj del anfitrión al mandar}` |
+| `estado` | anfitrión | `{"de":str miId, "rango":int (entro del anfitrión), "seq":int creciente, "pista":obj\|null, "pos":int ms, "sonando":bool, "t":int ms reloj del anfitrión al mandar, "todos":bool, "por":obj\|null, "ult":obj\|null}` (los tres últimos son nuevos: ver §7) |
+| `pedir` | cualquiera que no sea el anfitrión | `{"de":str, "a":str miId del anfitrión, "accion":str, "pista"?:obj, "pos"?:int ms, "nombre":str, "n":str id único, "desde":str}` (ver §7) |
 | `hola` | quien entra (o reconecta) | `{"de":str}` → el anfitrión responde con `estado` en ~150 ms |
 | `ping` | invitado | `{"de":str, "a":str miId del anfitrión, "t0":int reloj del invitado}` |
 | `pong` | solo el anfitrión, si `a == su miId` | `{"para":str (el de del ping), "t0":int (copiado), "th":int reloj del anfitrión}` |
@@ -92,7 +93,8 @@ aparta más de 1,5 s de la que anunció (= hizo un salto), al recibir `hola`, y 
   2. ajusta pausa/reproducción a `sonando`;
   3. si |posición local − esperada| > **1500 ms** y pasaron > 2 s del último salto → salta a
      `esperada + 150 ms` (o `esperada` si está en pausa). No corrige mientras carga.
-- Los invitados no mandan su estado: si tocan pausa, el siguiente `estado` los vuelve a alinear.
+- Los invitados no mandan su estado. Lo que tocan en su reproductor se le pide al anfitrión con
+  `pedir` (§7); si no se puede, el siguiente `estado` los vuelve a alinear.
 
 ## 6. Anfitrión
 
@@ -105,3 +107,64 @@ aparta más de 1,5 s de la que anunció (= hizo un salto), al recibir `hola`, y 
 - `ceder`: todos pasan a `anfitrionId = a`; si soy `a`, empiezo a mandar `estado`.
 - Dos anfitriones a la vez (tras un corte): al recibir un `estado` ajeno siendo anfitrión, gana el de
   menor (`rango`, `de`). El que pierde pasa a invitado; el que gana reenvía su `estado`.
+
+## 7. Cambiar la canción entre todos (`pedir`)
+
+Cualquiera de la sala puede elegir otra canción, pasar a la siguiente o a la anterior, pausar,
+seguir o saltar a un punto. Sigue habiendo **una sola fuente de verdad**: el invitado se lo pide al
+anfitrión, el anfitrión lo hace en su reproductor y su `estado` normal lo lleva a todos (la
+sincronía de §5 no cambia). Referencia: `SalaJuntos.cambiar` en `juntos.dart` / `juntos.py`.
+
+### Evento `pedir` (invitado → anfitrión)
+
+```json
+{"de":"<miId>", "a":"<miId del anfitrión>", "accion":"pista", "nombre":"Beto", "n":"<miId>-7",
+ "desde":"v:dQw4w9WgXcQ", "pista":{"video_id":"kJQP7kiw5Fk","titulo":"Otra","artista":"Luis","duracion":280}}
+```
+
+- `accion`: `pista` (lleva `pista`, con `video_id` obligatorio: un archivo del aparato de quien pide
+  no le sirve a nadie), `siguiente`, `anterior`, `pausa`, `seguir`, `ir` (lleva `pos`, int ms ≥ 0).
+- `n`: id único del pedido (`<miId>-<contador>`). `desde`: `clavePista` de la canción de la sala
+  cuando se pidió (`v:<video_id>`, `c:<clave>` o `t:<titulo>|<artista>`). `nombre`: máx. 40 caracteres.
+
+**El anfitrión** (solo él; los demás lo ignoran) descarta el pedido si: no es válido; `a` no está
+vacío y no es su `miId`; tiene «Solo yo» (`todos:false`); ya vio ese `n`; esa persona (`de`) ya hizo
+un cambio hace menos de **1,8 s**; o la acción no es `pista` y `desde` no coincide con lo que suena
+ahora (llegó tarde: p. ej. la canción acabó a la vez). Si lo admite:
+1. guarda `ult = {"n", "de", "nombre", "accion", "titulo"? (si es pista), "pos"? (si es ir)}`;
+2. lo hace en su reproductor (`pista` suena ya y su cola sigue detrás);
+3. manda `estado` **siempre**, aunque no cambie nada, para que quien pidió sepa que llegó.
+
+**El invitado**: no manda más de un cambio cada **2 s**. Si en **4 s** no llega un `estado` cuyo
+`ult.n` sea el suyo, avisa con un texto amable y vuelve a lo de la sala:
+- el último `estado` no trae `todos` → el anfitrión tiene una versión vieja (no entiende `pedir`);
+- `todos:false` → «Solo yo»;
+- si no → no llegó, que lo intente otra vez.
+
+Si entretanto la sala pasa a otra canción (`clavePista(estado.pista) != desde`), el pedido deja de
+contar sin avisar (salvo `pista`, que cuenta como hecho si suena justo la pedida).
+
+### Campos nuevos de `estado` (las versiones viejas los ignoran)
+
+- `todos`: bool. Ajuste del anfitrión «Todos pueden cambiar la canción» (true, por defecto) o
+  «Solo yo» (false). Al pasar a ser anfitrión (elección o `ceder`) se hereda del último `estado`.
+- `por`: `{"de":str, "nombre":str}|null`, quién puso la canción que suena (la pantalla dice
+  «Puesta por Ana» / «La pusiste tú»). Cuando cambia la pista: si llegó por un `pedir` `pista` es
+  quien la pidió; si no (el anfitrión la puso, o `siguiente`/`anterior` de su cola), el anfitrión.
+- `ult`: el último pedido aplicado (formato de arriba) o `null`. Cada aparato guarda los `n` ya
+  vistos: si es nuevo y no es suyo, enseña un aviso breve («Beto puso «Otra».», «Ana pausó la
+  música.», «Ana movió la canción a 1:23.»). El primer `estado` que se recibe al entrar no avisa.
+
+### Lo que toca el invitado en su propio reproductor
+
+Antes, el siguiente `estado` lo deshacía. Ahora el invitado lo nota y lo pide (mientras espera la
+respuesta, máx. 4 s, no se le corrige):
+- otra canción distinta de la de la sala → `pista` (si viene de la radio automática, marcada
+  `_auto`, justo después de la de la sala, es que tocó «siguiente» → `siguiente`);
+- pasa de sonar a pausa (sin estar cargando) y la sala suena → `pausa`; al revés → `seguir`;
+- la posición salta (más de 3 s por delante de lo que debía avanzar, o más de 2 s hacia atrás)
+  → `ir`. Un corte de red solo frena la canción, así que no cuenta como salto.
+
+No cuentan: lo que hace la propia sala para seguir al anfitrión (y 1,5 s después), lo que pasa
+mientras carga, y los últimos 4 s de la canción (acabar sola no es un cambio). Si no se puede pedir
+(«Solo yo», archivo propio, menos de 2 s desde el anterior) se avisa y se vuelve a lo de la sala.

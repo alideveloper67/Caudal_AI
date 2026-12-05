@@ -45,45 +45,53 @@ class CaudalWidget : AppWidgetProvider() {
         }
     }
 
-    private fun tocar(context: Context, metodo: String, tecla: Int) {
-        val canal = Puente.canal
-        if (Puente.vivo(context) && canal != null) {
-            Handler(Looper.getMainLooper()).post { canal.invokeMethod(metodo, null) }
-            return
-        }
-        if (Puente.vivo(context)) {
-            // motor sin actividad (p. ej. lo arranco Android Auto): tecla multimedia
-            mandarTecla(context, tecla)
-            return
-        }
-        // la app no esta corriendo: abrirla y dejar el widget en reposo
-        Puente.marcarDormido(context)
-        try {
-            context.startActivity(abrirApp(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) {
-        }
-        refrescar(context)
-    }
-
-    private fun mandarTecla(context: Context, tecla: Int) {
-        val receptor = ComponentName(context.packageName, "com.ryanheise.audioservice.MediaButtonReceiver")
-        for (accion in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-            context.sendBroadcast(
-                Intent(Intent.ACTION_MEDIA_BUTTON)
-                    .setComponent(receptor)
-                    .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(accion, tecla))
-            )
-        }
-    }
-
     companion object {
         const val ACCION_ALTERNAR = "com.kevinrr.caudal.widget.ALTERNAR"
         const val ACCION_SIGUIENTE = "com.kevinrr.caudal.widget.SIGUIENTE"
+
+        /**
+         * Un toque de play/pausa o siguiente (de este widget, del grande con la letra o del atajo de
+         * Ajustes rápidos): a Dart si la app está viva; si no, abre la app.
+         */
+        fun tocar(context: Context, metodo: String, tecla: Int) {
+            val canal = Puente.canal
+            if (Puente.vivo(context) && canal != null) {
+                Handler(Looper.getMainLooper()).post { canal.invokeMethod(metodo, null) }
+                return
+            }
+            if (Puente.vivo(context)) {
+                // motor sin actividad (p. ej. lo arranco Android Auto): tecla multimedia
+                mandarTecla(context, tecla)
+                return
+            }
+            // la app no esta corriendo: abrirla y dejar el widget en reposo
+            Puente.marcarDormido(context)
+            try {
+                context.startActivity(abrirApp(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+            }
+            refrescar(context)
+        }
+
+        /** Una tecla multimedia al servicio de música (pulsar y soltar), como unos audífonos. */
+        fun mandarTecla(context: Context, tecla: Int) {
+            val receptor = ComponentName(context.packageName, "com.ryanheise.audioservice.MediaButtonReceiver")
+            for (accion in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                context.sendBroadcast(
+                    Intent(Intent.ACTION_MEDIA_BUTTON)
+                        .setComponent(receptor)
+                        .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(accion, tecla))
+                )
+            }
+        }
 
         fun refrescar(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, CaudalWidget::class.java))
             if (ids.isNotEmpty()) pintar(context, manager, ids)
+            // lo mismo para el widget grande con la letra y el atajo de Ajustes rápidos
+            CaudalWidgetLetra.refrescar(context)
+            CaudalTile.refrescar(context)
         }
 
         private fun abrirApp(context: Context): Intent =
@@ -212,6 +220,7 @@ class CaudalWidget : AppWidgetProvider() {
             if (prefs(context).getString("arte", "") != arte) return
             if (bmp == null) {
                 destino.delete()
+                CaudalWidgetLetra.prepararFondo(context, null)
                 return
             }
             val lado = 256
@@ -220,6 +229,7 @@ class CaudalWidget : AppWidgetProvider() {
                 Bitmap.createScaledBitmap(bmp, (bmp.width * escala).toInt(), (bmp.height * escala).toInt(), true)
             } else bmp
             FileOutputStream(destino).use { chica.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            CaudalWidgetLetra.prepararFondo(context, chica)
         }
 
         private fun descargar(url: String): Bitmap? {

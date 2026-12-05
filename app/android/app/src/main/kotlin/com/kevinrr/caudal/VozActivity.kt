@@ -13,6 +13,7 @@ import android.provider.MediaStore
  * principal, que ya sabe abrir esos enlaces:
  *
  *  - «Ok Google, pon <canción> en Caudal» (MEDIA_PLAY_FROM_SEARCH) -> caudal://sonar?q=...
+ *    (sin texto se ignora: lo disparan solos el coche y los audífonos al conectarse)
  *  - «Ok Google, busca <algo> en Caudal» (SEARCH_ACTION / SEARCH)  -> caudal://buscar?q=...
  *
  * Con Caudal ya sonando, el asistente le habla directo a la sesión de música
@@ -35,8 +36,12 @@ class VozActivity : Activity() {
     private fun enlaceDe(intent: Intent?): String? {
         val consulta = (intent?.getStringExtra(SearchManager.QUERY) ?: "").trim()
         return when (intent?.action) {
+            // SIN texto no se abre nada: es lo que mandan solos el coche, los audífonos o el
+            // propio Android al conectar un Bluetooth («reanuda la última app de música»). Antes
+            // abría Caudal a pantalla completa y ponía tus me gusta sin que nadie lo pidiera.
+            // Para «Ok Google, pon <canción> en Caudal» siempre llega el texto.
             MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ->
-                if (consulta.isEmpty()) "caudal://sonar" else "caudal://sonar?q=" + Uri.encode(consulta)
+                if (consulta.isEmpty()) null else "caudal://sonar?q=" + Uri.encode(consulta)
             Intent.ACTION_SEARCH, "com.google.android.gms.actions.SEARCH_ACTION" ->
                 if (consulta.isEmpty()) "caudal://buscar" else "caudal://buscar?q=" + Uri.encode(consulta)
             else -> null

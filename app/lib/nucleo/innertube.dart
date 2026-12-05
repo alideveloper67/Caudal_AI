@@ -68,6 +68,12 @@ class Innertube {
     }();
   }
 
+  /// Olvida la identidad anónima: la próxima petición pide otra (tras un frenazo de YouTube).
+  void olvidarVisitante() {
+    _visitante = null;
+    _visitanteDesde = DateTime(2000);
+  }
+
   Future<String?> _visitanteDeNext() async {
     final r = await _http
         .post(
@@ -138,7 +144,9 @@ class Innertube {
     final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
     final estado = (j['playabilityStatus'] as Map?)?['status'];
     if (estado != 'OK') {
-      throw Exception('${(j['playabilityStatus'] as Map?)?['reason'] ?? 'Video no disponible'}');
+      // con el estado delante (LOGIN_REQUIRED, UNPLAYABLE...): así se reconoce el bloqueo
+      // aunque YouTube no mande el motivo o lo mande traducido (bloqueo_youtube.dart)
+      throw Exception('$estado: ${(j['playabilityStatus'] as Map?)?['reason'] ?? 'Video no disponible'}');
     }
     return j;
   }

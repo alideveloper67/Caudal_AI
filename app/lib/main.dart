@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'nucleo/ajustes.dart';
+import 'nucleo/ahorro.dart';
 import 'nucleo/etiquetas_musicbrainz.dart' show caducarRespaldos;
 import 'nucleo/aviso_errores.dart';
 import 'nucleo/salidas_android.dart';
@@ -25,9 +26,11 @@ import 'nucleo/descarga_inteligente.dart';
 import 'nucleo/diagnostico.dart';
 import 'nucleo/cuentas.dart';
 import 'nucleo/descargas.dart';
+import 'nucleo/letras_sin_conexion.dart';
 import 'nucleo/gustos.dart';
 import 'nucleo/logros.dart';
 import 'nucleo/logros_vigia.dart';
+import 'nucleo/memoria_fondo.dart';
 import 'nucleo/motor_local.dart';
 import 'nucleo/red.dart';
 import 'nucleo/sincronizacion.dart';
@@ -37,6 +40,7 @@ import 'nucleo/version.dart';
 import 'nucleo/vida_app.dart';
 import 'reproduccion/motor_eleccion.dart';
 import 'reproduccion/pip.dart';
+import 'reproduccion/audifonos_control.dart';
 import 'reproduccion/reproductor.dart';
 import 'reproduccion/servicio_audio.dart';
 import 'reproduccion/sesion_medios.dart';
@@ -118,6 +122,9 @@ class _CaudalAppState extends State<CaudalApp> {
   DescargaInteligente? _inteligente;
   // vigía de logros de la cuenta abierta (uno por cuenta)
   VigiaLogros? _vigia;
+  // el aviso de «Ahorro activado» (nucleo/ahorro.dart)
+  StreamSubscription<String>? _avisoAhorro;
+  VoidCallback? _oyenteAhorro;
 
   void _alCambiarFondo() {
     if (mounted) setState(() {}); // el tema cambia (pantallas transparentes) cuando hay fondo
@@ -284,24 +291,35 @@ class _CaudalAppState extends State<CaudalApp> {
       // al arrancar: por eso fuera del cuadro en curso)
       _rehacerTodo();
     });
-    // modo ligero: sin animaciones ni adornos y con menos memoria para imagenes
-    void aplicarLigero() {
-      final cache = PaintingBinding.instance.imageCache;
-      final ligero = ajustes.sino('modo_ligero');
-      cache.maximumSizeBytes = ligero ? 48 << 20 : 100 << 20;
-      cache.maximumSize = ligero ? 400 : 1000;
-    }
+    // «Ahorro» de batería y datos (Ajustes › Ahorro): con la batería baja va solo como el modo ligero
+    Ahorro.i.vincular(ajustes);
+    // modo ligero (o ahorro): sin animaciones ni adornos y con menos memoria para imagenes; en
+    // segundo plano la caché de imágenes se vacía (nucleo/memoria_fondo.dart)
+    bool ligeroEfectivo() => ajustes.sino('modo_ligero') || Ahorro.i.activo;
+    MemoriaFondo.iniciar(ligeroEfectivo);
 
-    var ligeroAntes = ajustes.sino('modo_ligero');
-    aplicarLigero();
+    var ligeroAntes = ligeroEfectivo();
     // el estilo y el tipo de letra de la letra de las canciones (Ajustes › Letra)
     LetraAspecto.escuchar(ajustes);
-    ajustes.addListener(() {
-      final ahora = ajustes.sino('modo_ligero');
+    void alCambiarLigero() {
+      final ahora = ligeroEfectivo();
       if (ahora == ligeroAntes) return;
       ligeroAntes = ahora;
-      aplicarLigero();
+      MemoriaFondo.aplicar();
       if (mounted) setState(() {});
+    }
+
+    ajustes.addListener(alCambiarLigero);
+    final oyenteAntes = _oyenteAhorro;
+    if (oyenteAntes != null) Ahorro.i.removeListener(oyenteAntes); // el de la cuenta anterior
+    Ahorro.i.addListener(_oyenteAhorro = alCambiarLigero);
+    // un aviso discreto cuando el ahorro se enciende solo
+    _avisoAhorro?.cancel();
+    _avisoAhorro = Ahorro.i.avisos.listen((t) {
+      final m = _mensajero.currentState;
+      if (m == null || !VidaApp.primerPlano.value) return;
+      m.hideCurrentSnackBar();
+      m.showSnackBar(SnackBar(content: Text(t), duration: const Duration(seconds: 4)));
     });
     Diagnostico.marcar('biblioteca');
     final coleccion = await _paso('biblioteca', Coleccion.abrir(c.id));
@@ -342,6 +360,10 @@ class _CaudalAppState extends State<CaudalApp> {
     // con wifi baja sola tus favoritas (si el ajuste esta activo)
     _inteligente?.detener();
     _inteligente = kIsWeb ? null : (DescargaInteligente(coleccion, descargas, ajustes)..iniciar());
+    // lo descargado se queda con su letra para verla sin internet (letras_sin_conexion.dart)
+    LetrasSinConexion.i.iniciar(coleccion, descargas);
+    // «Perfil de tus audífonos» (para todos): la corrección del modelo de cada salida
+    unawaited(ControlAudifonos.i.enlazar(coleccion, reproductor.aplicarSonido).catchError((_) {}));
     Sincronizador? sinc;
     if (c.sesion != null) {
       sinc = Sincronizador(coleccion, c.sesion!, alRenovar: () => Cuentas.actualizarRecordada(c),
@@ -505,6 +527,8 @@ class _CaudalAppState extends State<CaudalApp> {
     s.sincronizador?.detener();
     _inteligente?.detener();
     _inteligente = null;
+    LetrasSinConexion.i.detener();
+    unawaited(ControlAudifonos.i.soltar());
     _vigia?.detener();
     _vigia = null;
     // las alarmas de Android siguen programadas; aquí solo se suelta la cuenta
@@ -635,7 +659,7 @@ class _CaudalAppState extends State<CaudalApp> {
         // que la letra grande del sistema no rompa el diseno
         final mq = MediaQuery.of(context);
         // con el modo ligero todo lo que respeta «quitar animaciones» se queda quieto
-        final ligero = s?.ajustes.sino('modo_ligero') ?? false;
+        final ligero = (s?.ajustes.sino('modo_ligero') ?? false) || (s != null && Ahorro.i.activo);
         final contenido = MediaQuery(
           data: mq.copyWith(
             textScaler: mq.textScaler.clamp(minScaleFactor: 0.85, maxScaleFactor: 1.2),

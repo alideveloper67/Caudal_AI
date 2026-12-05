@@ -4,6 +4,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 
 import '../nucleo/coleccion.dart';
 import '../nucleo/letra_bloqueo.dart';
@@ -11,6 +12,7 @@ import '../nucleo/letra_pantalla_bloqueo.dart';
 import '../nucleo/letras_cache.dart';
 import '../nucleo/plataforma.dart';
 import '../nucleo/premium_letras.dart';
+import 'al_conectar_bluetooth.dart';
 import 'biblioteca_auto.dart';
 import 'eq_adaptable_control.dart';
 import 'frenos.dart';
@@ -27,6 +29,7 @@ import 'widget_inicio.dart';
 /// playFromMediaId, busqueda por voz) y el widget de la pantalla de inicio.
 class ServicioAudio extends BaseAudioHandler with SeekHandler {
   ServicioAudio(this.r, {Coleccion? coleccion}) : auto = BibliotecaAuto(coleccion ?? r.coleccion) {
+    _vigilarUso();
     _enganchar();
     WidgetInicio.iniciar(
       alternar: () => r.estado == EstadoRepro.sonando ? pause() : play(),
@@ -38,6 +41,26 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
 
   /// Lo que se navega desde el coche; cambia con la cuenta.
   final BibliotecaAuto auto;
+
+  // ------------------------------------------------------------ arranque en frío
+
+  /// ¿Se usó Caudal en este proceso? (se vio la pantalla o ya sonó algo).
+  ///
+  /// Con Caudal cerrado, Android despierta este servicio cuando unos audífonos o el coche
+  /// mandan «play» al conectarse (lo envía a la última app de música). El servicio arranca
+  /// sin pantalla, la sesión anterior ya está restaurada y antes se ponía a sonar sola:
+  /// «Caudal se abre de la nada y reproduce música». Mientras no se haya usado, esos botones
+  /// se ignoran; en cuanto abres Caudal o suena algo, los audífonos funcionan como siempre.
+  static bool _huboUso = false;
+  static AppLifecycleListener? _vida;
+
+  void _vigilarUso() {
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _huboUso = true;
+    _vida ??= AppLifecycleListener(onResume: () => _huboUso = true, onShow: () => _huboUso = true);
+  }
+
+  /// En frío solo valen las órdenes que alguien dio a propósito desde la pantalla o el coche.
+  bool get _enFrio => !_huboUso && defaultTargetPlatform == TargetPlatform.android;
 
   void _enganchar() {
     r.addListener(_publicar);
@@ -163,6 +186,12 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
           androidNotificationChannelDescription: 'Lo que está sonando en Caudal',
           androidNotificationOngoing: false,
           androidStopForegroundOnPause: true,
+          // Con Caudal CERRADO, Android no lo despierta por un botón de audífonos o del coche (se
+          // quita el receptor de la sesión). Antes lo arrancaba y, si el botón se ignoraba, el
+          // servicio quedaba sin notificación (riesgo de cierre) o sonaba solo. Los botones de la
+          // notificación, el widget, el atajo y «Al conectar el Bluetooth › Seguir con lo último»
+          // mandan la tecla directo al receptor y siguen funcionando.
+          androidResumeOnClick: false,
           androidNotificationIcon: 'drawable/ic_notificacion',
           preloadArtwork: true,
           // adelantar/atrasar del Centro de control de iOS (como avanzar(10))
@@ -219,6 +248,7 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
   }
 
   void _publicar() {
+    if (r.estado == EstadoRepro.sonando) _huboUso = true;
     // pedir el foco de audio al empezar a sonar (vale tambien tras cambiar de cuenta)
     final sonando = r.estado == EstadoRepro.sonando;
     _energia(sonando || r.estado == EstadoRepro.cargando);
@@ -372,6 +402,23 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
     ));
   }
 
+  /// Un botón de verdad (audífonos, volante del coche). Ver [_huboUso].
+  @override
+  Future<void> click([MediaButton button = MediaButton.media]) async {
+    if (_enFrio) {
+      // única excepción: «Al conectar el Bluetooth › Seguir con lo último» (CocheReceptor.kt deja
+      // una marca con hora; vale 20 s y una sola vez). Siempre play, nunca alternar.
+      // (sin canción aún, la marca se guarda para el respaldo de al_conectar_bluetooth.dart)
+      if (r.actual != null && await AlConectarBluetooth.tomarPermisoEnFrio()) {
+        _huboUso = true;
+        return play();
+      }
+      debugPrint('Caudal: botón ${button.name} ignorado (Caudal estaba cerrado)');
+      return;
+    }
+    return super.click(button);
+  }
+
   @override
   Future<void> play() => _ios ? _reactivarYSeguir() : r.reanudar();
   @override
@@ -457,12 +504,8 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> playFromSearch(String query, [Map<String, dynamic>? extras]) async {
     if (query.trim().isEmpty) {
-      final gustan = await auto.pistasDe('c:megusta');
-      if (gustan.isNotEmpty) {
-        await r.reproducirLista(gustan, aleatorio: true, contexto: await _contexto('c:megusta'));
-      } else {
-        await _sonarCarpeta('c:recientes');
-      }
+      // sin texto es lo que mandan solos el coche, los audífonos o Android al conectar un
+      // Bluetooth: antes ponía tus me gusta sin que nadie lo pidiera. No se hace nada.
       return;
     }
     final halladas = await auto.buscar(query, limite: 10);

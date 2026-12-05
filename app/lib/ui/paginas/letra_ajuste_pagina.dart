@@ -7,6 +7,7 @@ import '../reproductor/letra_aspecto.dart';
 import '../reproductor/selector_letra.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import 'letras_sin_conexion_tarjeta.dart';
 
 class LetraAjustePagina extends StatelessWidget {
   const LetraAjustePagina({super.key});
@@ -38,6 +39,8 @@ class LetraAjustePagina extends StatelessWidget {
               padding: EdgeInsets.symmetric(horizontal: 20),
               child: Text('Se aplica a la letra del reproductor, al karaoke y a la escena de letra.', style: estiloSecundario),
             ),
+            const SizedBox(height: 20),
+            const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: TarjetaLetrasSinConexion()),
           ],
         ),
       ),

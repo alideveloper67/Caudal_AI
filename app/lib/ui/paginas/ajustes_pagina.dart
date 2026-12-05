@@ -27,6 +27,8 @@ import '../premium/canje_pase.dart';
 import '../premium/personalizar_pagina.dart';
 import 'mascota_pagina.dart';
 import 'ajuste_aviso_errores.dart';
+import '../../nucleo/ahorro.dart';
+import 'al_conectar_bluetooth_ajuste.dart';
 import 'aspecto_pagina.dart';
 import 'fondo_pagina.dart';
 import 'gustos_pagina.dart';
@@ -277,6 +279,14 @@ class _AjustesPaginaState extends State<AjustesPagina> {
           value: a.sino('modo_ligero'),
           onChanged: (v) => _sino('modo_ligero', v),
         ),
+        // «Ahorro» de batería y datos (nucleo/ahorro.dart)
+        _opcion('Ahorro de batería y datos', claveAhorro, [
+          ('automatico', Ahorro.leeBateria ? 'Automático (con poca batería o con el ahorro del teléfono)' : 'Automático'),
+          ('siempre', 'Siempre'),
+          ('nunca', 'Nunca'),
+        ], ayuda: Ahorro.i.activo
+            ? 'puesto ahora: menos animaciones y sonido más ligero con datos'
+            : 'con datos el sonido gasta menos y se quitan las animaciones pesadas'),
         if (s.gamer != null)
           ListTile(
             leading: Icon(Icons.sports_esports_rounded, color: C.acento),
@@ -423,6 +433,7 @@ class _AjustesPaginaState extends State<AjustesPagina> {
             trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModoCocheAjustesPagina())),
           ),
+        if (Plataforma.esAndroid) const AjusteAlConectarBluetooth(),
         if (!kIsWeb) const AjusteBateria(),
         ListTile(
           leading: const Icon(Icons.graphic_eq_rounded, color: C.texto2),
@@ -521,6 +532,19 @@ class _AjustesPaginaState extends State<AjustesPagina> {
           _opcion('Espacio máximo', 'descarga_inteligente_gb', const [
             ('1', '1 GB'), ('2', '2 GB'), ('5', '5 GB'), ('10', '10 GB'), ('20', '20 GB'), ('50', '50 GB'),
           ], ayuda: 'cuando se llena deja de bajar'),
+        // descarga previa con wifi (nucleo/cache_previa.dart)
+        SwitchListTile.adaptive(
+          title: const Text('Tener listas las próximas canciones'),
+          subtitle: const Text(
+              'Con wifi deja en el teléfono las 3 siguientes de la cola: si pasas a datos o hay poca señal, '
+              'suenan sin cortes y sin gastar datos. No se guardan en Descargados.',
+              style: estiloSecundario),
+          value: a.sino('cache_previa'), onChanged: (v) => _sino('cache_previa', v),
+        ),
+        if (a.sino('cache_previa'))
+          _opcion('Espacio para las próximas', 'cache_previa_mb', const [
+            ('150', '150 MB'), ('300', '300 MB'), ('600', '600 MB'), ('1000', '1 GB'),
+          ], ayuda: 'cuando se llena se borra lo más antiguo'),
 
         ],
 

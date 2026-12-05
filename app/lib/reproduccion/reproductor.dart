@@ -7,6 +7,9 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../nucleo/ajustes.dart';
+import '../nucleo/ahorro.dart';
+import '../nucleo/bloqueo_youtube.dart';
+import '../nucleo/cache_previa.dart';
 import '../nucleo/catalogo.dart';
 import '../nucleo/musica_libre.dart';
 import '../nucleo/coleccion.dart';
@@ -25,6 +28,7 @@ import '../nucleo/analizador_ritmo.dart';
 import '../nucleo/transicion_dj.dart';
 import '../nucleo/version.dart' show versionApp;
 import '../nucleo/vida_app.dart';
+import 'audifonos_control.dart' show conAudifonos;
 import 'cola_ops.dart' as cola;
 import 'dj_en_vivo.dart';
 import 'frenos.dart';
@@ -186,7 +190,15 @@ class _Motor implements SalidaMotor {
 
   /// La pantalla del video de mpv: se crea la primera vez que hace falta (no al
   /// abrir la app). En la web es null: el video es el recuadro de YouTube.
-  VideoController? get video => player.video;
+  VideoController? get video {
+    final v = player.video;
+    if (v != null) conPantalla = true;
+    return v;
+  }
+
+  /// ¿Se le creó ya la pantalla de video? (ocupa memoria aunque no se vea: ver
+  /// [Reproductor._cambiarMotorLibre])
+  bool conPantalla = false;
 
   /// Lectura anticipada generosa: que un bajon de red no corte nada.
   Future<void> _afinar() async {
@@ -318,6 +330,11 @@ class Reproductor extends ChangeNotifier {
       }));
     }
     aplicarSonido();
+    // al apagar la descarga previa se borra lo adelantado
+    _previaActiva = ajustes.sino('cache_previa');
+    ajustes.addListener(_alCambiarAjustes);
+    // al salir de la app: la sesión se guarda ya y lo que no se ve se suelta
+    VidaApp.primerPlano.addListener(_alCambiarPrimerPlano);
   }
 
   final Ajustes ajustes;
@@ -386,6 +403,85 @@ class Reproductor extends ChangeNotifier {
     } finally {
       _renovando = false;
     }
+  }
+
+  // ------------------------------------------------------------ descarga previa, ahorro y segundo plano
+
+  /// Las próximas de la cola, bajadas con wifi a una caché con tope (nucleo/cache_previa.dart).
+  /// Suenan desde el teléfono como las descargadas, pero no entran en «Descargados».
+  late final CachePrevia cachePrevia = CachePrevia(
+    motor: streams.motor,
+    activa: () => !kIsWeb && ajustes.sino('cache_previa'),
+    topeMb: () => ajustes.entero('cache_previa_mb'),
+    calidad: () => ajustes.texto('calidad_audio'),
+  );
+
+  bool _previaActiva = true;
+
+  void _alCambiarAjustes() {
+    final activa = ajustes.sino('cache_previa');
+    if (activa == _previaActiva) return;
+    _previaActiva = activa;
+    if (!activa && !kIsWeb) unawaited(cachePrevia.vaciar());
+  }
+
+  /// La calidad del sonido por internet: con datos la de datos y, con el ahorro puesto, la más ligera.
+  String get _calidadAudio => calidadAudioPara(
+      conDatos: Red.conDatos, ahorro: Ahorro.i.activo,
+      wifi: ajustes.texto('calidad_audio'), datos: ajustes.texto('calidad_audio_datos'));
+
+  /// La copia adelantada con wifi de [p] (solo sonido), o null. [usar]: se va a abrir ya.
+  String? _copiaPrevia(Json p, {bool usar = false}) {
+    if (kIsWeb) return null;
+    final vid = '${p['video_id'] ?? ''}';
+    return vid.isEmpty ? null : cachePrevia.ruta(vid, usar: usar);
+  }
+
+  /// ¿Suena ahora una copia adelantada? (no cuenta como canción del teléfono)
+  bool get _suenaPrevia => fuente?.previa == true;
+
+  /// Pide que se adelanten las próximas de la cola (solo baja con wifi; ver cache_previa.dart).
+  void _pedirPrevias() {
+    if (kIsWeb || !ajustes.sino('cache_previa') || repetir == 'una') return;
+    final vids = <String>[];
+    for (final p in [...proximas, ...secuencia.skip(pos + 1)]) {
+      if (vids.length >= cuantasPrevias) break;
+      final vid = '${p['video_id'] ?? ''}';
+      if (vid.isEmpty || coleccion.estaDescargada(p) || coleccion.copiaLocal(vid) != null) continue;
+      vids.add(vid);
+    }
+    if (vids.isEmpty) return;
+    cachePrevia.pedir(vids, sonando: '${actual?['video_id'] ?? ''}');
+  }
+
+  void _alCambiarPrimerPlano() {
+    if (VidaApp.primerPlano.value) return;
+    // si Android cierra Caudal en segundo plano, al volver se retoma justo aquí
+    if (actual != null) unawaited(guardarSesion().catchError((_) {}));
+    _cambiarMotorLibre();
+  }
+
+  /// En segundo plano y sin video, el motor libre que tenga pantalla de video se cambia por uno nuevo:
+  /// la pantalla (su superficie y su contexto gráfico) ocupa memoria aunque no se vea. Solo el motor
+  /// que no suena ni espera para entrar: nunca corta nada.
+  void _cambiarMotorLibre() {
+    if (kIsWeb || VidaApp.primerPlano.value || modo == 'video' || _renovando) return;
+    final libre = _otro;
+    if (!libre.conPantalla || libre.fuente != null) return;
+    if (_fundido != null || _traspaso != null || _armado != null || _armando) return;
+    final nuevo = _nuevoMotor();
+    if (identical(libre, _a)) {
+      _a = nuevo;
+    } else {
+      _b = nuevo;
+    }
+    for (final mapa in [_eq3, _filtroDj, _envioDj, _cadenaDjPuesta, _marcaPos, _tasaDj]) {
+      mapa.remove(libre);
+    }
+    _estiradoDj.remove(libre);
+    _midiendo.remove(libre);
+    debugPrint('Caudal: motor libre renovado (soltó su pantalla de video en segundo plano)');
+    unawaited(libre.cerrar().then((_) => aplicarSonido()).catchError((_) {}));
   }
 
   // ------------------------------------------------------------ vigía del proceso
@@ -551,7 +647,11 @@ class Reproductor extends ChangeNotifier {
   bool get eqAvanzadoActivo => ajustes.sino('eq_avanzado') && esPremiumLetras();
 
   /// (dB antes del ecualizador, filtros del ecualizador) del ecualizador que suena.
-  (double, List<String>) _ecualizador() {
+  /// (dB antes del ecualizador, filtros) del ecualizador que suena, con la corrección de
+  /// «Perfil de tus audífonos» delante (reproduccion/audifonos_control.dart).
+  (double, List<String>) _ecualizador() => conAudifonos(_ecualizadorPropio());
+
+  (double, List<String>) _ecualizadorPropio() {
     if (eqAvanzadoActivo) {
       final e = ajustes.eqAvanzado;
       return (gananciaPrevia(e.bandas, e.preamp), partesFiltroAvanzado(e.bandas));
@@ -987,8 +1087,7 @@ class Reproductor extends ChangeNotifier {
     final vid = '${siguiente['video_id'] ?? ''}';
     if (vid.isNotEmpty && !coleccion.estaDescargada(siguiente)) {
       try {
-        await streams.resolver(vid, video: false, calidad: ajustes.texto('calidad_audio'),
-            codec: _codecVideo);
+        await streams.resolver(vid, video: false, calidad: _calidadAudio, codec: _codecVideo);
       } catch (_) {}
     }
     final desde = max(0.0, paso.inicioDelCambio - 6);
@@ -1284,7 +1383,7 @@ class Reproductor extends ChangeNotifier {
       if (archivo.startsWith('http://') || archivo.startsWith('https://')) return false;
       return coleccion.estaDescargada(p);
     }
-    return coleccion.copiaLocal(p['video_id'] as String?) != null;
+    return coleccion.copiaLocal(p['video_id'] as String?) != null || _copiaPrevia(p) != null;
   }
 
   /// ¿Suena en el navegador con el teléfono bloqueado? (todo menos YouTube)
@@ -1354,7 +1453,7 @@ class Reproductor extends ChangeNotifier {
     if (actual == null) return;
     // saltar antes de que cuente como escuchada: el recomendador lo aprende
     if (!automatico && !porFallo && !_escuchaContada && posicion.value < const Duration(seconds: 30) &&
-        '${actual!['video_id'] ?? ''}'.isNotEmpty && fuente?.local != true) {
+        '${actual!['video_id'] ?? ''}'.isNotEmpty && (fuente?.local != true || _suenaPrevia)) {
       unawaited(Recomendador.anotarSalto(coleccion, actual!).catchError((_) {}));
       // el salto se aplica tambien al gusto en memoria (sin releer el historial)
       _gusto = _gusto?.conSalto(actual!);
@@ -1392,8 +1491,11 @@ class Reproductor extends ChangeNotifier {
       if (_autoplay && internet.sinInternet) {
         await _seguirConDescargadas();
       } else if (_autoplay && '${actual!['video_id'] ?? ''}'.isNotEmpty) {
+        // mientras llega la radio se sigue «cargando» (primer plano para Android, ver [_alSonar])
+        if (automatico) _fijarEstado(EstadoRepro.cargando);
         _pedirRadio(actual!, ySeguir: true);
       } else if (_autoplay && MusicaLibre.es(actual)) {
+        if (automatico) _fijarEstado(EstadoRepro.cargando);
         await _pedirRadioLibre(actual!, ySeguir: true);
       } else {
         await detener();
@@ -1442,8 +1544,14 @@ class Reproductor extends ChangeNotifier {
 
   bool _buscandoLibre = false;
 
+  /// Alguien pidió seguir con la radio mientras ya se buscaba (al acabar la cola): la que está en
+  /// marcha sigue al terminar. Antes esa petición se perdía y la música se quedaba parada.
+  bool _seguirTrasLibre = false;
+  bool _seguirTrasRadio = false;
+
   /// Música libre (Audius): más canciones parecidas detrás, para que no pare.
   Future<void> _pedirRadioLibre(Json pista, {bool ySeguir = false}) async {
+    if (ySeguir) _seguirTrasLibre = true;
     if (_buscandoLibre) return;
     _buscandoLibre = true;
     final gen = _gen;
@@ -1457,13 +1565,17 @@ class Reproductor extends ChangeNotifier {
       secuencia.addAll(nuevas);
       original.addAll(nuevas);
       notifyListeners();
-      if (ySeguir && gen == _gen) nuevas.isEmpty ? await detener() : await siguiente();
+      final seguir = _seguirTrasLibre;
+      _seguirTrasLibre = false;
+      if (seguir && gen == _gen) nuevas.isEmpty ? await detener() : await siguiente();
     } finally {
       _buscandoLibre = false;
+      _seguirTrasLibre = false;
     }
   }
 
   Future<void> _pedirRadio(Json pista, {bool ySeguir = false}) async {
+    if (ySeguir) _seguirTrasRadio = true;
     if (_buscandoRadio) return;
     _buscandoRadio = true;
     final gen = _gen;
@@ -1494,19 +1606,24 @@ class Reproductor extends ChangeNotifier {
       secuencia.addAll(nuevas);
       original.addAll(nuevas);
       notifyListeners();
-      if (ySeguir && gen == _gen && nuevas.isNotEmpty) await siguiente();
-      if (ySeguir && nuevas.isEmpty) await detener();
+      final seguir = _seguirTrasRadio;
+      _seguirTrasRadio = false;
+      if (seguir && gen == _gen && nuevas.isNotEmpty) await siguiente();
+      if (seguir && nuevas.isEmpty) await detener();
     } catch (e) {
-      if (ySeguir && gen == _gen && (internet.sinInternet || esFalloDeRed(e))) {
+      final seguir = _seguirTrasRadio;
+      _seguirTrasRadio = false;
+      if (seguir && gen == _gen && (internet.sinInternet || esFalloDeRed(e))) {
         // sin internet no hay radio, pero sí lo descargado
         internet.fallo();
         await _seguirConDescargadas();
-      } else if (ySeguir) {
+      } else if (seguir) {
         _aviso(e is CatalogoError ? '$e' : 'No pude seguir con canciones parecidas. Revisa tu conexión.');
         await detener();
       }
     } finally {
       _buscandoRadio = false;
+      _seguirTrasRadio = false;
     }
   }
 
@@ -1600,12 +1717,14 @@ class Reproductor extends ChangeNotifier {
       _calidadForzada = null;
       duracion.value = Duration(seconds: (pista['duracion'] as num?)?.toInt() ?? 0);
       posicion.value = inicio;
+      _ultimoGuardado = DateTime(2000); // otra canción: la sesión se guarda en cuanto suene
     }
     if (_traspaso == null) _fijarEstado(EstadoRepro.cargando);
     notifyListeners();
 
     final querVideo = modo == 'video';
     String? local;
+    var previa = false;
     if (!forzarStream) {
       final archivo = pista['archivo'] as String?;
       if (archivo != null && archivo.isNotEmpty && coleccion.estaDescargada(pista)) {
@@ -1617,10 +1736,15 @@ class Reproductor extends ChangeNotifier {
           local = coleccion.copiaLocal(pista['video_id'] as String?)?['archivo'] as String?;
         }
       }
+      // la adelantada con wifi (solo sonido): sin gastar datos ni depender de la señal
+      if (local == null && !querVideo) {
+        local = _copiaPrevia(pista, usar: true);
+        previa = local != null;
+      }
     }
     Fuente f;
     if (local != null) {
-      f = Fuente.archivo(local, videoId: '${pista['video_id'] ?? ''}');
+      f = Fuente.archivo(local, videoId: '${pista['video_id'] ?? ''}', previa: previa);
     } else {
       final original = '${pista['video_id'] ?? ''}';
       // si YouTube dijo que ese video no se puede reproducir, suena otra subida de la misma canción
@@ -1635,7 +1759,7 @@ class Reproductor extends ChangeNotifier {
             // música de la comunidad guardada en una lista (la nube no guarda «archivo»)
             ? Fuente.archivo(directa)
             : await streams.resolver(vid, video: querVideo,
-            calidad: querVideo ? (_calidadForzada ?? ajustes.texto('calidad_video')) : ajustes.texto(Red.conDatos ? 'calidad_audio_datos' : 'calidad_audio'),
+            calidad: querVideo ? (_calidadForzada ?? ajustes.texto('calidad_video')) : _calidadAudio,
             codec: _codecVideo, intento: intento)
             // con una red que no responde el enlace podía tardar minutos: la canción no se queda
             // «cargando»; se da por fallo de red
@@ -1649,7 +1773,8 @@ class Reproductor extends ChangeNotifier {
             await _terminarTraspaso(false, volverAAudio: true);
             return _aviso('Sin internet: sigue la canción sin el video.');
           }
-          _fijarEstado(EstadoRepro.parado);
+          // «cargando» y no «parado»: en seguida suena otra y Android no debe sacar a Caudal de primer plano
+          _fijarEstado(EstadoRepro.cargando);
           _aviso('Sin internet: «${pista['titulo'] ?? 'esa canción'}» no está descargada. Suena lo descargado.');
           Timer(const Duration(milliseconds: 600), () {
             if (gen == _gen) siguiente(porFallo: true);
@@ -1660,9 +1785,35 @@ class Reproductor extends ChangeNotifier {
           await _terminarTraspaso(false, volverAAudio: true);
           return _aviso('No se pudo abrir el video; sigue la canción.');
         }
-        // «video no reproducible»: se busca otra subida de la misma canción antes de rendirse
+        // YouTube dijo «inicia sesión» (frenó la conexión o es un videoclip con edad): escuchar
+        // música nunca pide cuenta, así que se resuelve sin ella (bloqueo_youtube.dart)
+        final bloqueo = bloqueoDeYoutube(e);
+        if (bloqueo != null) {
+          // 1) la copia descargada de esa canción, si la hay
+          final copia = coleccion.copiaLocal(original, conVideo: querVideo)?['archivo'] as String? ??
+              (querVideo ? null : coleccion.copiaLocal(original)?['archivo'] as String?);
+          if (copia != null) {
+            if (gen != _gen) return;
+            return _arrancar(gen, Fuente.archivo(copia, videoId: original), inicio, pausado);
+          }
+          // 2) frenazo: un respiro y otra vez con una identidad anónima nueva (una vez por canción)
+          final antes = _reintentoBloqueo[vid];
+          if (bloqueo == BloqueoYoutube.bot &&
+              (antes == null || DateTime.now().difference(antes) > const Duration(minutes: 3))) {
+            _reintentoBloqueo[vid] = DateTime.now();
+            if (_reintentoBloqueo.length > 200) _reintentoBloqueo.clear();
+            streams.olvidar(vid);
+            streams.motor.renovarIdentidad();
+            await Future<void>.delayed(const Duration(milliseconds: 2500));
+            if (gen != _gen) return;
+            return _cargar(pista, inicio: inicio, pausado: pausado, mismo: mismo, forzarStream: forzarStream, intento: 1);
+          }
+        }
+        // «video no reproducible» o bloqueado: se busca otra subida de la misma canción antes de
+        // rendirse (la versión «canción» de YouTube Music no lleva la restricción del videoclip)
         if (!_videoAlterno.containsKey(original) &&
-            RegExp(r'unplayable|unavailable|restricted|private|ninguna pista|no dio ninguna', caseSensitive: false).hasMatch('$e')) {
+            (bloqueo != null ||
+                RegExp(r'unplayable|unavailable|restricted|private|ninguna pista|no dio ninguna', caseSensitive: false).hasMatch('$e'))) {
           final otro = await _buscarAlterno(pista, original);
           if (gen != _gen) return;
           if (otro != null) {
@@ -1671,9 +1822,14 @@ class Reproductor extends ChangeNotifier {
           }
           _videoAlterno[original] = ''; // no hay otra: que no vuelva a buscar
         }
-        _fijarEstado(EstadoRepro.parado);
-        _aviso('No se pudo reproducir: ${'$e'.split('\n').first}');
-        if (proximas.isNotEmpty || pos + 1 < secuencia.length) {
+        final hayMas = proximas.isNotEmpty || pos + 1 < secuencia.length;
+        // si sigue otra, «cargando»: Android no saca a Caudal de primer plano entre las dos
+        _fijarEstado(hayMas ? EstadoRepro.cargando : EstadoRepro.parado);
+        _aviso(bloqueo != null
+            // nunca «inicia sesión»: Caudal no pide cuenta para escuchar
+            ? avisoBloqueo(bloqueo, titulo: '${pista['titulo'] ?? ''}', sigue: hayMas)
+            : 'No se pudo reproducir: ${'$e'.split('\n').first}');
+        if (hayMas) {
           Timer(const Duration(milliseconds: 1500), () {
             if (gen == _gen) siguiente();
           });
@@ -1694,6 +1850,9 @@ class Reproductor extends ChangeNotifier {
 
   /// Videos que YouTube no deja reproducir → otra subida de la misma canción.
   final Map<String, String> _videoAlterno = {};
+
+  /// Cuándo se reintentó cada video tras un frenazo de YouTube (uno cada 3 min, no en bucle).
+  final Map<String, DateTime> _reintentoBloqueo = {};
 
   Future<String?> _buscarAlterno(Json pista, String malo) async {
     try {
@@ -1728,6 +1887,11 @@ class Reproductor extends ChangeNotifier {
       await entrante.abrir(f, inicio: objetivo, pausado: true, volumen: 0, velocidad: velocidad,
           video: modo == 'video');
     } else {
+      // en segundo plano, si el motor que suena tiene pantalla de video y el otro no, la canción nueva
+      // va en el otro: el de la pantalla queda libre y se suelta (ver [_cambiarMotorLibre])
+      final cambiar = !kIsWeb && !VidaApp.primerPlano.value && modo != 'video' && _activo.conPantalla &&
+          !_otro.conPantalla && _otro.respaldo == _activo.respaldo;
+      if (cambiar) _usaA = !_usaA;
       await _apagar(_otro);
       _eq3.remove(_otro);
       _filtroDj.remove(_otro);
@@ -1745,6 +1909,7 @@ class Reproductor extends ChangeNotifier {
       await _prepararGanancia(_activo, f);
       await _activo.abrir(f, inicio: inicio, pausado: pausado, volumen: _salida, velocidad: velocidad,
           video: modo == 'video');
+      if (cambiar) _cambiarMotorLibre();
     }
     notifyListeners();
     _prepararExtras(gen);
@@ -1823,9 +1988,9 @@ class Reproductor extends ChangeNotifier {
       if (gen == _gen) _precargar();
     });
     if (modo == 'audio' && vid.isNotEmpty && pista['archivo'] == null) {
-      // el video de esta cancion, listo por si pulsas "Ver el video"
+      // el video de esta cancion, listo por si pulsas "Ver el video" (no con la app fuera ni con el ahorro)
       Timer(const Duration(milliseconds: 2500), () {
-        if (gen == _gen) {
+        if (gen == _gen && VidaApp.primerPlano.value && !Ahorro.i.activo) {
           streams.resolver(vid, video: true, calidad: ajustes.texto('calidad_video'),
               codec: _codecVideo).catchError((_) => Fuente(url: ''));
         }
@@ -1843,10 +2008,15 @@ class Reproductor extends ChangeNotifier {
           .then((lista) => _tramosSiguiente = (vid, _aTramos(lista)))
           .catchError((_) => _tramosSiguiente = (vid, <Tramo>[]));
     }
+    // con wifi, las próximas se bajan ya a la caché previa (suenan luego sin datos)
+    _pedirPrevias();
     if (vid.isEmpty || coleccion.estaDescargada(sig)) return;
-    streams.resolver(vid, video: modo == 'video',
-        calidad: modo == 'video' ? ajustes.texto('calidad_video') : ajustes.texto('calidad_audio'),
-        codec: _codecVideo).catchError((_) => Fuente(url: ''));
+    // la adelantada no necesita enlace (si es solo sonido)
+    if (modo == 'video' || _copiaPrevia(sig) == null) {
+      streams.resolver(vid, video: modo == 'video',
+          calidad: modo == 'video' ? ajustes.texto('calidad_video') : _calidadAudio,
+          codec: _codecVideo).catchError((_) => Fuente(url: ''));
+    }
     if (_autoplay && repetir == 'no' && proximas.isEmpty && !sonandoSet &&
         secuencia.length - pos <= 3 && '${actual?['video_id'] ?? ''}'.isNotEmpty) {
       _pedirRadio(actual!);
@@ -1949,7 +2119,7 @@ class Reproductor extends ChangeNotifier {
         _empezarFundido();
       }
     }
-    if (DateTime.now().difference(_ultimoGuardado) > const Duration(seconds: 20)) {
+    if (DateTime.now().difference(_ultimoGuardado) > cadaGuardarSesion(fondo: !VidaApp.primerPlano.value)) {
       guardarSesion();
     }
     if (estado == EstadoRepro.sonando && DateTime.now().difference(_ultimoRetomar) >= cadaGuardarRetomar) {
@@ -1961,6 +2131,8 @@ class Reproductor extends ChangeNotifier {
   /// con la pantalla apagada los relojes van a tirones.
   /// Para poner la letra a tiempo: compara lo que suena con la canción oficial [ref].
   Future<List<TramoCotejo>?> _cotejarLetra(Map<String, dynamic> pista, String ref) async {
+    // con el ahorro y datos móviles no se bajan trozos de audio solo para afinar la letra
+    if (Ahorro.i.activo && Red.conDatos) return null;
     // que primero suene bien lo que se pidió: la red es para la música
     for (var i = 0; i < 20 && '${actual?['clave']}' == '${pista['clave']}' && estado == EstadoRepro.cargando; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -1995,12 +2167,36 @@ class Reproductor extends ChangeNotifier {
     }
     if (!_esActual(m) && !(_fundido != null && identical(m, _fundido!['entrante']))) return;
     if (estado == EstadoRepro.parado && !sonando) return;
+    // Al acabar la canción mpv avisa «ya no suena» justo antes de «terminó». Eso no es una pausa: si
+    // se publicara, Android sacaría a Caudal de primer plano entre canción y canción y, con la app en
+    // segundo plano, ya no la deja volver (la cierra por memoria con la música sonando: los «Cierre
+    // Android: sistema/poca_memoria · en_segundo_plano» de los informes). Cuenta como «cargando».
+    if (!sonando && estado == EstadoRepro.sonando && _fundido == null &&
+        esFinDeCancion(posicion: m.player.state.position, duracion: duracion.value)) {
+      _vigilarFin();
+      _fijarEstado(EstadoRepro.cargando);
+      return;
+    }
     // en pausa la barra queda donde de verdad se paro (la posicion va frenada)
     if (!sonando && estado == EstadoRepro.sonando) {
       final exacta = m.player.state.position;
       if (exacta > Duration.zero) posicion.value = exacta;
     }
     _fijarEstado(sonando ? EstadoRepro.sonando : EstadoRepro.pausa);
+  }
+
+  /// Se dio por terminada una canción (ver [_alSonar]) y aún no llegó el «terminó» del motor.
+  bool _finPendiente = false;
+
+  /// Si el «terminó» no llega (se pausó en los últimos segundos), era una pausa de verdad.
+  void _vigilarFin() {
+    _finPendiente = true;
+    final gen = _gen;
+    Timer(const Duration(seconds: 3), () {
+      if (_desechado || !_finPendiente || gen != _gen) return;
+      _finPendiente = false;
+      if (estado == EstadoRepro.cargando && !_activo.player.state.playing) _fijarEstado(EstadoRepro.pausa);
+    });
   }
 
   void _alEsperar(_Motor m, bool esperando) {
@@ -2051,6 +2247,7 @@ class Reproductor extends ChangeNotifier {
   }
 
   void _alTerminar(_Motor m) {
+    _finPendiente = false;
     final t = _traspaso;
     if (t != null) {
       if (identical(m, t['saliente'])) _terminarTraspaso(true);
@@ -2144,6 +2341,8 @@ class Reproductor extends ChangeNotifier {
     switch (d.accion) {
       case Recarga.reintentar:
         streams.olvidar(vid);
+        // si fallaba la copia adelantada, se tira: el reintento va por internet (forzarStream)
+        if (_suenaPrevia) cachePrevia.descartar(vid);
         final gen0 = _gen;
         final inicio0 = posicion.value;
         final pausado0 = estado == EstadoRepro.pausa;
@@ -2156,10 +2355,14 @@ class Reproductor extends ChangeNotifier {
         });
       case Recarga.saltar:
         unawaited(_apagar(_activo));
-        _fijarEstado(EstadoRepro.parado);
+        // una copia adelantada que no abre se tira (la próxima vez, por internet)
+        if (_suenaPrevia) cachePrevia.descartar(vid);
+        final hayMas = proximas.isNotEmpty || pos + 1 < secuencia.length;
+        // si sigue otra, «cargando»: Android no saca a Caudal de primer plano entre las dos
+        _fijarEstado(hayMas ? EstadoRepro.cargando : EstadoRepro.parado);
         _aviso('No se pudo reproducir esta canción. Pasamos a la siguiente.');
         final gen = _gen;
-        if (proximas.isNotEmpty || pos + 1 < secuencia.length) {
+        if (hayMas) {
           Timer(const Duration(milliseconds: 1500), () {
             if (gen == _gen) siguiente();
           });
@@ -2176,9 +2379,32 @@ class Reproductor extends ChangeNotifier {
   void _fijarEstado(EstadoRepro e) {
     if (e == estado) return;
     estado = e;
+    final marca = ++_marcaEstado;
     notifyListeners();
     if (e == EstadoRepro.pausa || e == EstadoRepro.parado) guardarSesion();
+    // «cargando» mantiene a Caudal en primer plano y despierto: si se quedara así sin que nada
+    // cargue (una búsqueda que se perdió), al rato pasa a pausa y suelta la batería
+    if (e == EstadoRepro.cargando) _vigilarCargando(marca, _gen);
   }
+
+  void _vigilarCargando(int marca, int gen) {
+    Timer(esperaCargandoMaxima, () {
+      if (_desechado || marca != _marcaEstado || estado != EstadoRepro.cargando) return;
+      // se está abriendo otra canción, cambiando de motor, suena en la tele o el motor carga de verdad
+      if (gen != _gen || _renovando || cast.activo || _activo.player.state.playing || _activo.player.state.buffering) {
+        return _vigilarCargando(marca, _gen);
+      }
+      debugPrint('Caudal: ${esperaCargandoMaxima.inSeconds} s «cargando» sin que nada cargue: pausa');
+      _fijarEstado(EstadoRepro.pausa);
+    });
+  }
+
+  /// Cada cambio de estado (para saber si sigue el mismo «cargando»).
+  int _marcaEstado = 0;
+
+  /// Lo más que se espera en «cargando» sin que el motor cargue nada (la radio tiene 40 s de tope,
+  /// el enlace 20 s y cada reintento otros tantos).
+  static const esperaCargandoMaxima = Duration(seconds: 90);
 
   // ------------------------------------------------------------ fundido
 
@@ -2218,18 +2444,20 @@ class Reproductor extends ChangeNotifier {
     final local = coleccion.estaDescargada(sig)
         ? (sig['archivo'] as String? ?? coleccion.copiaLocal(sig['video_id'] as String?)?['archivo'] as String?)
         : null;
+    final previa = local == null ? _copiaPrevia(sig, usar: true) : null;
     if (local != null) {
       f = Fuente.archivo(local, videoId: '${sig['video_id'] ?? ''}');
+    } else if (previa != null) {
+      f = Fuente.archivo(previa, videoId: '${sig['video_id'] ?? ''}', previa: true);
     } else if ('${sig['video_id'] ?? ''}'.isNotEmpty) {
-      f = streams.enCache('${sig['video_id']}', video: false, calidad: ajustes.texto('calidad_audio'),
-          codec: _codecVideo);
+      f = streams.enCache('${sig['video_id']}', video: false, calidad: _calidadAudio, codec: _codecVideo);
     }
     if (f == null) {
       // la siguiente aun no tiene enlace: se pide ya para el proximo intento
       final vid = '${sig['video_id'] ?? ''}';
       if (vid.isNotEmpty && _resolviendoSiguiente != vid) {
         _resolviendoSiguiente = vid;
-        streams.resolver(vid, video: false, calidad: ajustes.texto('calidad_audio'), codec: _codecVideo)
+        streams.resolver(vid, video: false, calidad: _calidadAudio, codec: _codecVideo)
             .catchError((_) => Fuente(url: ''));
       }
       return;
@@ -2287,6 +2515,7 @@ class Reproductor extends ChangeNotifier {
     _tramosDj = tramos;
     duracion.value = Duration(seconds: (objetivoPista['duracion'] as num?)?.toInt() ?? 0);
     posicion.value = Duration.zero;
+    _ultimoGuardado = DateTime(2000); // otra canción: la sesión se guarda en cuanto avance
     notifyListeners();
     _pasosFundido = Timer.periodic(const Duration(milliseconds: 50), (_) => _pasoFundido());
     _prepararExtras(_gen);
@@ -2337,7 +2566,7 @@ class Reproductor extends ChangeNotifier {
     }
     if (avance >= 1) {
       _eq3.remove(saliente);
-      _apagar(saliente).whenComplete(() => _ponerAf(saliente, ''));
+      _apagar(saliente).whenComplete(() => _ponerAf(saliente, '').whenComplete(_cambiarMotorLibre));
       _fundido = null;
       _pasosFundido?.cancel();
       _activo.fijarVolumen(_salida);
@@ -2535,6 +2764,7 @@ class Reproductor extends ChangeNotifier {
     final archivo = p['archivo'] as String?;
     if (archivo != null && archivo.isNotEmpty && coleccion.estaDescargada(p)) local = archivo;
     local ??= coleccion.copiaLocal(p['video_id'] as String?)?['archivo'] as String?;
+    local ??= _copiaPrevia(p); // la adelantada con wifi: se analiza sin gastar datos
     if (local != null && local.isNotEmpty) return local;
     final vid = '${p['video_id'] ?? ''}';
     final directa = '${p['url_directa'] ?? ''}';
@@ -2542,8 +2772,7 @@ class Reproductor extends ChangeNotifier {
     if (internet.sinInternet) return null;
     try {
       final f = await streams
-          .resolver(vid, video: false, calidad: ajustes.texto(Red.conDatos ? 'calidad_audio_datos' : 'calidad_audio'),
-              codec: _codecVideo)
+          .resolver(vid, video: false, calidad: _calidadAudio, codec: _codecVideo)
           .timeout(const Duration(seconds: 20));
       final u = f.audioUrl ?? f.url;
       return u.isEmpty ? null : u;
@@ -2625,14 +2854,17 @@ class Reproductor extends ChangeNotifier {
           ? (sig['archivo'] as String? ?? coleccion.copiaLocal(sig['video_id'] as String?)?['archivo'] as String?)
           : null;
       final directa = '${sig['url_directa'] ?? ''}';
+      final previa = local == null ? _copiaPrevia(sig, usar: true) : null;
       if (local != null) {
         f = Fuente.archivo(local, videoId: vid);
+      } else if (previa != null) {
+        f = Fuente.archivo(previa, videoId: vid, previa: true);
       } else if (vid.isNotEmpty) {
-        f = streams.enCache(vid, video: false, calidad: ajustes.texto('calidad_audio'), codec: _codecVideo);
+        f = streams.enCache(vid, video: false, calidad: _calidadAudio, codec: _codecVideo);
         if (f == null && _resolviendoSiguiente != vid) {
           // aún sin enlace: se pide ya y se arma en el próximo aviso
           _resolviendoSiguiente = vid;
-          unawaited(streams.resolver(vid, video: false, calidad: ajustes.texto('calidad_audio'), codec: _codecVideo)
+          unawaited(streams.resolver(vid, video: false, calidad: _calidadAudio, codec: _codecVideo)
               .then((_) {}, onError: (_) {}));
         }
       } else if (directa.startsWith('http')) {
@@ -2902,9 +3134,10 @@ class Reproductor extends ChangeNotifier {
       '|',
       for (final p in proximas) p['clave'],
     ]);
+    final donde = _posicionParaGuardar;
     if (cola == _colaGuardada) {
       await coleccion.guardarEstado('sesion_posicion',
-          {'clave': '${actual!['clave']}', 'posicion': posicion.value.inMilliseconds});
+          {'clave': '${actual!['clave']}', 'posicion': donde.inMilliseconds});
       return;
     }
     _colaGuardada = cola;
@@ -2916,8 +3149,20 @@ class Reproductor extends ChangeNotifier {
       'pos': pos - ini,
       'proximas': [for (final p in proximas.take(100)) limpia(p)],
       'contexto': contexto,
-      'posicion': posicion.value.inMilliseconds,
+      'posicion': donde.inMilliseconds,
     });
+  }
+
+  /// Dónde va de verdad: la posición publicada va frenada (cada 1 s en segundo plano); la del
+  /// motor es la exacta. En un fundido o traspaso, la publicada (es la de la canción nueva).
+  Duration get _posicionParaGuardar {
+    if (!kIsWeb && estado == EstadoRepro.sonando && _traspaso == null && _fundido == null && !cast.activo) {
+      try {
+        final p = _activo.player.state.position;
+        if (p > Duration.zero) return p;
+      } catch (_) {}
+    }
+    return posicion.value;
   }
 
   Future<bool> restaurarSesion() async {
@@ -2946,8 +3191,14 @@ class Reproductor extends ChangeNotifier {
 
   void _aviso(String t) => _avisos.add(t);
 
+  bool _desechado = false;
+
   @override
   Future<void> dispose() async {
+    _desechado = true;
+    ajustes.removeListener(_alCambiarAjustes);
+    VidaApp.primerPlano.removeListener(_alCambiarPrimerPlano);
+    if (!kIsWeb) cachePrevia.cerrar();
     _relojApagado?.cancel();
     _pasosFundido?.cancel();
     _regresoDj?.cancel();
@@ -2959,6 +3210,23 @@ class Reproductor extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// ¿Está [posicion] en el final de la canción? (lo que queda cabe en el último aviso del motor)
+@visibleForTesting
+bool esFinDeCancion({required Duration posicion, required Duration duracion}) =>
+    duracion > const Duration(seconds: 5) && duracion - posicion <= const Duration(milliseconds: 1500);
+
+/// La calidad del sonido por internet: con wifi la normal; con datos la de datos, o la más ligera
+/// si está puesto el ahorro (nucleo/ahorro.dart).
+@visibleForTesting
+String calidadAudioPara({required bool conDatos, required bool ahorro, required String wifi, required String datos}) =>
+    !conDatos ? wifi : (ahorro ? 'ahorro' : datos);
+
+/// Cada cuánto se guarda la sesión mientras suena. En segundo plano más a menudo: es cuando Android
+/// puede cerrar Caudal sin avisar, y así al volver se retoma a pocos segundos de donde iba.
+@visibleForTesting
+Duration cadaGuardarSesion({required bool fondo}) =>
+    fondo ? const Duration(seconds: 8) : const Duration(seconds: 20);
 
 /// Si una canción que suena por internet acabó antes de tiempo (corte de conexión, no un final de
 /// verdad): le faltaban más de 8 s y más del 3 % de su duración.

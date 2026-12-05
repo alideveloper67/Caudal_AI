@@ -154,7 +154,7 @@ class Streams {
 class Fuente {
   Fuente({required this.url, this.audioUrl, this.alto = 0, this.fps = 0, this.videoCodec = '',
       this.audioCodec = '', this.abr = 0, this.alturas = const [], this.archivo = '', this.videoId = '',
-      this.lufs});
+      this.lufs, this.previa = false});
 
   final String url;
   final String? audioUrl;
@@ -170,18 +170,22 @@ class Fuente {
   final String videoId;
   final double? lufs;
 
+  /// ¿Es una copia adelantada con wifi? (nucleo/cache_previa.dart: no está en «Descargados»)
+  final bool previa;
+
   bool get local => archivo.isNotEmpty;
 
   /// ¿Suena con el recuadro de YouTube? (solo en la web)
   bool get esYouTubeWeb => url.startsWith('yt:');
 
-  factory Fuente.archivo(String ruta, {String videoId = ''}) =>
-      Fuente(url: ruta, archivo: ruta, videoId: videoId, lufs: RegistroSonoridad.i.lufs(videoId));
+  factory Fuente.archivo(String ruta, {String videoId = '', bool previa = false}) =>
+      Fuente(url: ruta, archivo: ruta, videoId: videoId, lufs: RegistroSonoridad.i.lufs(videoId), previa: previa);
 
   /// Lo que se muestra en la insignia de calidad.
   String get insignia {
     if (url.startsWith('web:')) return 'TU MÚSICA';
     if (url.startsWith('https://api.audius.co/')) return 'AUDIUS';
+    if (previa) return 'PRECARGADA';
     if (local) return kIsWeb && url.startsWith('http') ? 'COMUNIDAD' : 'EN EL TELÉFONO';
     if (url.startsWith('yt:')) return 'YOUTUBE';
     if (alto > 0) {

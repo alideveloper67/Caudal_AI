@@ -14,6 +14,7 @@ import '../premium/nombre_color.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'fiesta_pagina.dart';
+import 'juntos_mando.dart';
 
 /// "Escuchar juntos": crear una sala, unirse con código o enlace, ver quién
 /// está y mandar reacciones. La sala sigue abierta aunque se cierre esta
@@ -101,7 +102,7 @@ class _JuntosPaginaState extends State<JuntosPagina> {
           _Bloque(
             icono: Icons.podcasts_rounded,
             titulo: 'Crear una sala',
-            texto: 'Tú pones la música; los demás la oyen sincronizada.',
+            texto: 'Todos oyen lo mismo a la vez y cualquiera puede elegir la canción.',
             child: FilledButton.icon(
               onPressed: _ocupado ? null : _crear,
               icon: const Icon(Icons.add_rounded),
@@ -289,6 +290,8 @@ class _VistaSalaState extends State<_VistaSala> {
             _codigo(sala),
             const SizedBox(height: 18),
             _sonando(sala),
+            const SizedBox(height: 14),
+            MandoSala(sala: sala),
             const SizedBox(height: 22),
             Text('En la sala (${sala.miembros.length})', style: estiloTituloSeccion),
             const SizedBox(height: 6),
@@ -391,6 +394,15 @@ class _VistaSalaState extends State<_VistaSala> {
                 style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, height: 1.15)),
             if (p != null && '${p['artista'] ?? ''}'.isNotEmpty)
               Text('${p['artista']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: estiloSecundario),
+            if (sala.textoPuestaPor != null) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(color: C.acento.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(20)),
+                child: Text(sala.textoPuestaPor!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: C.acento)),
+              ),
+            ],
             const SizedBox(height: 8),
             Row(children: [
               Icon(Icons.headphones_rounded, size: 15, color: C.acento),
@@ -531,6 +543,23 @@ class ControlReproductor implements ControlJuntos {
   Future<void> pausar() => r.pausar();
   @override
   Future<void> reanudar() => r.reanudar();
+
+  @override
+  Future<void> tocarAhora(Json pista) async {
+    final p = Json.of(pista);
+    if (r.actual == null) {
+      await r.reproducirLista([p], contexto: {'tipo': 'juntos', 'id': '', 'titulo': titulo});
+      return;
+    }
+    // suena ya y lo que estaba en la cola sigue detrás
+    r.insertarProxima(0, p);
+    await r.saltarAProxima(0);
+  }
+
+  @override
+  Future<void> siguiente() => r.siguiente();
+  @override
+  Future<void> anterior() => r.anterior();
   @override
   void addListener(VoidCallback f) => r.addListener(f);
   @override
