@@ -26,6 +26,14 @@ AJ_ORIGINAL = "letra_ver_original"
 AJ_PRONUNCIACION = "letra_pronunciacion"
 AJ_TRADUCCION = "traducir_letra"
 AJ_APRENDER = "letra_aprender"
+AJ_TRADUCIR_A = "letra_traducir_a"               # a qué idioma ('' = el de la PC)
+
+# los idiomas que se pueden elegir para la traducción (el primero, '' = el de la PC); como en el teléfono
+IDIOMAS_TRADUCCION = [
+    ("", "El de tu PC"),
+    ("es", "Español"), ("en", "Inglés"), ("pt", "Portugués"), ("fr", "Francés"), ("it", "Italiano"),
+    ("de", "Alemán"), ("ja", "Japonés"), ("ko", "Coreano"), ("zh-CN", "Chino"), ("ru", "Ruso"),
+]
 
 _vivos = weakref.WeakSet()
 
@@ -77,6 +85,59 @@ def poner(ctx, clave, valor):
                 f()
             except RuntimeError:                         # ya borrada
                 pass
+
+
+def destino(ajustes):
+    """El idioma al que se traduce la letra ahora mismo («es», «en»…): el elegido o el de la PC."""
+    return traductor.destino_de(ajustes)
+
+
+def nombre_destino(ajustes):
+    """«Español», «Inglés»… del idioma al que se traduce."""
+    d = destino(ajustes)
+    for c, n in IDIOMAS_TRADUCCION:
+        if c and c == d:
+            return n
+    return palabras_aprendidas.nombre_idioma(d)
+
+
+def poner_destino(ctx, codigo):
+    """Cambia el idioma de la traducción, lo guarda y las letras abiertas se vuelven a traducir."""
+    ctx.ajustes[AJ_TRADUCIR_A] = str(codigo or "")
+    try:
+        ctx.ajustes.guardar()
+    except Exception:  # noqa: BLE001
+        pass
+    for v in list(_vivos):
+        f = getattr(v, "al_cambiar_idiomas", None)
+        if f is not None:
+            try:
+                f()
+            except RuntimeError:
+                pass
+
+
+def filas_traduccion(seccion, ctx):
+    """Ajustes › Letra de las canciones: «Traducir la letra» y «Traducir al», más las traducciones guardadas
+    para verlas sin conexión. Devuelve (casilla, desplegable)."""
+    from PySide6.QtWidgets import QCheckBox, QComboBox
+    casilla = QCheckBox()
+    casilla.setChecked(capas(ctx.ajustes)[2])
+    casilla.setCursor(Qt.PointingHandCursor)
+    casilla.toggled.connect(lambda si: poner(ctx, AJ_TRADUCCION, si))
+    seccion.fila("Traducir la letra", "La traducción debajo de cada verso, en la letra, el karaoke y la Escena. "
+                 "Lo que se traduce queda guardado y se ve sin conexión.", casilla)
+    combo = QComboBox()
+    elegido = str(ctx.ajustes.get(AJ_TRADUCIR_A, "") or "")
+    for c, n in IDIOMAS_TRADUCCION:
+        combo.addItem(f"{n} ({palabras_aprendidas.nombre_idioma(traductor.idioma_del_sistema())})" if not c else n, c)
+    i = combo.findData(elegido)
+    combo.setCurrentIndex(i if i >= 0 else 0)
+    combo.currentIndexChanged.connect(lambda _i: poner_destino(ctx, combo.currentData()))
+    n = traductor.cuantas_guardadas()
+    seccion.fila("Traducir al", (f"{n} letras traducidas guardadas en esta PC." if n
+                                 else "Por defecto, al idioma de tu PC."), combo)
+    return casilla, combo
 
 
 def elegir_capas(texto, pronunciacion, traduccion, ajustes):
@@ -181,12 +242,20 @@ class BotonIdiomas(QToolButton):
         for clave, nombre, puesto, ayuda in (
                 (AJ_ORIGINAL, "Original", o, "La letra tal como se canta"),
                 (AJ_PRONUNCIACION, "Pronunciación", p, "En letras latinas: romaji, coreano, pinyin, cirílico"),
-                (AJ_TRADUCCION, "Traducción", t, "Al español, debajo de cada línea")):
+                (AJ_TRADUCCION, "Traducción", t, f"Al {nombre_destino(self.ctx.ajustes).lower()}, debajo de cada línea")):
             a = m.addAction(nombre)
             a.setCheckable(True)
             a.setChecked(puesto)
             a.setToolTip(ayuda)
             a.toggled.connect(lambda si, c=clave: self._poner_capa(c, si))
+        sub = m.addMenu(f"Traducir al: {nombre_destino(self.ctx.ajustes)}")
+        sub.setStyleSheet(MENU)
+        elegido = str(self.ctx.ajustes.get(AJ_TRADUCIR_A, "") or "")
+        for c, n in IDIOMAS_TRADUCCION:
+            x = sub.addAction(n)
+            x.setCheckable(True)
+            x.setChecked(c == elegido)
+            x.triggered.connect(lambda _=False, c=c: poner_destino(self.ctx, c))
         m.addSeparator()
         a = m.addAction("Modo aprender: toca una palabra")
         a.setCheckable(True)

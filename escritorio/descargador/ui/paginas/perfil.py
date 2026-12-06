@@ -152,7 +152,15 @@ class PaginaPerfil(Pagina):
             self._social_arriba(p, ps, color, poner, sonador)
         est = self._estadisticas(p, color)
         poner(est)
-        if p["afinidad"] is not None:
+        if not p["es_mio"] and p.get("id") and p.get("relacion") == "amigo":
+            # entre amigos: qué suena ahora (con «Escuchar juntos») y la compatibilidad con su porqué;
+            # con una base vieja, la afinidad de siempre
+            from ..compatibilidad_ui import EscuchandoEnPerfil, TarjetaCompatibilidad
+            col.addWidget(EscuchandoEnPerfil(self.ctx, p["id"], S.nombre_visible(p), color))   # sola si suena algo
+            col.addWidget(TarjetaCompatibilidad(
+                self.ctx, p["id"], S.nombre_visible(p), color,
+                respaldo=self._afinidad(p, color) if p["afinidad"] is not None else None))
+        elif p["afinidad"] is not None:
             poner(self._afinidad(p, color))
         if not p["es_mio"] and p.get("id"):
             from .chat_musical import LoQueLosDosAman
@@ -546,6 +554,10 @@ class PaginaPerfil(Pagina):
         return caja
 
     # ------------------------------------------------------------ acciones
+    def _abrir_adn(self):
+        from ..adn_musical import abrir_adn
+        abrir_adn(self.ctx, self.window())
+
     def _acciones(self, p):
         fila = QHBoxLayout()
         fila.setSpacing(8)
@@ -557,6 +569,7 @@ class PaginaPerfil(Pagina):
             if not p["privado"]:
                 self.bt_compartir = self._boton_compartir()
                 fila.addWidget(self.bt_compartir)
+            fila.addWidget(PC.boton("Tu ADN musical", "contorno", "estrella", al_pulsar=self._abrir_adn))
             estado = "Público" if p["publico"] else "Privado"
             ayuda = ("Cualquier persona mayor de 18 años puede verlo en Perfiles de Caudal." if p["publico"]
                      else "Solo tus amigos lo ven. Puedes hacerlo público al editar.")

@@ -18,6 +18,9 @@ Cada tramo continuo de un plato (de un salto, bucle o pausa al siguiente) se cal
 cola (ecos y reverberación siguen sonando al saltar, como en vivo). Después va la ganancia del canal y el
 limitador, y se suman los dos platos (los techos de los limitadores suman 0,95: no satura).
 
+Lo que suena por el mezclador propio (scratch, giro hacia atrás y sampler, ver `platos_mezclador`) no se vuelve a
+calcular: se anotó muestra a muestra mientras sonaba y se suma tal cual en su instante.
+
     plan = planificar(eventos, fin)                    # puro: tramos, marcas (se prueba sin audio)
     renderizar(eventos, fin, destino_wav, progreso)   # ffmpeg + numpy
     exportar(wav, carpeta, titulo, marcas, ...)       # MP3 (o M4A) con capítulos, .cue y lista en texto
@@ -81,7 +84,25 @@ class Tramo:
 def _por_plato(eventos):
     salida = {}
     for t, plato, tipo, datos in sorted(eventos, key=lambda e: e[0]):
+        if tipo == "audio":            # lo que sonó por el mezclador propio: se suma aparte (ver `audio_propio`)
+            continue
         salida.setdefault(plato, []).append((t, tipo, datos))
+    return salida
+
+
+def audio_propio(eventos):
+    """[(instante, bloque [n, 2])] de lo que sonó por el mezclador propio (scratch, giro hacia atrás, sampler):
+    ya lleva la ganancia de su canal y el máster, así que se suma tal cual."""
+    return [(t, d) for t, _p, tipo, d in eventos if tipo == "audio"]
+
+
+def sumar_audio_propio(salida, eventos):
+    for t, bloque in audio_propio(eventos):
+        i0 = int(round(t * SR))
+        if i0 >= len(salida) or i0 < 0:
+            continue
+        j = min(len(salida), i0 + len(bloque))
+        salida[i0:j] += np.asarray(bloque, np.float32)[:j - i0]
     return salida
 
 
@@ -389,6 +410,7 @@ def renderizar(eventos, fin, destino_wav, progreso=None, cancelar=None, exe=None
             salida[:n] += y[:n]
             if progreso:
                 progreso(0.85 + 0.1 * (k + 1) / len(canales), "Mezclando los platos…")
+        sumar_audio_propio(salida, eventos)
         pico = float(np.max(np.abs(salida))) if len(salida) else 0.0
         escribir_wav(destino_wav, salida)
         if progreso:

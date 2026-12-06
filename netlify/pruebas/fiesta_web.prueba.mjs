@@ -61,6 +61,36 @@ ok(L.quedan({ ...f, limite: 0 }) === Infinity && /todas las que quieras/.test(L.
 ok(L.quedan({ ...f, abierta: false }) === 0, 'cerrada: 0');
 ok(L.yaEsta(f, 'DDDDDDDDDDD') && L.yaEsta(f, 'AAAAAAAAAAA') && !L.yaEsta(f, 'ZZZZZZZZZZZ'), 'ya está en la cola o sonando');
 
+// fiesta_dj.sql: orden de DJ, pedidos por aprobar, rechazos y caducidad
+const dj = L.leerFiesta({
+  codigo: 'ABC234', abierta: true, limite: 3, version: 2, aprobar: true, orden_dj: true, rechazos: 1, esperando: 1,
+  cola: [
+    { id: 1, video_id: 'AAAAAAAAAAA', votos: 5 },
+    { id: 2, video_id: 'BBBBBBBBBBB', votos: 0, puesto: 1 },
+    { id: 3, video_id: 'CCCCCCCCCCC', votos: 1, puesto: 2 },
+  ],
+  mis_pedidos: [
+    { id: 7, video_id: 'EEEEEEEEEEE', titulo: 'Espera', estado: 'pendiente' },
+    { id: 8, video_id: 'FFFFFFFFFFF', titulo: 'No', estado: 'rechazada', motivo: 'rechazada' },
+    { id: 9, video_id: 'GGGGGGGGGGG', titulo: 'Tarde', estado: 'rechazada', motivo: 'caducada' },
+    { id: 10, video_id: 'HHHHHHHHHHH', estado: 'cola' },
+  ],
+  sonadas: [{ id: 4, video_id: 'DDDDDDDDDDD', estado: 'sonada' }],
+});
+ok(dj.cola.map((c) => c.id).join() === '2,3,1', 'orden de DJ: por puesto; sin puesto, detrás');
+ok(L.votarLocal(dj, 1, true).cola.map((c) => c.id).join() === '2,3,1', 'votar no rompe el orden de DJ');
+ok(dj.mis_pedidos.length === 3, 'mis pedidos: solo esperando o rechazados');
+ok(L.textoPedido(dj.mis_pedidos[0]) === 'Esperando que el anfitrión la apruebe', 'pedido esperando');
+ok(L.textoPedido(dj.mis_pedidos[1]) === 'El anfitrión no la aprobó', 'pedido rechazado');
+ok(L.textoPedido(dj.mis_pedidos[2]) === 'Nadie la aprobó a tiempo', 'pedido caducado');
+ok(L.yaEsta(dj, 'EEEEEEEEEEE') && L.yaEsta(dj, 'DDDDDDDDDDD') && !L.yaEsta(dj, 'FFFFFFFFFFF'), 'esperando o ya sonó = ya está; rechazada se puede volver a pedir');
+ok(/apruebe/.test(L.textoPedida(dj)) && /Vótala/.test(L.textoPedida(f)), 'aviso al pedir según si hay que aprobar');
+ok(/como un DJ/.test(L.textoCola(dj)) && /más votadas/.test(L.textoCola(f)), 'texto de la cola');
+ok(/solo puedes votar/.test(L.textoQuedan({ ...dj, rechazos: 3 })), '3 rechazos: solo votar');
+ok(/12 horas/.test(L.textoFin(L.leerFiesta({ codigo: 'X', abierta: false, caducada: true }))) && /cerró/.test(L.textoFin(f)), 'por qué terminó');
+ok(L.leerFiesta({ codigo: 'X', cola: [{ id: 1, video_id: 'AAAAAAAAAAA', votos: 0, puesto: 1 }, { id: 2, video_id: 'BBBBBBBBBBB', votos: 2 }] })
+  .cola.map((c) => c.id).join() === '2,1', 'sin orden de DJ, mandan los votos');
+
 // lo que suena
 ok(L.posicionAhora(f.sonando, 2000, 0) === 6100, 'posición avanza con el reloj');
 ok(L.posicionAhora({ ...f.sonando, pausa: true }, 99999, 0) === 5000, 'en pausa no avanza');

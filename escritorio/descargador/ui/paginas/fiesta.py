@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """«Fiesta»: el anfitrión enseña un QR; los invitados piden y votan canciones
-desde su teléfono (página web, sin instalar nada) y esta PC las pone.
+desde su teléfono (página web, sin instalar nada, o su app de Caudal) y esta PC
+las pone. Puede aprobar cada pedido y dejar que Caudal ordene la cola como un DJ
+(tempo, tono y energía, con los votos adelantando canciones).
 
 La fiesta vive en el ControlFiesta de la app (descargador/fiesta.py): sigue
 abierta aunque se cierre esta ventana, hasta pulsar «Cerrar la fiesta».
@@ -13,6 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit
                                QVBoxLayout, QWidget)
 
 from ... import fiesta as F
+from ... import fiesta_dj
 from ... import qr
 from .. import iconos
 from ..componentes import Portada, _borrar_layout
@@ -119,17 +122,35 @@ class PaginaFiesta(QWidget):
         self.campo_limite.setValue(F.LIMITE_DEFECTO)
         self.campo_limite.setFixedWidth(90)
         caja.addWidget(self.campo_limite)
+        self.cr_aprobar = QCheckBox("Aprobar cada pedido antes de que entre a la cola")
+        caja.addWidget(self.cr_aprobar)
+        self.cr_orden = QCheckBox("Ordenar como un DJ (por tempo, tono y energía; los votos las adelantan)")
+        self.cr_orden.setChecked(True)
+        caja.addWidget(self.cr_orden)
         self.bt_crear = QPushButton("Empezar la fiesta")
         self.bt_crear.setObjectName("principal")
         self.bt_crear.setCursor(Qt.PointingHandCursor)
         self.bt_crear.clicked.connect(self._crear)
         caja.addWidget(self.bt_crear, 0, Qt.AlignLeft)
+        otra = self._caja(v)
+        otra.addWidget(_etiqueta("¿La fiesta es de un amigo? Entra con su código y pide canciones desde esta PC.",
+                                 "secundario"))
+        self.bt_unirme = QPushButton("Unirme a la fiesta de un amigo")
+        self.bt_unirme.setObjectName("contorno")
+        self.bt_unirme.setCursor(Qt.PointingHandCursor)
+        self.bt_unirme.clicked.connect(self._unirme)
+        otra.addWidget(self.bt_unirme, 0, Qt.AlignLeft)
         v.addStretch(1)
         return w
 
+    def _unirme(self):
+        from .fiesta_invitado import abrir_ventana as abrir_invitado
+        abrir_invitado(self.ctx, self.window())
+
     def _crear(self):
         self.et_error.hide()
-        self.c.crear(self.campo_nombre.text().strip(), self.campo_limite.value())
+        self.c.crear(self.campo_nombre.text().strip(), self.campo_limite.value(),
+                     aprobar=self.cr_aprobar.isChecked(), orden_dj=self.cr_orden.isChecked())
 
     def _mostrar_error(self, texto):
         self.et_error.setText(texto)
@@ -186,6 +207,27 @@ class PaginaFiesta(QWidget):
         self.auto.setToolTip("Cuando a tu canción le quedan unos segundos, suena la más votada de la fiesta.")
         self.auto.toggled.connect(self.c.poner_auto)
         caja.addWidget(self.auto)
+        self.ch_orden = QCheckBox("Ordenar como un DJ")
+        self.ch_orden.setToolTip("Por tempo, tono y energía, para que encajen al mezclar. Los votos las adelantan "
+                                 "y ninguna se queda esperando para siempre.")
+        self.ch_orden.toggled.connect(lambda si: self.c.ajustar(orden_dj=si))
+        caja.addWidget(self.ch_orden)
+        self.ch_aprobar = QCheckBox("Aprobar cada pedido")
+        self.ch_aprobar.setToolTip("Lo que piden espera a que digas que sí. Al apagarlo, lo que esperaba entra a la cola.")
+        self.ch_aprobar.toggled.connect(lambda si: self.c.ajustar(aprobar=si))
+        caja.addWidget(self.ch_aprobar)
+        self.aviso_caduca = QFrame()
+        self.aviso_caduca.setObjectName("caja")
+        hc = QHBoxLayout(self.aviso_caduca)
+        hc.setContentsMargins(12, 8, 8, 8)
+        self.et_caduca = _etiqueta("", "ayuda")
+        hc.addWidget(self.et_caduca, 1)
+        self.bt_alargar = QPushButton("Alargar 12 h")
+        self.bt_alargar.setObjectName("contorno")
+        self.bt_alargar.setCursor(Qt.PointingHandCursor)
+        self.bt_alargar.clicked.connect(self.c.alargar)
+        hc.addWidget(self.bt_alargar)
+        izq.addWidget(self.aviso_caduca)
         self.bt_cerrar = QPushButton("Cerrar la fiesta")
         self.bt_cerrar.setObjectName("contorno")
         self.bt_cerrar.setCursor(Qt.PointingHandCursor)
@@ -228,8 +270,10 @@ class PaginaFiesta(QWidget):
         ht.addLayout(vt, 1)
         der.addWidget(tarjeta)
 
-        der.addWidget(_etiqueta("Siguientes", "titulo_seccion"))
-        der.addWidget(_etiqueta("Suenan primero las más votadas por tus invitados.", "ayuda"))
+        self.et_siguientes = _etiqueta("Siguientes", "titulo_seccion")
+        der.addWidget(self.et_siguientes)
+        self.et_explica = _etiqueta("Suenan primero las más votadas por tus invitados.", "ayuda")
+        der.addWidget(self.et_explica)
         self.zona = QScrollArea()
         self.zona.setWidgetResizable(True)
         self.zona.setFrameShape(QFrame.NoFrame)
@@ -281,6 +325,7 @@ class PaginaFiesta(QWidget):
         sub = QLabel(" · ".join(x for x in (c["artista"], quien) if x))
         sub.setStyleSheet(f"color:{C['texto3']};background:transparent;")
         col.addWidget(sub)
+        self._linea_ritmo(col, c)
         h.addLayout(col, 1)
         votos = QLabel(f"♥ {c['votos']}")
         votos.setObjectName("votos")
@@ -299,6 +344,46 @@ class PaginaFiesta(QWidget):
         quitar.setToolTip("Quitarla de la cola de la fiesta")
         quitar.clicked.connect(lambda _=False, i=c["id"]: self.c.quitar(i))
         h.addWidget(quitar)
+        return caja
+
+    def _linea_ritmo(self, col, c):
+        texto = fiesta_dj.texto_ritmo(self.c.ritmo_de(c)) if hasattr(self.c, "ritmo_de") else ""
+        if texto:
+            r = QLabel(texto)
+            r.setObjectName("ritmo")
+            r.setStyleSheet(f"color:{C['texto3']};font-size:11px;background:transparent;")
+            col.addWidget(r)
+
+    def _fila_pendiente(self, c):
+        caja = QFrame()
+        caja.setObjectName("caja")
+        h = QHBoxLayout(caja)
+        h.setContentsMargins(10, 8, 10, 8)
+        h.setSpacing(10)
+        p = Portada(44, radio=8)
+        p.set_url(c["miniatura"])
+        h.addWidget(p)
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        t = QLabel(c["titulo"])
+        t.setStyleSheet("font-weight:700;background:transparent;")
+        col.addWidget(t)
+        quien = f"la pide {c['nombre']}" if c["nombre"] else "la pide un invitado"
+        sub = QLabel(" · ".join(x for x in (c["artista"], quien) if x))
+        sub.setStyleSheet(f"color:{C['texto3']};background:transparent;")
+        col.addWidget(sub)
+        self._linea_ritmo(col, c)
+        h.addLayout(col, 1)
+        si = QPushButton("Aprobar")
+        si.setObjectName("principal")
+        si.setCursor(Qt.PointingHandCursor)
+        si.clicked.connect(lambda _=False, i=c["id"]: self.c.decidir(i, True))
+        h.addWidget(si)
+        no = QPushButton("Rechazar")
+        no.setObjectName("contorno")
+        no.setCursor(Qt.PointingHandCursor)
+        no.clicked.connect(lambda _=False, i=c["id"]: self.c.decidir(i, False))
+        h.addWidget(no)
         return caja
 
     # ------------------------------------------------------------ fin
@@ -326,7 +411,7 @@ class PaginaFiesta(QWidget):
             self.bt_crear.setEnabled(not c.creando)
             self.bt_crear.setText("Abriendo la fiesta…" if c.creando else "Empezar la fiesta")
             return
-        if not f["abierta"]:
+        if not f["abierta"] and not f.get("caducada"):
             self.pilas.setCurrentIndex(2)
             return
         self.et_error.hide()
@@ -354,7 +439,47 @@ class PaginaFiesta(QWidget):
             self.et_titulo.setText("Todavía no suena nada")
             self.et_artista.setText("Pon música o espera a que pidan la primera.")
             self.portada.set_url("")
+        # fiesta_dj.sql: interruptores, caducidad y pedidos por aprobar
+        hay_dj = not getattr(c, "sin_funciones_dj", True)
+        for ch, valor in ((self.ch_orden, f.get("orden_dj", False)), (self.ch_aprobar, f.get("aprobar", False))):
+            ch.setVisible(hay_dj)
+            ch.blockSignals(True)
+            ch.setChecked(bool(valor))
+            ch.blockSignals(False)
+        m = F.minutos_restantes(f)
+        if f.get("caducada") or (m is not None and m < 120):
+            self.et_caduca.setText(
+                "La fiesta terminó sola: pasaron sus 12 horas. Alárgala para que sigan pidiendo."
+                if f.get("caducada") else
+                (f"A la fiesta le quedan {m // 60} h {m % 60} min." if m >= 60 else f"A la fiesta le quedan {m} minutos."))
+            self.aviso_caduca.show()
+        else:
+            self.aviso_caduca.hide()
+        dj = f.get("orden_dj", False)
+        self.et_siguientes.setText("Siguientes (orden de DJ)" if dj else "Siguientes")
+        self.et_explica.setText("Caudal las ordena para que encajen al mezclar; los votos las adelantan." if dj
+                                else "Suenan primero las más votadas por tus invitados.")
         _borrar_layout(self.lista)
+        pendientes = f.get("pendientes") or []
+        if f.get("aprobar") or pendientes:
+            fila = QHBoxLayout()
+            fila.addWidget(_etiqueta(f"Pedidos por aprobar ({len(pendientes)})" if pendientes
+                                     else "Pedidos por aprobar", "titulo_seccion"), 1)
+            if len(pendientes) > 1:
+                todos = QPushButton("Aprobar todos")
+                todos.setObjectName("contorno")
+                todos.setCursor(Qt.PointingHandCursor)
+                todos.clicked.connect(self.c.aprobar_todos)
+                fila.addWidget(todos)
+            marco = QWidget()
+            marco.setLayout(fila)
+            self.lista.addWidget(marco)
+            if not pendientes:
+                self.lista.addWidget(_etiqueta("Nadie espera tu aprobación. Si nadie responde, un pedido "
+                                               "caduca a los 30 minutos.", "ayuda"))
+            for cancion in pendientes:
+                self.lista.addWidget(self._fila_pendiente(cancion))
+            self.lista.addWidget(_etiqueta("En la cola", "titulo_seccion"))
         if not f["cola"]:
             vacio = _etiqueta("La cola está vacía. Cuando tus invitados pidan canciones, aparecerán aquí.", "ayuda")
             self.lista.addWidget(vacio)

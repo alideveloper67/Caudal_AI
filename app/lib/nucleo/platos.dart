@@ -245,8 +245,39 @@ AccionCue alPulsarCue({required bool sonando, required double pos, required doub
   return AccionCue.previa;
 }
 
-/// Puntos rápidos (hot cues) por plato.
-const cuantosCues = 4;
+/// Puntos rápidos (hot cues) por plato: los 8 pads del formato compartido «puntos_dj» (`puntos_dj.dart`).
+const cuantosCues = 8;
+
+/// El color de cada pad (ARGB) si el usuario no eligió otro: los de siempre de los equipos de DJ
+/// (rojo, naranja, amarillo, verde, turquesa, azul, violeta y rosa). El mismo orden en la PC.
+const coloresPuntos = [
+  0xFFFF4D5E, 0xFFFF8A2B, 0xFFFFD02B, 0xFF3DDC84,
+  0xFF2BD9D9, 0xFF4D8BFF, 0xFFA36BFF, 0xFFFF5FC8,
+];
+
+/// Los colores entre los que se puede elegir para un pad (los mismos 8).
+const paletaPuntos = coloresPuntos;
+
+/// El salto de un punto rápido. Cuantizado (SYNC encendido o «Q»), mientras suena cae en el mismo
+/// punto del pulso en que va la canción: la mezcla no se descuadra y no hay que esperar al siguiente
+/// golpe. Sin cuantizar (o en pausa, o sin rejilla) va justo al punto guardado.
+double destinoPunto(RejillaPlato r, {required double pos, required double punto, required bool cuantizado,
+    required bool sonando}) {
+  if (!cuantizado || !sonando || !r.valida) return punto;
+  final fase = r.pulsoEn(pos);
+  return r.tiempoDePulso(r.pulsoEn(punto).roundToDouble() + (fase - fase.floorToDouble()));
+}
+
+/// Segundos (de reloj) hasta el siguiente pulso de la rejilla [r] si la canción va por [pos] a
+/// [velocidad]. 0 si cae ahora mismo (menos de [margen] s) o si no hay rejilla. Lo usa el sampler
+/// para sonar «al compás».
+double hastaSiguientePulso(RejillaPlato r, double pos, double velocidad, {double fraccion = 1, double margen = 0.025}) {
+  if (!r.valida || velocidad <= 0 || fraccion <= 0) return 0;
+  final p = r.pulsoEn(pos) / fraccion;
+  final resto = (p.ceilToDouble() - p) * fraccion;
+  final s = resto * r.periodoEn(pos) / velocidad;
+  return s < margen ? 0 : s;
+}
 
 // ============================================================ volumen: canal, crossfader y mpv
 

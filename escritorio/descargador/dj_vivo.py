@@ -37,6 +37,7 @@ SEG_ADELANTO_FILTRO = 0.15  # el filtro procesa el audio que sonará dentro de ~
 SEG_REPLANIFICAR = 0.5      # como mucho, un intento de plan cada medio segundo
 ANALIZAR_POR_DELANTE = 3    # el DJ en vivo analiza las 3 siguientes
 MAX_ORDENAR = 30            # «Ordenar la cola como DJ» mira hasta 30 canciones
+SEG_REINTENTO = 120.0       # una canción que no se pudo escuchar se vuelve a intentar a los 2 minutos
 
 
 class DjFino(QObject):
@@ -59,7 +60,13 @@ class DjFino(QObject):
         self._ultimo_intento = 0.0
         self._barridos = {}         # (id motor, objetivo, comando) -> último valor mandado
         self._analizando = set()
+        self._fallidas = {}         # clave -> cuándo falló su análisis (no se insiste hasta SEG_REINTENTO)
         self._ordenando = None
+        self._orden_previo = None   # (lo que había antes de «Ordenar como DJ», lo que quedó) para deshacer
+        self.ultimo_orden = None    # el resumen del último orden (set_dj.resumen_orden)
+        self.plantilla_siguiente = None  # {"clave", "para": la siguiente} plantilla para el próximo cambio
+        self._precargada = None     # la siguiente para la que ya se pidió la precarga
+        self._eq_b = None           # el ecualizador de un cambio grabado para la que entra
         self._medidas = []          # (posA, error) del enganche (diagnóstico y pruebas)
         self._muestreo = _Muestreo()
         self._vuelta = None         # (motor, plan, pista) mientras la que entró vuelve a su tempo
@@ -163,6 +170,20 @@ class DjFino(QObject):
         paso = self._paso_de(a)
         paso_n = mezcla_dj.normalizar_paso(paso, r._duracion) if paso else None
         automatico = None
+        self._eq_b = None
+        pl = self.plantilla_siguiente
+        if pl and pl.get("para") is b and not paso_n:
+            # la plantilla elegida para este cambio («Subida de fiesta», «Corte seco»…) manda
+            from . import set_dj
+            paso_n = set_dj.paso_de_plantilla(pl["clave"], an_a, r._duracion)
+        elif not paso_n and self.en_vivo:
+            # un cambio que afinaste a mano en el Mezclador para una pareja parecida: se repite
+            from . import set_dj
+            g = set_dj.buscar_grabada(self._grabadas(), an_a, an_b)
+            if g:
+                paso_n = mezcla_dj.normalizar_paso(g["paso"], r._duracion)
+                paso_n["grabada"] = g.get("nombre") or "tu cambio guardado"
+                self._eq_b = g.get("eq")
         if not paso_n and r.ajustes["mezcla_dj"] and not self.en_vivo:
             # «Mezcla DJ» de Ajustes: sus segundos y su cambio de graves, a tempo si encaja
             base = mezcla_dj.normalizar_paso(mezcla_dj.paso_por_defecto(
@@ -178,8 +199,46 @@ class DjFino(QObject):
             ini = r._inicio_dj(b)
             entrada_b = ini if ini > 0.05 else None
         margen = T.margen_de_picos(self._picos(a), self._picos(b))
-        return T.planificar(an_a, an_b, paso=paso_n, fin_a=fin, entrada_b=entrada_b,
+        plan = T.planificar(an_a, an_b, paso=paso_n, fin_a=fin, entrada_b=entrada_b,
                             desde=posA + 1.5, margen=margen, automatico=automatico)
+        if plan is not None:
+            plan.grabada = (paso_n or {}).get("grabada", "")
+        return plan
+
+    def _grabadas(self):
+        """Los cambios grabados (se leen una vez y se refrescan al guardar uno: `olvidar_grabadas`)."""
+        if getattr(self, "_cache_grabadas", None) is None:
+            from . import set_dj
+            try:
+                self._cache_grabadas = set_dj.leer_grabadas(self.r.coleccion)
+            except Exception:  # noqa: BLE001 - sin colección (pruebas)
+                self._cache_grabadas = []
+        return self._cache_grabadas
+
+    def olvidar_grabadas(self):
+        self._cache_grabadas = None
+        if self.fase is None:
+            self.plan = self.plan_para = None
+
+    def fijar_plantilla(self, clave):
+        """La plantilla para el próximo cambio (None la quita). Solo vale para la siguiente que hay ahora."""
+        from . import set_dj
+        sig = self.r._mirar_siguiente()
+        if clave is None or sig is None:
+            self.plantilla_siguiente = None
+        else:
+            if set_dj.plantilla(clave) is None:
+                raise ValueError(clave)
+            self.plantilla_siguiente = {"clave": clave, "para": sig}
+            if self.fase == "preparando":
+                self._soltar_b()
+        if self.fase is None:
+            self.plan = self.plan_para = None
+        self.cambio.emit()
+        if clave and sig is not None:
+            nombre = set_dj.plantilla(clave)[1]
+            self.aviso.emit(f"El próximo cambio será «{nombre}»"
+                            + ("" if self.mezcla_activa() else ". Enciende «DJ en vivo» para que se oiga."))
 
     def vigilar(self, m):
         """Lo llama el reproductor con cada posición de la que suena. True si esta unión la
@@ -209,6 +268,7 @@ class DjFino(QObject):
             self.plan_para = (r._gen, id(sig))
             if self.plan is None:
                 return False
+            self.cambio.emit()                  # ya se sabe cómo y cuándo entrará la siguiente
         p = self.plan
         if self.fase == "volviendo":
             self._acortar_vuelta(posA, p.tA_preparar - 0.5)   # acabar de volver antes de la próxima
@@ -217,6 +277,8 @@ class DjFino(QObject):
             self.fallo_gen = r._gen
             self.plan = None
             return False
+        if self.fase in (None, "volviendo") and posA >= p.tA_preparar - 20.0:
+            self._asegurar_precarga(sig)        # que su audio esté listo cuando toque prepararla
         if self.fase in (None, "volviendo") and posA >= p.tA_preparar:
             if self.fase == "volviendo":
                 self._cerrar_vuelta()           # la siguiente mezcla manda: se acaba de volver ya
@@ -236,6 +298,21 @@ class DjFino(QObject):
         except (TypeError, ValueError):
             return 1.0
 
+    def _asegurar_precarga(self, sig):
+        """Antes la precarga solo se pedía 4 s después de empezar cada canción: si la cola cambiaba
+        luego (reordenar, «a continuación», una ficha), la nueva siguiente no estaba lista a tiempo y el
+        cambio caía al fundido de siempre. Ahora se pide (una vez) para la siguiente que haya."""
+        if sig is None or self._precargada is sig:
+            return
+        if self.r._fuente_lista(sig) is not None:
+            self._precargada = sig
+            return
+        self._precargada = sig
+        try:
+            self.r._precargar()
+        except Exception:  # noqa: BLE001 - sin red: el cambio cae al fundido, como antes
+            pass
+
     def _preparar(self, sig):
         r = self.r
         fuente = r._fuente_lista(sig)
@@ -249,16 +326,17 @@ class DjFino(QObject):
         self.fuente_b = fuente
         # A: sus ganancias (valen 1 hasta la mezcla). Si su cadena no lleva el bloque, se pone.
         ex_a = p.expresiones("a")
-        if "@" + T.ETIQUETA + ":" in (r._af.get(id(A)) or ""):
+        # (el eco largo necesita su propio bloque: los ecos que caen despacio no se cambian con órdenes)
+        if "@" + T.ETIQUETA + ":" in (r._af.get(id(A)) or "") and not getattr(p, "eco_largo", False):
             for o in T.ordenes_expresiones(ex_a):
                 A.comando_filtro(T.ETIQUETA, *o)
         else:
-            r._poner_af(A, self._cadena(r.actual, ex_a, p.rA.an))
+            r._poner_af(A, self._cadena(r.actual, ex_a, p.rA.an, eco_largo=getattr(p, "eco_largo", False)))
         self._expr = {id(A): ex_a, id(B): p.expresiones("b")}
         # B: en pausa, en su punto, con su bloque ya programado
         B.detener()
         r._af.pop(id(B), None)
-        r._poner_af(B, self._cadena(sig, self._expr[id(B)], p.rB.an, estirar=p.estira))
+        r._poner_af(B, self._cadena(sig, self._expr[id(B)], p.rB.an, estirar=p.estira, eq=self._eq_b))
         B.fijar_volumen(r._vol())
         B.fijar_velocidad(p.velocidad_b(p.tA_lead, self._vel(A)))
         B.cargar(fuente, inicio=p.tB_lead, pausado=True)
@@ -268,11 +346,14 @@ class DjFino(QObject):
         self.fase = "preparando"
         self.cambio.emit()
 
-    def _cadena(self, pista, expr, an, estirar=False):
+    def _cadena(self, pista, expr, an, estirar=False, eq=None, eco_largo=False):
         """La cadena de esa canción con el bloque DJ y estas ganancias ya escritas (y, si va a sonar
-        a otro tempo, con el estirador que respeta los golpes)."""
-        base = self.r.cadena_filtros(pista, extra=mezcla_dj.filtros_eq(self.r._marcas_de(pista).get("eq")))
-        cadena = T.con_bloque(base, T.bloque_dj(expr, bpm=(an or {}).get("bpm")), _limitador())
+        a otro tempo, con el estirador que respeta los golpes). `eq`: el de un cambio grabado (si no, el
+        de las marcas de la canción)."""
+        eq = eq if eq else self.r._marcas_de(pista).get("eq")
+        base = self.r.cadena_filtros(pista, extra=mezcla_dj.filtros_eq(eq))
+        cadena = T.con_bloque(base, T.bloque_dj(expr, bpm=(an or {}).get("bpm"), eco_largo=eco_largo),
+                              _limitador())
         return T.con_estirador(cadena) if estirar else cadena
 
     def _soltar_b(self):
@@ -304,6 +385,8 @@ class DjFino(QObject):
             return
         r._gen += 1
         r.activo = 1 - r.activo
+        if self.plantilla_siguiente and self.plantilla_siguiente.get("para") is sig:
+            self.plantilla_siguiente = None     # la plantilla era para este cambio: ya se usó
         r._fundido = {"fino": True, "saliente": A, "entrante": B, "inicio": time.time(),
                       "dur": max(0.5, (p.tA1 - p.tA0) / self._vel(A)), "tipo": p.tipo, "curva": p.curva,
                       "graves": p.tipo == "graves", "ratio": p.f, "estado_filtros": None,
@@ -539,9 +622,9 @@ class DjFino(QObject):
             pista = self.pista_a
             if pista is None:
                 return None
-            return self._cadena(pista, self._expr.get(id(m)), p.rA.an)
+            return self._cadena(pista, self._expr.get(id(m)), p.rA.an, eco_largo=getattr(p, "eco_largo", False))
         if m is self.entra and self.pista_b is not None:
-            return self._cadena(self.pista_b, self._expr.get(id(m)), p.rB.an, estirar=p.estira)
+            return self._cadena(self.pista_b, self._expr.get(id(m)), p.rB.an, estirar=p.estira, eq=self._eq_b)
         return None
 
     # ================================================================ DJ en vivo: analizar por delante
@@ -559,12 +642,16 @@ class DjFino(QObject):
     def _al_cambiar_cola(self):
         # la siguiente ya no es la preparada (saltar, mover, quitar, añadir delante): se suelta al
         # momento y el próximo aviso de posición planea con la nueva
-        if self.fase == "preparando" and self.r._mirar_siguiente() is not self.pista_b:
+        sig = self.r._mirar_siguiente()
+        if self.fase == "preparando" and sig is not self.pista_b:
             self._soltar_b()
+        if self.plantilla_siguiente and self.plantilla_siguiente.get("para") is not sig:
+            self.plantilla_siguiente = None     # la plantilla era para otra siguiente
         if not self.en_vivo or self.r.modo != "audio":
             return
         for p in [self.r.actual] + self._proximas(ANALIZAR_POR_DELANTE):
             self.pedir_analisis(p)
+        self.cambio.emit()                      # «cómo va la siguiente» cambia con la cola
 
     def pedir_analisis(self, pista, al_terminar=None):
         """Analiza en segundo plano una canción que aún no tiene el análisis v3."""
@@ -574,6 +661,8 @@ class DjFino(QObject):
         clave = mezcla_dj._clave_de(pista)
         if not clave or clave in self._analizando:
             return False
+        if time.monotonic() - self._fallidas.get(clave, -1e9) < SEG_REINTENTO:
+            return False                        # falló hace poco (¿sin internet?): no se insiste
         r = self.r
         if T.analisis_util(r._analisis_de(pista)):
             return False                        # ya tiene su pulso medido
@@ -581,6 +670,7 @@ class DjFino(QObject):
         if previo and not aa.necesita_analisis(previo):
             return False
         self._analizando.add(clave)
+        self.cambio.emit()
         try:
             fuente = aa.fuente_local(r.coleccion, pista)
         except Exception:  # noqa: BLE001
@@ -592,14 +682,20 @@ class DjFino(QObject):
         def listo(datos):
             self._analizando.discard(clave)
             if datos:
+                self._fallidas.pop(clave, None)
                 aa.guardar_analisis(r.coleccion, pista, datos)
                 r.olvidar_analisis()
                 self.plan_para = None if self.fase is None else self.plan_para
+            else:
+                self._fallidas[clave] = time.monotonic()
+            self.cambio.emit()
             if al_terminar:
                 al_terminar()
 
         def fallo(_e):
             self._analizando.discard(clave)
+            self._fallidas[clave] = time.monotonic()
+            self.cambio.emit()
             if al_terminar:
                 al_terminar()
         en_segundo_plano(aa.analizar_en_hilo, fuente, dict(pista), r.ajustes, None, aa.bpm_manual(previo),
@@ -649,15 +745,107 @@ class DjFino(QObject):
             an = r._analisis_de(p)
             if an:
                 analisis[mezcla_dj._clave_de(p)] = an
+        from . import set_dj
         nuevo = T.ordenar_cola(analisis.get(mezcla_dj._clave_de(ancla)), resto, analisis)
         con = sum(1 for p in resto if (analisis.get(mezcla_dj._clave_de(p)) or {}).get("bpm"))
+        if con < 2:
+            self.ultimo_orden = None
+            self.aviso.emit("No se pudo medir el ritmo de esas canciones: la cola sigue igual")
+            return
+        resumen = set_dj.resumen_orden(resto, nuevo, lambda p: analisis.get(mezcla_dj._clave_de(p)), ancla=ancla)
+        resumen["sin_ritmo"] = len(resto) - con
+        self.ultimo_orden = resumen
+        if [id(p) for p in nuevo] == [id(p) for p in resto]:
+            self.aviso.emit("La cola ya estaba en el mejor orden: " + resumen["texto"])
+            self.cambio.emit()
+            return
         r.secuencia[r.pos + 1:r.pos + 1 + len(resto)] = nuevo
+        self._orden_previo = (list(resto), list(nuevo))
         self.plan = self.plan_para = None
         r.cola_cambio.emit()
-        if con < 2:
-            self.aviso.emit("No se pudo medir el ritmo de esas canciones: la cola sigue igual")
+        extra = f" ({resumen['sin_ritmo']} sin ritmo medido, al final)" if resumen["sin_ritmo"] else ""
+        self.aviso.emit(f"Cola ordenada como un DJ: {resumen['texto']}{extra}")
+        self.cambio.emit()
+
+    def puede_deshacer_orden(self):
+        """¿Sigue la cola como la dejó «Ordenar como DJ»? (si se tocó, ya no se deshace)."""
+        if not self._orden_previo:
+            return False
+        r = self.r
+        _antes, despues = self._orden_previo
+        actuales = r.secuencia[r.pos + 1:r.pos + 1 + len(despues)]
+        return [id(p) for p in actuales] == [id(p) for p in despues]
+
+    def deshacer_orden(self):
+        """Devuelve la cola al orden de antes de «Ordenar como DJ». True si se pudo."""
+        if not self.puede_deshacer_orden():
+            self._orden_previo = None
+            self.aviso.emit("La cola cambió desde que se ordenó: ya no se puede deshacer")
+            return False
+        r = self.r
+        antes, despues = self._orden_previo
+        r.secuencia[r.pos + 1:r.pos + 1 + len(despues)] = antes
+        self._orden_previo = None
+        self.ultimo_orden = None
+        if self.fase == "preparando":
+            self._soltar_b()
+        if self.fase is None:
+            self.plan = self.plan_para = None
+        r.cola_cambio.emit()
+        self.aviso.emit("Orden deshecho: la cola vuelve a estar como antes")
+        self.cambio.emit()
+        return True
+
+    def estado_siguiente(self):
+        """Cómo va la siguiente, en una frase para la pantalla (siempre que el DJ mezcle, no solo en los
+        últimos segundos): si se está escuchando, si entrará con un fundido y por qué, o cuándo y cómo
+        entrará. "" si no hay mezcla."""
+        r = self.r
+        try:
+            if not self.mezcla_activa():
+                return ""
+        except (KeyError, TypeError, AttributeError):
+            return ""
+        if self.fase in ("preparando", "mezclando") and self.plan is not None and self.pista_b is not None:
+            return self.descripcion()
+        sig = r._mirar_siguiente()
+        if sig is None or sig is r.actual:
+            return "Cuando haya otra canción en la cola, entrará mezclada."
+        titulo = sig.get("titulo") or "la siguiente"
+        for p, quien in ((r.actual, "la que suena"), (sig, f"«{titulo}»")):
+            an = r._analisis_de(p)
+            if T.analisis_util(an):
+                continue
+            clave = mezcla_dj._clave_de(p or {})
+            if clave in self._analizando:
+                return f"Escuchando {quien} para mezclarla al compás…"
+            if clave in self._fallidas:
+                return f"No se pudo escuchar {quien} (¿sin internet?): entrará con un fundido."
+            if an and (an.get("sin_fase") or float(an.get("bpm") or 0) <= 0):
+                return f"{quien[:1].upper()}{quien[1:]} no tiene un pulso claro: entrará con un fundido."
+            return f"Falta escuchar {quien}: si no da tiempo, entrará con un fundido."
+        if self.fallo_gen == r._gen:
+            return f"«{titulo}» entrará con un fundido: no estuvo lista a tiempo para mezclarla."
+        p = self.plan if self.plan_para == (r._gen, id(sig)) else None
+        if p is None:
+            return f"«{titulo}» está lista para mezclarse al compás."
+        m, sg = divmod(int(p.tA0), 60)
+        texto = f"«{titulo}» entrará a los {m}:{sg:02d} con {p.resumen()}"
+        an_a, an_b = p.rA.an, p.rB.an
+        ca, cb = an_a.get("camelot") or "", an_b.get("camelot") or ""
+        from . import armonia
+        if armonia.tono_fiable(an_a) and armonia.tono_fiable(an_b):
+            texto += f" ({ca} → {cb}, {float(an_a['bpm']):.0f} → {float(an_b['bpm']):.0f} BPM)"
         else:
-            self.aviso.emit(f"Cola ordenada como un DJ: {con} canciones por tempo, tono y energía")
+            texto += f" ({float(an_a['bpm']):.0f} → {float(an_b['bpm']):.0f} BPM)"
+        if getattr(p, "grabada", ""):
+            texto += ", como tu cambio guardado"
+        elif getattr(p, "plantilla", ""):
+            from . import set_dj
+            pl = set_dj.plantilla(p.plantilla)
+            if pl:
+                texto += f", plantilla «{pl[1]}»"
+        return texto
 
     def descripcion(self):
         """Una línea para la interfaz: qué va a hacer con la siguiente."""

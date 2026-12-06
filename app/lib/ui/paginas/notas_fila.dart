@@ -160,7 +160,7 @@ class _FilaNotasState extends State<FilaNotas> {
       for (final g in vistas) soloHistoria(g),
     ];
     return SizedBox(
-      height: conHistorias ? 170 : 158,
+      height: conHistorias ? 182 : 170,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: widget.relleno,
@@ -244,14 +244,15 @@ class _Persona extends StatelessWidget {
           onTap: hay && alVerHistorias != null ? alVerHistorias : alPulsar,
           onLongPress: alAbrirPerfil,
           child: SizedBox(
-            height: conHistorias ? 72 : 60,
+            height: conHistorias ? 84 : 72,
             child: Center(
+              // margen alrededor de la foto para que el «+» quede dentro (y reciba el toque)
               child: Stack(clipBehavior: Clip.none, children: [
-                avatar,
+                Padding(padding: const EdgeInsets.all(6), child: avatar),
                 if (nota != null && nota!.miReaccion != null)
-                  Positioned(right: -4, bottom: -2, child: Text(nota!.miReaccion!, style: const TextStyle(fontSize: 18))),
+                  Positioned(right: 2, bottom: 4, child: Text(nota!.miReaccion!, style: const TextStyle(fontSize: 18))),
                 if (alCrearHistoria != null)
-                  Positioned(right: hay ? 0 : -6, bottom: hay ? 0 : -4, child: BotonNuevaHistoria(alPulsar: alCrearHistoria!)),
+                  Positioned(right: 0, bottom: 0, child: BotonNuevaHistoria(alPulsar: alCrearHistoria!, lado: 26, latir: !hay)),
               ]),
             ),
           ),

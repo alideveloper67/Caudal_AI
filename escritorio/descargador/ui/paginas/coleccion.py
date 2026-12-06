@@ -399,6 +399,9 @@ class PaginaColeccion(Pagina):
             from ...rasgos_biblioteca import rasgos_de_pistas
             pistas = orden_pistas.ordenar(pistas, rasgos_de_pistas(self.ctx.coleccion, pistas), o,
                                           ORDENES_RASGOS[o])
+        return self._filtradas(pistas)
+
+    def _filtradas(self, pistas):
         f = self.filtro.strip().lower()
         if f:
             pistas = [p for p in pistas if f in (p.get("titulo") or "").lower()
@@ -408,7 +411,16 @@ class PaginaColeccion(Pagina):
 
     def _aplicar_orden(self):
         if self.lista is not None:
-            self.lista.set_pistas(self._ordenadas(), self.contexto())
+            # con la búsqueda puesta se ven solo las que coinciden, pero al tocar una suena la
+            # lista entera (en el orden elegido) desde esa canción
+            filtro, self.filtro = self.filtro, ""
+            try:
+                todas = self._ordenadas()
+            finally:
+                self.filtro = filtro
+            visibles = self._filtradas(todas)
+            self.lista.set_pistas(visibles, self.contexto(),
+                                  cola=todas if len(visibles) != len(todas) else None)
 
     def _filtrar(self, texto):
         self.filtro = texto
@@ -438,7 +450,13 @@ class PaginaColeccion(Pagina):
                 "miniatura": d.get("miniatura") or ""}
 
     def _reproducir(self, aleatorio):
-        pistas = self._ordenadas()
+        # el botón grande suena la lista entera aunque haya una búsqueda puesta (la búsqueda solo
+        # sirve para encontrar una canción)
+        filtro, self.filtro = self.filtro, ""
+        try:
+            pistas = self._ordenadas()
+        finally:
+            self.filtro = filtro
         if pistas:
             self.ctx.reproducir_lista(pistas, 0, self.contexto(), aleatorio=aleatorio or None)
             if aleatorio is False and self.ctx.reproductor.aleatorio:

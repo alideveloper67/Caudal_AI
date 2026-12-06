@@ -281,6 +281,155 @@ def test_midi_asignar_y_tocar(app, ventana, tmp_path):
     assert otra.clave_de("A.play") == ("nota", 0, 36) and otra.clave_de("B.fader") == ("cc", 0, 7)
 
 
+def test_lo_nuevo_con_raton_teclado_y_controlador(app, ventana, tmp_path, monkeypatch):
+    """Eco de salida, giro, sampler, voz/música, «Separar», cabina, «¿Qué sigue?» y un controlador simulado (pads,
+    sampler, eco de salida, voz, perilla sin fin, rueda con toque para el scratch) sobre la página de verdad."""
+    from descargador import platos_midi as M
+    from descargador import platos_mezclador as MZ
+    from descargador import platos_separar as PSEP
+    from descargador.ui import que_sigue as QS
+    monkeypatch.setattr(MZ.Mezclador, "_encender", lambda self: None)       # sin tarjeta: se lee a mano
+    v, ctx, _f = ventana
+    pag = _pagina(app, v)
+    A, B = _cargar_dos(app, pag, tmp_path)
+    mz = pag.mesa.mezclador
+    panel = pag.paneles["A"]
+    assert panel.bt_voz.isEnabled() and panel.bt_separar.text() == "Separar"
+    # sampler: oculto hasta pulsar «Sampler»; F5 y el clic lo disparan
+    assert not pag.panel_sampler.isVisible()
+    pag.bt_sampler.click()
+    pausa(app, 0.1)
+    assert pag.panel_sampler.isVisible() and len(pag.panel_sampler.pads) == 8
+    pag.setFocus()
+    _tecla(app, pag, Qt.Key_F5)
+    assert mz.sonando and mz.fuentes[-1].etiqueta == "sampler0"
+    pag.panel_sampler.pads[3].click()
+    assert mz.fuentes[-1].etiqueta == "sampler3"
+    mz.callar()
+    # VOZ y MÚSICA por botón
+    panel.bt_voz.click()
+    assert A.estado.voz is False
+    panel.bt_voz.click()
+    assert A.estado.voz is True
+    # eco de salida (F) y giro (V) por teclado
+    A.ir_a(A.rejilla.tiempo(32))
+    A.reproducir(True)
+    _tecla(app, pag, Qt.Key_F)
+    assert A.eco_saliendo
+    pausa(app, 0.2)
+    panel.refrescar()
+    assert panel.bt_ecosalida.isChecked()
+    A.reproducir(False)
+    assert not A.eco_saliendo
+    A.reproducir(True)
+    _tecla(app, pag, Qt.Key_V)
+    assert A.girando
+    esperar(app, lambda: not A.girando, "el giro hacia atrás", 10)
+    assert not A.sonando
+    # scratch arrastrando la onda
+    A.reproducir(True)
+    o = pag.ondas["A"]
+    o.rasgar_inicio.emit()
+    assert A.rasgando
+    o.rasgar_mover.emit(-0.5)
+    mz.generar(MZ.BLOQUE * 40)
+    o.rasgar_fin.emit()
+    assert not A.rasgando and A.sonando
+    A.reproducir(False)
+    # controlador simulado: aprende pads, sampler, eco de salida, voz, una perilla sin fin y la rueda con toque
+    pag.mapa = M.Mapa(pag.tipos_midi())
+    an = M.Analizador()
+
+    def aprender(id_, *bytes_):
+        pag.mapa.aprender(id_)
+        for m in an.alimentar(*bytes_):
+            pag.recibir_midi(m)
+        assert pag.mapa.clave_de(id_) is not None, id_
+    aprender("A.hot2", 0x90, 40, 127)
+    aprender("sampler2", 0x90, 41, 127)
+    aprender("A.ecosalida", 0x90, 42, 127)
+    aprender("A.voz", 0x90, 43, 127)
+    aprender("A.jog_toque", 0x90, 44, 127)
+    aprender("A.jog", 0xB0, 20, 1)
+    pag.mapa.aprender("B.filtro")                                 # perilla sin fin: manda 1, 1, 1 al girarla
+    for m in an.alimentar(0xB0, 21, 1) + an.alimentar(0xB0, 21, 1) + an.alimentar(0xB0, 21, 1):
+        pag.recibir_midi(m)
+    assert pag.mapa.es_relativa("B.filtro")
+    time.sleep(0.7)                                               # termina la ventana de observación
+    nota = lambda n: an.alimentar(0x90, n, 127) + an.alimentar(0x80, n, 0)     # noqa: E731
+    for m in nota(40):
+        pag.recibir_midi(m)
+    assert 1 in A.hot                                             # el pad 2 marcó su punto
+    for m in nota(41):
+        pag.recibir_midi(m)
+    assert mz.fuentes and mz.fuentes[-1].etiqueta == "sampler1"
+    mz.callar()
+    for m in nota(43):
+        pag.recibir_midi(m)
+    assert A.estado.voz is False
+    antes = B.estado.filtro
+    for _ in range(5):
+        for m in an.alimentar(0xB0, 21, 1):
+            pag.recibir_midi(m)
+    assert B.estado.filtro > antes                                # sube a pasitos, sin saltar
+    A.reproducir(True)
+    for m in an.alimentar(0x90, 44, 127):                         # tocar la rueda: scratch
+        pag.recibir_midi(m)
+    assert A.rasgando
+    for m in an.alimentar(0xB0, 20, 127) * 3:                     # girarla hacia atrás
+        pag.recibir_midi(m)
+    for m in an.alimentar(0x80, 44, 0):                           # soltarla: sigue sonando
+        pag.recibir_midi(m)
+    assert not A.rasgando and A.sonando
+    for m in nota(42):
+        pag.recibir_midi(m)
+    assert A.eco_saliendo
+    A.reproducir(False)
+    # perfiles: se guarda y se vuelve a usar
+    M.Perfiles(ctx.coleccion).guardar_perfil("Mi mesa", pag.mapa)
+    pag.usar_perfil_midi("Mi mesa")
+    assert pag.mapa.clave_de("A.jog_toque") == ("nota", 0, 44) and pag.mapa.es_relativa("B.filtro")
+    # «Separar»: en segundo plano, con el separador simulado (el de verdad se prueba en test_platos_voces.py)
+    monkeypatch.setattr(PSEP, "listo", lambda: True)
+    monkeypatch.setattr(PSEP, "preparar", lambda progreso=None, cancelar=None: None)
+
+    def separar_falso(wav, destino, progreso=None, cancelar=None, hilos=None):
+        x = PSEP.leer_estereo(wav)
+        for k in range(4):
+            progreso((k + 1) / 4)
+        PSEP.escribir_stems(destino, x * 0.5, x * 0.5)
+        return {"segundos": x.shape[1] / 44100, "tardo": 1.0}
+    monkeypatch.setattr(PSEP, "separar", separar_falso)
+    pag.separar("A")
+    assert "A" in pag.separando
+    esperar(app, lambda: "A" not in pag.separando, "la separación", 60)
+    assert A.separada and panel.bt_separar.text().startswith("Separada") and not panel.bt_separar.isEnabled()
+    assert PSEP.en_cache("prueba-a")
+    # cabina con T (y se cierra con T otra vez)
+    _tecla(app, pag, Qt.Key_T)
+    assert pag.cabina is not None and pag.cabina.isVisible() and pag.bt_cabina.isChecked()
+    pausa(app, 0.2)
+    pag.abrir_cabina(False)
+    assert not pag.cabina.isVisible() and not pag.bt_cabina.isChecked()
+    # «¿Qué sigue?»: la elegida va al otro plato
+    elegida = {"titulo": "Noche Cian otra vez", "artista": "Aligeri", "archivo": A.pista["archivo"],
+               "clave": "prueba-c"}
+
+    def exec_falso(hoja):
+        assert hoja.actual["clave"] in ("prueba-a", "prueba-b") and hoja.texto_boton.startswith("Al plato")
+        hoja.elegida = elegida
+        return 1
+    monkeypatch.setattr(QS.HojaQueSigue, "exec", exec_falso)
+    A.reproducir(True)
+    pag.bt_que_sigue.click()
+    esperar(app, lambda: B.cargado and B.pista.get("clave") == "prueba-c", "la canción elegida en B", 120)
+    assert pag.elegida_que_sigue["clave"] == "prueba-c"
+    A.reproducir(False)
+    os.makedirs(CAPTURAS, exist_ok=True)
+    pausa(app, 0.3)
+    assert v.grab().save(os.path.join(CAPTURAS, "platos_lo_nuevo.png"))
+
+
 def test_grabar_guardar_y_compartir_el_set(app, ventana, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QDialog, QFileDialog
     from descargador import platos_grabar as G

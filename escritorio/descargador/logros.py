@@ -50,6 +50,7 @@ CATEGORIAS = (
     ("descubrir", "Descubrir"),
     ("listas", "Listas y me gusta"),
     ("amigos", "Con amigos"),
+    ("social", "En la comunidad"),
     ("especiales", "Especiales"),
 )
 
@@ -86,9 +87,33 @@ CATALOGO = (
     Logro("dos_mundos", "Dos mundos", "Usa Caudal en la computadora y en el teléfono con tu cuenta.", "especiales",
           "dispositivos", 2),
     Logro("coleccionista", "Vitrina llena", "Consigue 15 logros.", "especiales", "logros", 15),
+    # En la comunidad: los cuenta el servidor (supabase/logros_sociales.sql); nadie los puede inventar.
+    Logro("soc_amigo_1", "Primer amigo", "Haz tu primer amigo en Caudal.", "social", "amigos", 1),
+    Logro("soc_amigos_10", "Círculo musical", "Ten 10 amigos en Caudal.", "social", "amigos", 10),
+    Logro("soc_historia_1", "En el aire", "Publica tu primera historia musical.", "social", "historias", 1),
+    Logro("soc_historia_10", "Primer público", "Que 10 personas vean una de tus historias.", "social",
+          "historia_vistas", 10),
+    Logro("soc_historia_50", "Escenario lleno", "Que 50 personas vean una de tus historias.", "social",
+          "historia_vistas", 50),
+    Logro("soc_comparte_3", "Compartir es vivir", "Comparte música 3 días seguidos.", "social", "racha_compartir", 3),
+    Logro("soc_comparte_7", "Semana compartida", "Comparte música 7 días seguidos.", "social", "racha_compartir", 7),
+    Logro("soc_nota_20", "Nota aplaudida", "Que tu nota reciba 20 reacciones.", "social", "nota_reacciones", 20),
+    Logro("soc_encuesta_1", "Primera encuesta", "Crea tu primera encuesta en un grupo.", "social", "encuestas", 1),
+    Logro("soc_mural_5", "Mural con cariño", "Que 5 amigos te dediquen canciones en tu mural.", "social", "mural", 5),
 )
 
 POR_ID = {l.id: l for l in CATALOGO}
+
+# lo que cuenta el servidor para los logros de la comunidad (logros_sociales_revisar)
+METRICAS_SOCIALES = ("amigos", "historias", "historia_vistas", "racha_compartir", "nota_reacciones", "encuestas",
+                     "mural")
+QUE_ES_COMPARTIR = ("Publicar una historia o una nota, crear una encuesta, dedicar una canción en un mural "
+                    "o mandar una canción por un chat o un grupo.")
+
+
+def es_logro_social(ident):
+    """Los logros de la comunidad solo los concede el servidor: la app nunca los desbloquea sola."""
+    return str(ident).startswith("soc_")
 
 # contadores que se guardan (y viajan a la nube); el resto se calcula
 CONTADORES = ("segundos", "canciones", "artistas", "listas", "me_gusta", "juntos", "anfitrion", "noche",
@@ -188,6 +213,9 @@ class Logros:
         self.equipo = ""                # identificador de este equipo para su aporte en la nube
         self.propios = {k: 0 for k in ADITIVOS}     # lo sumable contado en ESTE equipo
         self.propios_dias = {}          # {"aaaa-mm-dd": segundos} con música en este equipo
+        self.sociales = {k: 0 for k in METRICAS_SOCIALES}   # lo que contó el servidor (solo se lee)
+        self.racha_compartir_actual = 0
+        self._sociales_nuevos = []      # logros de la comunidad llegados del servidor, sin avisar aún
 
     # ------------------------------------------------------------ disco
     def cargar(self):
@@ -222,6 +250,9 @@ class Logros:
             pd = d.get("propios_dias") or {}
             self.propios_dias = ({str(k): min(86400, _entero(v)) for k, v in pd.items() if _fecha(k)}
                                  if isinstance(pd, dict) else {})
+            so = d.get("sociales") if isinstance(d.get("sociales"), dict) else {}
+            self.sociales = {k: _entero(so.get(k)) for k in METRICAS_SOCIALES}
+            self.racha_compartir_actual = _entero(d.get("racha_compartir_actual"))
 
     def datos(self):
         with self._cerrojo:
@@ -241,6 +272,8 @@ class Logros:
                 "equipo": self.equipo,
                 "propios": dict(self.propios),
                 "propios_dias": dict(sorted(self.propios_dias.items())[-DIAS_GUARDADOS:]),
+                "sociales": dict(self.sociales),
+                "racha_compartir_actual": self.racha_compartir_actual,
             }
 
     def guardar(self):
@@ -362,6 +395,8 @@ class Logros:
 
     def valor(self, metrica):
         c = self.contadores
+        if metrica in self.sociales:
+            return self.sociales[metrica]
         if metrica == "racha":
             return max(c["racha_max"], racha_mas_larga(self.dias))
         if metrica == "horas":
@@ -391,6 +426,8 @@ class Logros:
             # dos vueltas: «Vitrina llena» depende de cuántos hay
             for _ in range(2):
                 for l in CATALOGO:
+                    if es_logro_social(l.id):
+                        continue        # los de la comunidad solo los concede el servidor
                     if l.id not in self.desbloqueados and self.valor(l.metrica) >= l.meta:
                         self.desbloqueados[l.id] = ahora
                         nuevos.append(l)
@@ -461,17 +498,63 @@ class Logros:
                     self.contadores[k] = max(self.contadores[k], v)
             self.dias |= {d for d in remoto.get("dias") or [] if _fecha(d)}
             self.plataformas |= {str(p) for p in remoto.get("plataformas") or []}
-            for k, v in (remoto.get("desbloqueados") or {}).items():
-                if k in POR_ID:
-                    v = _entero(v)
-                    if k not in self.desbloqueados or (v and v < self.desbloqueados[k]):
-                        self.desbloqueados[k] = v
+            self._juntar_desbloqueados(remoto.get("desbloqueados"))
             vit = remoto.get("vitrina")
             if isinstance(vit, list):
                 self.vitrina = [x for x in vit if x in self.desbloqueados][:VITRINA_MAX]
             self.contadores["racha_max"] = max(self.contadores["racha_max"], racha_mas_larga(self.dias))
         self.guardar()
         self._avisar()
+
+    def _juntar_desbloqueados(self, desb):
+        """Lo conseguido que viene de la nube (fecha más antigua). Los de la comunidad que no se tenían quedan
+        para avisar (`tomar_sociales_nuevos`): los concede el servidor, así que el aviso sale de aquí."""
+        if not isinstance(desb, dict):
+            return
+        for k, v in desb.items():
+            logro = POR_ID.get(k)
+            if logro is None:
+                continue
+            v = _entero(v)
+            if k not in self.desbloqueados and es_logro_social(k) and logro not in self._sociales_nuevos:
+                self._sociales_nuevos.append(logro)
+            if k not in self.desbloqueados or (v and v < self.desbloqueados[k]):
+                self.desbloqueados[k] = v
+
+    def mezclar_sociales(self, remoto):
+        """Lo que devolvió logros_sociales_revisar: {contadores, racha_compartir_actual, desbloqueados}.
+        Nunca baja nada (los contadores del servidor solo suben)."""
+        if not isinstance(remoto, dict):
+            return
+        with self._cerrojo:
+            c = remoto.get("contadores") if isinstance(remoto.get("contadores"), dict) else {}
+            for k in METRICAS_SOCIALES:
+                self.sociales[k] = max(self.sociales.get(k, 0), _entero(c.get(k)))
+            self.racha_compartir_actual = _entero(remoto.get("racha_compartir_actual"))
+            self._juntar_desbloqueados(remoto.get("desbloqueados"))
+        self.guardar()
+        self._avisar()
+
+    def tomar_sociales_nuevos(self):
+        """Los logros de la comunidad recién llegados (en el orden del catálogo); se vacía al leerla."""
+        with self._cerrojo:
+            r = [l for l in CATALOGO if l in self._sociales_nuevos]
+            self._sociales_nuevos = []
+            if r:
+                self.pendiente_nube = True      # que «Vitrina llena» y la vitrina viajen con ellos
+        return r
+
+
+def revisar_sociales(sesion):
+    """Pide al servidor el repaso de los logros de la comunidad: el dict de logros_sociales_revisar, o None
+    sin red / con una base sin logros_sociales.sql. Solo hace red (se puede llamar desde un hilo)."""
+    if sesion is None or not getattr(sesion, "access", ""):
+        return None
+    try:
+        r = sesion.rpc("logros_sociales_revisar")
+    except Exception:  # noqa: BLE001 - sin red o base vieja: se intenta más tarde
+        return None
+    return r if isinstance(r, dict) else None
 
 
 def subir(datos, sesion):

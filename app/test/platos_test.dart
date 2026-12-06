@@ -294,6 +294,7 @@ void main() {
     late List<MotorFalso> motores;
     late MesaPlatos mesa;
     final guardados = <String, (double, List<double?>)>{};
+    final colores = <String, List<int?>>{};
 
     setUp(() {
       reloj = Reloj();
@@ -307,7 +308,10 @@ void main() {
         },
         reloj: reloj.call,
         vigilar: false,
-        guardarCues: (c, q, l) => guardados[c] = (q, l),
+        guardarCues: (c, q, l, k) {
+          guardados[c] = (q, l);
+          colores[c] = k;
+        },
       );
     });
     tearDown(() => mesa.dispose());
@@ -443,6 +447,106 @@ void main() {
       expect(motores[0].saltos.last, closeTo(30.2, 1e-9), reason: 'mismo punto del pulso: la mezcla no se descuadra');
       mesa.borrarCue('a', 0);
       expect(mesa.a.cues[0], isNull);
+    });
+
+    test('8 pads: guardar en el 8, borrar y reponer, color propio y vuelta al de siempre', () async {
+      expect(cuantosCues, 8);
+      expect(coloresPuntos.length, 8);
+      await mesa.cargar('a', pista(1), '/a', ritmo: analisis(120), cues: [null, null, null, null, null, null, null, 12.1]);
+      expect(mesa.a.cues[7], 12.1);
+      await mesa.irA('a', 40.3);
+      await mesa.tocarCue('a', 6);
+      expect(mesa.a.cues[6], closeTo(40.1, 1e-9));
+      expect(guardados['yt:id1']!.$2.length, 8);
+      mesa.borrarCue('a', 6);
+      expect(mesa.a.cues[6], isNull);
+      expect(mesa.a.borrados[6], closeTo(40.1, 1e-9));
+      mesa.reponerCue('a', 6);
+      expect(mesa.a.cues[6], closeTo(40.1, 1e-9), reason: 'vacío y con uno borrado: vuelve el borrado');
+      await mesa.irA('a', 50.2);
+      mesa.reponerCue('a', 6);
+      expect(mesa.a.cues[6], closeTo(50.1, 1e-9), reason: 'lleno: se mueve a donde va la canción (al pulso)');
+      mesa.pintarCue('a', 2, coloresPuntos[5]);
+      expect(mesa.a.colorCue(2), coloresPuntos[5]);
+      expect(colores['yt:id1']![2], coloresPuntos[5]);
+      mesa.pintarCue('a', 2, coloresPuntos[2]);
+      expect(mesa.a.coloresCues[2], isNull, reason: 'su color de siempre no se guarda');
+    });
+
+    test('Q: sin cuantizar salta justo al punto; con SYNC siempre al pulso', () async {
+      await mesa.cargar('a', pista(1), '/a', ritmo: analisis(120), cues: [30.1]);
+      await mesa.cargar('b', pista(2), '/b', ritmo: analisis(120));
+      await mesa.irA('a', 10.0);
+      await mesa.alternarPlay('a');
+      mesa.alternarCuantizar('a');
+      expect(mesa.a.cuantizar, isFalse);
+      reloj.t = 0.2;
+      await mesa.tocarCue('a', 0);
+      expect(motores[0].saltos.last, closeTo(30.1, 1e-9));
+      await mesa.alternarPlay('b');
+      await mesa.alternarSync('a');
+      expect(mesa.a.sync, isTrue);
+      reloj.t = 0.45;
+      final fase = mesa.a.rejilla.pulsoEn(mesa.posicion(mesa.a));
+      await mesa.tocarCue('a', 0);
+      expect(envolverFase(mesa.a.rejilla.pulsoEn(motores[0].saltos.last) - fase), closeTo(0, 1e-9));
+    });
+
+    test('modo práctica: SYNC no se enciende (y lo dice); al empezar suelta el que estaba', () async {
+      final avisos = <String>[];
+      final sub = mesa.avisos.stream.listen(avisos.add);
+      await mesa.cargar('a', pista(1), '/a', ritmo: analisis(120));
+      await mesa.cargar('b', pista(2), '/b', ritmo: analisis(124));
+      await mesa.alternarSync('b');
+      expect(mesa.b.sync, isTrue);
+      mesa.ponerPractica(true);
+      expect(mesa.b.sync, isFalse);
+      await mesa.alternarSync('b');
+      expect(mesa.b.sync, isFalse);
+      await Future<void>.delayed(Duration.zero);
+      expect(avisos.last, contains('a oído'));
+      mesa.ponerPractica(false);
+      await mesa.alternarSync('b');
+      expect(mesa.b.sync, isTrue);
+      await sub.cancel();
+    });
+
+    test('el pulso para el sampler y la medida de la mezcla para la práctica', () async {
+      expect(mesa.hastaElPulso(), isNull, reason: 'sin nada sonando');
+      await mesa.cargar('a', pista(1), '/a', ritmo: analisis(120, t0: 0.1));
+      await mesa.cargar('b', pista(2), '/b', ritmo: analisis(120, t0: 0.1));
+      await mesa.irA('a', 10.0);
+      await mesa.alternarPlay('a');
+      reloj.t = 0.2; // pos 10,2: el siguiente pulso cae en 10,6
+      expect(mesa.platoQueMarca, same(mesa.a));
+      expect(mesa.hastaElPulso(), closeTo(0.4, 1e-9));
+      expect(mesa.hastaElPulso(fraccion: 0.5), closeTo(0.15, 1e-9));
+      expect(await mesa.medirMezcla(), isNull, reason: 'solo suena uno');
+      await mesa.alternarPlay('b');
+      motores[0].posExacta = 10.1;
+      motores[1].posExacta = 20.12; // B 20 ms adelantado
+      final m = (await mesa.medirMezcla())!;
+      expect(m.$1, closeTo(20, 1e-6));
+      expect(m.$2, closeTo(0, 1e-9));
+      await mesa.ponerPitch('b', 0.01);
+      final m2 = (await mesa.medirMezcla())!;
+      expect(m2.$2, closeTo(0.01, 1e-9));
+    });
+
+    test('los golpes del sampler se anotan en la grabación (sin plato)', () async {
+      await mesa.cargar('a', pista(1), '/a');
+      await mesa.alternarPlay('a');
+      mesa.empezarGrabacion();
+      reloj.t = 2;
+      mesa.anotarMuestra('bocina', 0.5, voz: 1);
+      reloj.t = 5;
+      final set = mesa.pararGrabacion()!;
+      final e = set.eventos.firstWhere((e) => e.tipo == 'muestra');
+      expect(e.t, 2);
+      expect(e.plato, '');
+      expect(e.datos, {'sonido': 'bocina', 'g': 0.5, 'voz': 1});
+      expect(muestrasDe(set), [(2.0, 'bocina', 0.5)]);
+      expect(tramosDe(set, 'a').single.hasta, 5, reason: 'los golpes no cambian lo que suena en los platos');
     });
 
     test('bucles: poner, doble y quitar (propiedades ab-loop de mpv)', () async {

@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["APPDATA"] = tempfile.mkdtemp(prefix="caudal_pruebas_")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from PySide6.QtCore import QObject, Signal  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, Signal  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QFrame, QLabel, QPushButton  # noqa: E402
 
@@ -496,6 +496,8 @@ def test_amigos_solicitudes_y_busqueda_exacta(app):
     esperar(app, lambda: "MIS AMIGOS (1)" in textos(ami), "lista de amigos")
     escritos = []
     ami.escribir.connect(escritos.append)
+    # la lista se repinta (p. ej. al llegar «qué suenan mis amigos»): fuera las filas ya retiradas
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     botones = [b for b in ami.findChildren(QPushButton) if b.text().strip() == "Escribir"]
     assert len(botones) == 1                                    # solo el amigo tiene botón de chat
     botones[0].click()
@@ -505,6 +507,7 @@ def test_amigos_solicitudes_y_busqueda_exacta(app):
     ami._buscar()
     esperar(app, lambda: "Nuevo" in textos(ami) and any(b.text().strip() == "Agregar"
                                                          for b in ami.findChildren(QPushButton)), "resultado")
+    QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     assert len([b for b in ami.findChildren(QPushButton) if b.text().strip() == "Escribir"]) == 1
     ami.campo.setText("nadie")
     ami._buscar()

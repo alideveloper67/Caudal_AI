@@ -18,6 +18,7 @@ import '../premium/elegir_cancion.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'juntos_pagina.dart';
+import '../compatibilidad_ui.dart' show TarjetaCompatibilidad;
 
 // Lo musical del chat: fragmentos que empiezan en el segundo exacto, «Escuchando ahora» con
 // «Escuchar con…», y «Lo que los dos aman» con «Escuchar nuestra mezcla».
@@ -967,7 +968,7 @@ class _InterruptorMostrarEscuchandoState extends State<InterruptorMostrarEscucha
         value: v,
         onChanged: _ocupado ? null : _cambiar,
         title: const Text('Mostrar lo que escucho', style: TextStyle(fontWeight: FontWeight.w700)),
-        subtitle: const Text('Tus amigos ven en los mensajes qué canción suena ahora y pueden escuchar contigo. '
+        subtitle: const Text('Tus amigos ven en los mensajes, en tu perfil y en su lista de amigos qué canción suena ahora y pueden escuchar contigo. '
             'Nadie más lo ve.', style: estiloSecundario),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
@@ -1168,7 +1169,9 @@ Future<void> hojaUstedesDos(BuildContext context, {required ResumenChat chat}) {
           padding: const EdgeInsets.symmetric(horizontal: Esp.lado),
           child: Text('Tú y ${chat.visible}', style: estiloTituloSeccion.copyWith(fontSize: 20)),
         ),
-        _AfinidadChat(chat: chat),
+        // la compatibilidad con su porqué; con una base vieja (o si no son amigos), la afinidad de siempre
+        TarjetaCompatibilidad(
+            otro: chat.otro, nombre: chat.visible, chat: chat.id, conLista: false, respaldo: _AfinidadChat(chat: chat)),
         LoQueLosDosAman(otro: chat.otro, nombre: chat.visible, chat: chat.id),
         Padding(
           padding: const EdgeInsets.fromLTRB(Esp.lado, Esp.m, Esp.lado, 0),

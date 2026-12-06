@@ -69,7 +69,11 @@ class PaginaBiblioteca(Pagina):
                 ("musica", "Canciones repetidas", "Encuentra las que suenan igual aunque tengan otro nombre",
                  lambda: ctx.navegar({"pagina": "duplicados"})),
                 ("editar", "Arreglar etiquetas", "Título, artista, álbum y carátula de lo descargado con MusicBrainz",
-                 lambda: ctx.navegar({"pagina": "etiquetas"}))):
+                 lambda: ctx.navegar({"pagina": "etiquetas"})),
+                ("siguiente", "Descubrir", "Canciones nuevas en 15 segundos: → me gusta, ← saltar, ↑ guardar",
+                 self._abrir_descubrir),
+                ("estrella", "Tu ADN musical", "Tus géneros, tu energía y tus horas, en una imagen para compartir",
+                 self._abrir_adn)):
             b = QPushButton("  " + texto)
             b.setObjectName("contorno")
             b.setIcon(iconos.icono(icono, 15, C["texto"]))
@@ -98,6 +102,14 @@ class PaginaBiblioteca(Pagina):
             s.connect(self._pintar)
         self._pintar()
         self._traer_compartidas()
+
+    def _abrir_descubrir(self):
+        from ..descubrir import abrir_descubrir
+        abrir_descubrir(self.ctx, self.window())
+
+    def _abrir_adn(self):
+        from ..adn_musical import abrir_adn
+        abrir_adn(self.ctx, self.window())
 
     def _nueva_inteligente(self):
         from .lista_inteligente import crear

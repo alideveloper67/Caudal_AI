@@ -105,14 +105,14 @@ class LogoCaudal extends StatefulWidget {
       final c = HSVColor.fromColor(Color.fromARGB(255, px[i], px[i + 1], px[i + 2]));
       // lo blanco (la nota, los brillos) se queda: casi sin color
       if (c.saturation < 0.18) continue;
-      // el logo es azul (~215°) con brillos de 0.55 a 1: se lleva al acento conservando el relieve
-      final rel = (c.value / 0.92).clamp(0.0, 1.15);
-      final nuevo = HSVColor.fromAHSV(
-        1,
-        (meta.hue + (c.hue - 215) * 0.35 + 360) % 360,
-        (meta.saturation * (0.75 + 0.3 * c.saturation)).clamp(0.0, 1.0),
-        (meta.value * rel).clamp(0.0, 1.0),
-      ).toColor();
+      // el logo es azul (~224°): el tono pasa al del acento y se conserva la LUMINANCIA de cada píxel
+      // (un azul marino a V 0.6 se ve oscuro; un rosa a V 0.6 se ve claro: por eso no basta el valor)
+      final tono = (meta.hue + (c.hue - 224) * 0.35 + 360) % 360;
+      final sat = (meta.saturation * (0.75 + 0.3 * c.saturation)).clamp(0.0, 1.0);
+      final pleno = HSVColor.fromAHSV(1, tono, sat, 1).toColor();
+      final antes = _luz(px[i] / 255, px[i + 1] / 255, px[i + 2] / 255);
+      final valor = math.max(antes * 1.25 / math.max(0.05, _luz(pleno.r, pleno.g, pleno.b)), c.value * 0.35).clamp(0.0, 1.0);
+      final nuevo = HSVColor.fromAHSV(1, tono, sat, valor).toColor();
       // mezcla según cuánto color tenía (los bordes suaves con la nota no hacen escalón)
       final peso = ((c.saturation - 0.18) / 0.25).clamp(0.0, 1.0);
       px[i] = (px[i] + (_c(nuevo.r) - px[i]) * peso).round();
@@ -125,6 +125,9 @@ class LogoCaudal extends StatefulWidget {
   }
 
   static int _c(double v) => (v * 255).round().clamp(0, 255);
+
+  /// Luminancia relativa (sRGB sin linealizar: basta para comparar lo oscuro).
+  static double _luz(double r, double g, double b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
   /// Deja listo el logo de [acento] (al cambiar de color, o en las pruebas).
   static Future<void> preparar(Color acento) async {

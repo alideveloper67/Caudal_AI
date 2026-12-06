@@ -923,9 +923,13 @@ class ListaPistas(QWidget):
             self.cabecera.linea.setGeometry(0, 35, self.width(), 1)
             self.et_album.setVisible(self.mostrar_album and self.width() > 640)
 
-    def set_pistas(self, pistas, contexto=None):
+    def set_pistas(self, pistas, contexto=None, cola=None):
+        """`cola`: la lista completa cuando lo que se ve está filtrado (buscar en la lista). Al tocar
+        una canción suena esa lista entera desde la tocada, no solo lo que coincidió con la búsqueda
+        (con aleatorio, las demás salen de toda la lista)."""
         self.pistas = list(pistas)
         self.contexto = contexto
+        self.cola = list(cola) if cola is not None else None
         for f in self.filas:
             f.deleteLater()
         self.filas = []
@@ -978,8 +982,17 @@ class ListaPistas(QWidget):
     def _reproducir(self, i):
         if self.al_reproducir:
             self.al_reproducir(i)
-        else:
-            self.ctx.reproducir_lista(self.pistas, i, self.contexto)
+            return
+        cola = getattr(self, "cola", None)
+        if cola and 0 <= i < len(self.pistas):
+            p = self.pistas[i]
+            j = next((k for k, x in enumerate(cola) if x is p), None)
+            if j is None:
+                j = next((k for k, x in enumerate(cola) if _id_pista(x) == _id_pista(p)), None)
+            if j is not None:
+                self.ctx.reproducir_lista(cola, j, self.contexto)
+                return
+        self.ctx.reproducir_lista(self.pistas, i, self.contexto)
 
     def _menu(self, i, pos):
         if 0 <= i < len(self.pistas):

@@ -36,6 +36,7 @@ import 'fondo_app.dart';
 import 'gustos.dart';
 import 'mascota_app.dart';
 import 'version.dart';
+import 'duracion_segura.dart';
 
 /// Un problema con la copia, explicado para la persona.
 class ErrorCopia implements Exception {
@@ -481,7 +482,7 @@ class CopiaSeguridad {
       'titulo': '${d['titulo'] ?? ''}'.isNotEmpty ? d['titulo'] : (base['titulo'] ?? 'Sin título'),
       'artista': artista.isNotEmpty ? artista : (base['artista'] ?? ''),
       'artistas': base['artistas'] ?? [if (artista.isNotEmpty) {'nombre': artista, 'id': ''}],
-      'duracion': (d['duracion'] as num?)?.toInt() ?? 0,
+      'duracion': segundosDe(d['duracion']),
       'miniatura': '${d['caratula'] ?? ''}'.isNotEmpty ? d['caratula'] : (base['miniatura'] ?? ''),
     });
     for (final k in ['archivo', 'descarga_id', 'es_audio', 'tamano', 'calidad', 'fecha', 'url']) {
@@ -544,7 +545,7 @@ class CopiaSeguridad {
           id = await t.insert('descargas', {
             'video_id': vid, 'url': url, 'titulo': '${x['titulo'] ?? ''}', 'artista': '${x['artista'] ?? ''}',
             'archivo': archivo, 'es_audio': esAudio, 'tamano': (x['tamano'] as num?)?.toInt() ?? 0,
-            'duracion': (x['duracion'] as num?)?.toInt() ?? 0, 'calidad': '${x['calidad'] ?? ''}',
+            'duracion': segundosDe(x['duracion']), 'calidad': '${x['calidad'] ?? ''}',
             'caratula': '${x['caratula'] ?? ''}', 'datos': jsonEncode(x['datos'] is Map ? x['datos'] : {}),
             'fecha': _num(x['fecha'], ahora),
           });

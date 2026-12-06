@@ -726,13 +726,13 @@ class Coleccion:
         self.con.execute("INSERT OR REPLACE INTO guardados (tipo, id, datos, fecha) VALUES (?,?,?,?)",
                          (tipo, ident, json.dumps(datos, ensure_ascii=False), time.time()))
         self.con.commit()
-        if tipo in ("album", "lista", "artista", "lista_inteligente"):
+        if tipo in ("album", "lista", "artista", "lista_inteligente", "puntos_dj"):
             self._anotar("guardado_poner", {"tipo": tipo, "id": ident, "datos": datos})
 
     def olvidar(self, tipo, ident):
         self.con.execute("DELETE FROM guardados WHERE tipo = ? AND id = ?", (tipo, ident))
         self.con.commit()
-        if tipo in ("album", "lista", "artista", "lista_inteligente"):
+        if tipo in ("album", "lista", "artista", "lista_inteligente", "puntos_dj"):
             self._anotar("guardado_quitar", {"tipo": tipo, "id": ident})
 
     def guardado(self, tipo, ident):

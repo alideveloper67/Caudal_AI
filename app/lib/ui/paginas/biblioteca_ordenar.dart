@@ -4,6 +4,8 @@ import '../../nucleo/coleccion.dart';
 import '../comunes.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import 'adn_musical_pagina.dart';
+import 'descubrir_pagina.dart';
 import 'duplicados_pagina.dart';
 import 'etiquetas_pagina.dart';
 import 'lista_inteligente_pagina.dart';
@@ -18,6 +20,8 @@ class ItemOrdenar extends StatelessWidget {
     'nueva_inteligente': Icons.auto_awesome_rounded,
     'duplicados': Icons.content_copy_rounded,
     'etiquetas': Icons.sell_rounded,
+    'descubrir': Icons.swipe_rounded,
+    'adn': Icons.biotech_rounded,
   };
 
   void _abrir(BuildContext context, Widget pagina) {
@@ -41,6 +45,10 @@ class ItemOrdenar extends StatelessWidget {
         _abrir(context, const DuplicadosPagina());
       case 'etiquetas':
         _abrir(context, const EtiquetasPagina());
+      case 'descubrir':
+        DescubrirPagina.abrir(context);
+      case 'adn':
+        AdnMusicalPagina.abrir(context);
     }
   }
 

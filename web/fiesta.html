@@ -73,6 +73,7 @@ input:focus{border-color:var(--acento)}
 .voto.si svg{fill:currentColor}
 .voto:disabled{opacity:.5}
 .vacio{color:var(--texto3);text-align:center;padding:18px 8px;font-size:14.5px}
+.lista .no{color:#f2555a}
 .cabsec{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 .cabsec small{color:var(--texto3);font-size:13px}
 details summary{cursor:pointer;color:var(--texto2);font-weight:700;list-style:none}
@@ -142,12 +143,18 @@ details[open] summary::after{content:" ▴"}
         <button class="boton" type="submit">Buscar</button>
       </form>
       <p class="quedan" id="quedan"></p>
+      <p class="quedan" id="aprobar" hidden>El anfitrión aprueba cada pedido antes de que entre a la cola.</p>
       <ul class="lista" id="resultados" aria-label="Resultados de la búsqueda"></ul>
     </section>
 
+    <section class="tarjeta" id="sec-mios" hidden>
+      <div class="cabsec"><h2>Tus pedidos</h2></div>
+      <ul class="lista" id="mios"></ul>
+    </section>
+
     <section class="tarjeta">
-      <div class="cabsec"><h2>Siguientes</h2><small id="c-total"></small></div>
-      <p class="quedan">Toca el corazón de las que quieres oír antes: suenan primero las más votadas.</p>
+      <div class="cabsec"><h2 id="h-cola">Siguientes</h2><small id="c-total"></small></div>
+      <p class="quedan" id="t-cola">Toca el corazón de las que quieres oír antes: suenan primero las más votadas.</p>
       <ul class="lista" id="cola"></ul>
     </section>
 

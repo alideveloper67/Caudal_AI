@@ -131,6 +131,7 @@ DEFECTOS = {
     "calidad_adaptable": True,       # bajar un escalon si el equipo pierde cuadros
     "crossfade": 0,                  # segundos de fundido entre canciones (0 = sin fundido)
     "traducir_letra": True,          # la traduccion bajo cada linea de la letra
+    "letra_traducir_a": "",          # a qué idioma se traduce la letra ("" = el de la PC)
     "letra_ver_original": True,      # la letra tal cual (se puede dejar solo la pronunciacion o la traduccion)
     "letra_pronunciacion": False,    # la letra en letras latinas bajo cada linea (romaji, coreano, pinyin...)
     "letra_aprender": False,         # modo aprender: tocar una palabra muestra su significado (ui/letra_idiomas.py)

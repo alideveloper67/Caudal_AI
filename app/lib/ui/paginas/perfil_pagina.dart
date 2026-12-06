@@ -24,10 +24,13 @@ import '../../nucleo/perfil_social.dart';
 import 'perfil_mural.dart';
 import 'perfil_social_ui.dart';
 import 'historias_ui.dart' show HistoriasEnAvatar;
+import 'adn_musical_pagina.dart' show BotonAdnMusical;
 import '../../nucleo/cosmeticos.dart';
 import '../../nucleo/temporadas.dart';
 import '../temporadas_ui.dart';
-import 'chat_musical_ui.dart' show LoQueLosDosAman;
+import 'chat_musical_ui.dart' show EscuchandoAmigos, LoQueLosDosAman;
+import '../compatibilidad_ui.dart';
+import '../../nucleo/compatibilidad.dart' show HuellaMusical;
 
 /// El perfil de una persona. Sin [usuario] abre el perfil propio (con el
 /// botón para editarlo); con un usuario, el de esa persona (con amistad,
@@ -89,7 +92,14 @@ class _PerfilPaginaState extends State<PerfilPagina> {
     final api = _api;
     if (api == null || (p.privado && !p.esMio)) return;
     try {
-      if (p.esMio) await api.revisarCompleto();
+      if (p.esMio) {
+        await api.revisarCompleto();
+        // mi huella musical para la compatibilidad con mis amigos (como mucho cada 12 horas)
+        if (mounted) {
+          final s = Caudal.leer(context);
+          HuellaMusical.actualizar(s.cuenta.sesion, s.coleccion);
+        }
+      }
       final r = await Future.wait<Object?>([
         api.de(p.usuario),
         if (p.esMio) api.actividad(dias: 7),
@@ -407,7 +417,11 @@ class _PerfilPaginaState extends State<PerfilPagina> {
                     )
                   : RefreshIndicator(
                       edgeOffset: 90,
-                      onRefresh: () => _cargar(silencioso: true),
+                      onRefresh: () {
+                        // lo que suenan los amigos se pide como mucho cada 45 s (la misma lista que el chat)
+                        EscuchandoAmigos.i.refrescar(Caudal.leer(context).cuenta.sesion);
+                        return _cargar(silencioso: true);
+                      },
                       child: _contenido(p!, propio),
                     ),
     );
@@ -451,6 +465,7 @@ class _PerfilPaginaState extends State<PerfilPagina> {
           ),
         if (propio && _actividad != null)
           TarjetaVisitas(actividad: _actividad!, color: color, alPulsar: () => verVisitas(context, _actividad!)),
+        if (propio) BotonAdnMusical(color: color),
         if (!propio && cumple && ps.puedoEscribirMural) BotonCumple(nombre: p.visible, alPulsar: _dedicarCumple),
       ],
       // portada de donadores: la ve la propia persona y sus amigos (si no hay nada, no ocupa lugar)
@@ -478,7 +493,19 @@ class _PerfilPaginaState extends State<PerfilPagina> {
             alEditar: propio ? _editarVitrina : null,
             alAbrir: (x) => abrirPiezaVitrina(context, x, propia: propio, social: _social),
           ),
-        if (!propio && p.afinidad != null) _Afinidad(valor: p.afinidad!, nombre: p.visible, color: color),
+        // entre amigos: qué suena ahora (con «Escuchar juntos») y la compatibilidad musical con su porqué;
+        // con el resto, la afinidad de siempre
+        if (!propio && p.relacion == Relacion.amigo) ...[
+          EscuchandoEnPerfil(key: ValueKey('escuchando_${p.id}'), otro: p.id, nombre: p.visible, color: color),
+          TarjetaCompatibilidad(
+            key: ValueKey('compat_${p.id}'),
+            otro: p.id,
+            nombre: p.visible,
+            color: color,
+            respaldo: p.afinidad == null ? null : _Afinidad(valor: p.afinidad!, nombre: p.visible, color: color),
+          ),
+        ] else if (!propio && p.afinidad != null)
+          _Afinidad(valor: p.afinidad!, nombre: p.visible, color: color),
         // «Lo que los dos aman» y «Escuchar nuestra mezcla» (respeta perfil privado y estadísticas ocultas)
         if (!propio) LoQueLosDosAman(key: ValueKey('en_comun_${p.id}'), otro: p.id, nombre: p.visible, color: color),
         if (propio && !p.publico)
@@ -629,6 +656,9 @@ class _Cabecera extends StatelessWidget {
   final VoidCallback? alNota;
   final VoidCallback? alAnimo;
 
+  /// Cuánto baja la foto por debajo del fondo.
+  static const _bajaFoto = 52.0;
+
   @override
   Widget build(BuildContext context) {
     final p = perfil;
@@ -637,12 +667,22 @@ class _Cabecera extends StatelessWidget {
     final desde = p.creado == null ? '' : 'En Caudal desde ${_mes(p.creado!)}';
     return Column(children: [
       // imagen de fondo a todo el ancho; el avatar se solapa con su borde
+      // La foto baja 52 px por debajo del fondo: esos 52 px son parte del Stack (y no un desborde)
+      // para que los toques lleguen a la foto y al «+» de las historias. Fuera de los límites de un
+      // Stack, Flutter no entrega los toques aunque se dibuje (Clip.none).
       Stack(clipBehavior: Clip.none, alignment: Alignment.bottomCenter, children: [
-        FondoBanner(color: color, bannerUrl: p.bannerUrl, marca: marca, alto: alto),
+        Padding(
+          padding: const EdgeInsets.only(bottom: _bajaFoto),
+          child: FondoBanner(color: color, bannerUrl: p.bannerUrl, marca: marca, alto: alto),
+        ),
         // el día de su cumpleaños: confeti y globos
-        if (cumple) const Positioned.fill(child: FiestaCumple()),
+        if (cumple) const Positioned(left: 0, top: 0, right: 0, bottom: _bajaFoto, child: FiestaCumple()),
         // en temporada, una decoración suave (la del marco que lleva, o la de la fecha)
-        Positioned.fill(
+        Positioned(
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: _bajaFoto,
           child: ListenableBuilder(
             listenable: Temporadas.i,
             builder: (context, _) {
@@ -654,7 +694,7 @@ class _Cabecera extends StatelessWidget {
           ),
         ),
         Positioned(
-          bottom: -52,
+          bottom: 0,
           // las historias musicales: aro de color si hay sin ver (un toque las abre) y, en el mío, el «+»
           child: HistoriasEnAvatar(
             usuario: p.usuario,
@@ -696,7 +736,7 @@ class _Cabecera extends StatelessWidget {
         // la nota: una burbuja sobre la foto (en el mío, sin nota, la invitación a publicar una)
         if (social != null && (social!.nota != null || p.esMio))
           Positioned(
-            bottom: 70,
+            bottom: 70 + _bajaFoto,
             left: 0,
             right: 0,
             child: Center(
@@ -709,7 +749,7 @@ class _Cabecera extends StatelessWidget {
       ]),
       // panel de cristal con los datos
       Padding(
-        padding: const EdgeInsets.fromLTRB(Esp.lado, 62, Esp.lado, 0),
+        padding: const EdgeInsets.fromLTRB(Esp.lado, 62 - _bajaFoto, Esp.lado, 0),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(26),
           child: BackdropFilter(

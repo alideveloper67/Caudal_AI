@@ -5,6 +5,7 @@ import 'coleccion.dart';
 import 'descargas.dart';
 import 'modelos.dart';
 import 'red.dart';
+import 'duracion_segura.dart';
 
 
 /// Clave en `Coleccion.estado` con lo que ha bajado (o descartado) ella sola.
@@ -27,7 +28,7 @@ int kbpsDeFormato(String formato, String bitrateMp3) => switch (formato) {
 
 /// Bytes que ocupara una cancion (si no se sabe la duracion, 4 minutos).
 int tamanoEstimado(Json pista, int kbps) {
-  final s = (pista['duracion'] as num?)?.toInt() ?? 0;
+  final s = segundosDe(pista['duracion']);
   final segundos = s > 0 ? s : 240;
   return segundos * kbps * 1000 ~/ 8;
 }

@@ -12,6 +12,7 @@ import '../../reproduccion/reproductor.dart' show EstadoRepro;
 import '../comunes.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import '../../nucleo/duracion_segura.dart';
 
 /// Abre la hoja para la lista [listaId] (con sus [pistas] actuales).
 Future<void> mostrarHojaEnriquecer(BuildContext context,
@@ -128,7 +129,7 @@ class _HojaEnriquecerState extends State<HojaEnriquecer> {
     }
     _fin?.cancel();
     _sonandoPrueba = vid;
-    final dur = (sug.pista['duracion'] as num?)?.toInt() ?? 0;
+    final dur = segundosDe(sug.pista['duracion']);
     // mitad de la primera parte: suele ser lo mas reconocible
     final desde = dur > 90 ? Duration(seconds: (dur * 0.25).round().clamp(20, 60)) : Duration.zero;
     await s.reproductor.reproducirLista([sug.pista],

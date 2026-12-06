@@ -38,6 +38,7 @@ const categoriasLogros = <(String, String)>[
   ('descubrir', 'Descubrir'),
   ('listas', 'Listas y me gusta'),
   ('amigos', 'Con amigos'),
+  ('social', 'En la comunidad'),
   ('especiales', 'Especiales'),
 ];
 
@@ -74,9 +75,34 @@ const catalogoLogros = <Logro>[
   Logro('dos_mundos', 'Dos mundos', 'Usa Caudal en la computadora y en el teléfono con tu cuenta.', 'especiales',
       'dispositivos', 2),
   Logro('coleccionista', 'Vitrina llena', 'Consigue 15 logros.', 'especiales', 'logros', 15),
+  // En la comunidad: los cuenta el servidor (supabase/logros_sociales.sql); nadie los puede inventar.
+  Logro('soc_amigo_1', 'Primer amigo', 'Haz tu primer amigo en Caudal.', 'social', 'amigos', 1),
+  Logro('soc_amigos_10', 'Círculo musical', 'Ten 10 amigos en Caudal.', 'social', 'amigos', 10),
+  Logro('soc_historia_1', 'En el aire', 'Publica tu primera historia musical.', 'social', 'historias', 1),
+  Logro('soc_historia_10', 'Primer público', 'Que 10 personas vean una de tus historias.', 'social',
+      'historia_vistas', 10),
+  Logro('soc_historia_50', 'Escenario lleno', 'Que 50 personas vean una de tus historias.', 'social',
+      'historia_vistas', 50),
+  Logro('soc_comparte_3', 'Compartir es vivir', 'Comparte música 3 días seguidos.', 'social', 'racha_compartir', 3),
+  Logro('soc_comparte_7', 'Semana compartida', 'Comparte música 7 días seguidos.', 'social', 'racha_compartir', 7),
+  Logro('soc_nota_20', 'Nota aplaudida', 'Que tu nota reciba 20 reacciones.', 'social', 'nota_reacciones', 20),
+  Logro('soc_encuesta_1', 'Primera encuesta', 'Crea tu primera encuesta en un grupo.', 'social', 'encuestas', 1),
+  Logro('soc_mural_5', 'Mural con cariño', 'Que 5 amigos te dediquen canciones en tu mural.', 'social', 'mural', 5),
 ];
 
 final Map<String, Logro> logroPorId = {for (final l in catalogoLogros) l.id: l};
+
+/// Lo que cuenta el servidor para los logros de la comunidad (logros_sociales_revisar).
+const metricasSociales = <String>[
+  'amigos', 'historias', 'historia_vistas', 'racha_compartir', 'nota_reacciones', 'encuestas', 'mural',
+];
+
+/// Los logros de la comunidad solo los concede el servidor: la app nunca los desbloquea sola.
+bool esLogroSocial(String id) => id.startsWith('soc_');
+
+/// Qué cuenta como «compartir música» (para explicarlo en pantalla).
+const queEsCompartir = 'Publicar una historia o una nota, crear una encuesta, dedicar una canción en un mural '
+    'o mandar una canción por un chat o un grupo.';
 
 const contadoresLogros = <String>[
   'segundos', 'canciones', 'artistas', 'listas', 'me_gusta', 'juntos', 'anfitrion', 'noche', 'manana',
@@ -220,6 +246,15 @@ class Logros extends ChangeNotifier {
   bool importado = false;
   bool pendienteNube = false;
 
+  /// Lo que contó el servidor para los logros de la comunidad (solo se lee; ver [mezclarSociales]).
+  late Map<String, int> sociales;
+
+  /// Días seguidos compartiendo música hasta hoy (del servidor).
+  int rachaCompartirActual = 0;
+
+  /// Logros de la comunidad que llegaron del servidor y aún no se avisaron.
+  final List<Logro> _socialesNuevos = [];
+
   /// Identificador de este equipo para su aporte en la nube.
   String equipo = '';
 
@@ -243,6 +278,9 @@ class Logros extends ChangeNotifier {
     equipo = '';
     propios = {for (final k in aditivosLogros) k: 0};
     propiosDias = {};
+    sociales = {for (final k in metricasSociales) k: 0};
+    rachaCompartirActual = 0;
+    _socialesNuevos.clear();
   }
 
   // ------------------------------------------------------------ guardado
@@ -282,6 +320,9 @@ class Logros extends ChangeNotifier {
         for (final e in pd.entries)
           if (_fecha(e.key) != null) '${e.key}': math.min(86400, _entero(e.value)),
     };
+    final so = d['sociales'];
+    sociales = {for (final k in metricasSociales) k: _entero(so is Map ? so[k] : null)};
+    rachaCompartirActual = _entero(d['racha_compartir_actual']);
   }
 
   Map<String, int> _propiosDiasRecientes() {
@@ -310,6 +351,8 @@ class Logros extends ChangeNotifier {
       'equipo': equipo,
       'propios': Map.of(propios),
       'propios_dias': _propiosDiasRecientes(),
+      'sociales': Map.of(sociales),
+      'racha_compartir_actual': rachaCompartirActual,
     };
   }
 
@@ -426,6 +469,7 @@ class Logros extends ChangeNotifier {
 
   int valor(String metrica) {
     final c = contadores;
+    if (sociales.containsKey(metrica)) return sociales[metrica]!;
     switch (metrica) {
       case 'racha':
         final r = rachaMasLarga(dias);
@@ -457,6 +501,8 @@ class Logros extends ChangeNotifier {
     // dos vueltas: «Vitrina llena» depende de cuántos hay
     for (var vuelta = 0; vuelta < 2; vuelta++) {
       for (final l in catalogoLogros) {
+        // los de la comunidad solo los concede el servidor (llegan por mezclar/mezclarSociales)
+        if (esLogroSocial(l.id)) continue;
         if (!desbloqueados.containsKey(l.id) && valor(l.metrica) >= l.meta) {
           desbloqueados[l.id] = t;
           nuevos.add(l);
@@ -543,22 +589,67 @@ class Logros extends ChangeNotifier {
     if (d is List) dias.addAll([for (final x in d) '$x'].where((x) => _fecha(x) != null));
     final p = remoto['plataformas'];
     if (p is List) plataformas.addAll([for (final x in p) '$x']);
-    final desb = remoto['desbloqueados'];
-    if (desb is Map) {
-      for (final e in desb.entries) {
-        final k = '${e.key}';
-        if (!logroPorId.containsKey(k)) continue;
-        final v = _entero(e.value);
-        final mio = desbloqueados[k];
-        if (mio == null || (v > 0 && v < mio)) desbloqueados[k] = v;
-      }
-    }
+    _juntarDesbloqueados(remoto['desbloqueados']);
     final vit = remoto['vitrina'];
     if (vit is List) vitrina = [for (final x in vit) '$x'].where(desbloqueados.containsKey).take(vitrinaMax).toList();
     final r = rachaMasLarga(dias);
     if (r > contadores['racha_max']!) contadores['racha_max'] = r;
     guardar();
     notifyListeners();
+  }
+
+  /// Junta lo conseguido que viene de la nube (fecha más antigua). Los de la comunidad que no se tenían
+  /// quedan para avisar ([tomarSocialesNuevos]): los concede el servidor, así que el aviso sale de aquí.
+  void _juntarDesbloqueados(Object? desb) {
+    if (desb is! Map) return;
+    for (final e in desb.entries) {
+      final k = '${e.key}';
+      final logro = logroPorId[k];
+      if (logro == null) continue;
+      final v = _entero(e.value);
+      final mio = desbloqueados[k];
+      if (mio == null && esLogroSocial(k) && !_socialesNuevos.contains(logro)) _socialesNuevos.add(logro);
+      if (mio == null || (v > 0 && v < mio)) desbloqueados[k] = v;
+    }
+  }
+
+  /// Lo que devolvió logros_sociales_revisar: {contadores, racha_compartir_actual, desbloqueados}.
+  /// Nunca baja nada (los contadores del servidor solo suben).
+  void mezclarSociales(Object? remoto) {
+    if (remoto is! Map) return;
+    final c = remoto['contadores'];
+    if (c is Map) {
+      for (final k in metricasSociales) {
+        final v = _entero(c[k]);
+        if (v > (sociales[k] ?? 0)) sociales[k] = v;
+      }
+    }
+    rachaCompartirActual = _entero(remoto['racha_compartir_actual']);
+    _juntarDesbloqueados(remoto['desbloqueados']);
+    guardar();
+    notifyListeners();
+  }
+
+  /// Los logros de la comunidad recién llegados (en el orden del catálogo); se vacía al leerla.
+  List<Logro> tomarSocialesNuevos() {
+    final r = [for (final l in catalogoLogros) if (_socialesNuevos.contains(l)) l];
+    _socialesNuevos.clear();
+    if (r.isNotEmpty) pendienteNube = true; // que «Vitrina llena» y la vitrina viajen con ellos
+    return r;
+  }
+
+  /// Pide al servidor el repaso de los logros de la comunidad. true si se pudo (sin red o con una base
+  /// sin logros_sociales.sql no pasa nada: se intenta más tarde).
+  Future<bool> sincronizarSociales(Sesion? sesion) async {
+    if (sesion == null || sesion.acceso.isEmpty) return false;
+    try {
+      final r = await sesion.rpc('logros_sociales_revisar', const {});
+      if (r is! Map) return false;
+      mezclarSociales(r);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Sube lo de este dispositivo y se queda con lo juntado. true si se pudo (sin red o sin la

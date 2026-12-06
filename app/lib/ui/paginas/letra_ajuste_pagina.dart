@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../reproductor/letra_aspecto.dart';
+import '../reproductor/letra_idiomas.dart' show TarjetaTraduccionLetra;
 import '../reproductor/selector_letra.dart';
 import '../servicios.dart';
 import '../tema.dart';
@@ -40,6 +41,8 @@ class LetraAjustePagina extends StatelessWidget {
               child: Text('Se aplica a la letra del reproductor, al karaoke y a la escena de letra.', style: estiloSecundario),
             ),
             const SizedBox(height: 20),
+            const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: TarjetaTraduccionLetra()),
+            const SizedBox(height: 14),
             const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: TarjetaLetrasSinConexion()),
           ],
         ),

@@ -1,5 +1,6 @@
 // Lógica de la página de la Fiesta (web/fiesta.html), sin tocar la pantalla: se prueba en node
-// (netlify/pruebas/fiesta_web.prueba.mjs). La base de datos y sus reglas están en supabase/fiesta.sql.
+// (netlify/pruebas/fiesta_web.prueba.mjs). La base de datos y sus reglas están en supabase/fiesta.sql y
+// supabase/fiesta_dj.sql (aprobar pedidos, orden de DJ, caducidad y filtro de textos).
 
 export const SUPABASE = 'https://nztirmwqykbxadidpzzt.supabase.co';
 // Pública por diseño: la misma de app/lib/nucleo/nube.dart (clavePublica) y de lista.mjs.
@@ -79,11 +80,16 @@ export function leerFiesta(d) {
     artista: String(c.artista || ''), miniatura: urlSegura(c.miniatura), duracion: n(c.duracion),
     nombre: String(c.nombre || ''), votos: n(c.votos), estado: String(c.estado || 'cola'),
     mia: c.mia === true, vote: c.vote === true, de_anfitrion: c.de_anfitrion === true,
+    puesto: c.puesto == null ? null : n(c.puesto), motivo: String(c.motivo || ''),
   });
   const lista = (v) => (Array.isArray(v) ? v.filter((c) => c && typeof c === 'object').map(cancion) : []);
   const s = d.sonando && typeof d.sonando === 'object' ? d.sonando : null;
+  const ordenDj = d.orden_dj === true;
   return {
     codigo: String(d.codigo || ''), nombre: String(d.nombre || 'Fiesta'), abierta: d.abierta !== false,
+    caducada: d.caducada === true, aprobar: d.aprobar === true, orden_dj: ordenDj,
+    rechazos: n(d.rechazos), esperando: n(d.esperando), minutos_pedido: n(d.minutos_pedido, 30),
+    mis_pedidos: lista(d.mis_pedidos).filter((c) => c.estado === 'pendiente' || c.estado === 'rechazada'),
     limite: n(d.limite), version: n(d.version), invitados: n(d.invitados), mias: n(d.mias),
     ahora: n(d.ahora, Date.now()),
     sonando: s && {
@@ -91,15 +97,40 @@ export function leerFiesta(d) {
       miniatura: urlSegura(s.miniatura), duracion: n(s.duracion), pos_ms: n(s.pos_ms), pausa: s.pausa === true,
       t: n(s.t), fiesta_id: s.fiesta_id == null ? null : n(s.fiesta_id), nombre: String(s.nombre || ''),
     },
-    cola: ordenarCola(lista(d.cola)),
+    cola: ordenarCola(lista(d.cola), ordenDj),
     sonadas: lista(d.sonadas).filter((c) => c.estado === 'sonada'),
   };
 }
 
-/** El orden en que sonarán: más votos primero; a igualdad, la que llegó antes (id menor). */
-export function ordenarCola(cola) {
-  return [...cola].sort((a, b) => b.votos - a.votos || a.id - b.id);
+/** El orden en que sonarán: con orden de DJ, por su puesto (las que no tienen, detrás); luego más
+ * votos primero y, a igualdad, la que llegó antes (id menor). Igual que la base. */
+export function ordenarCola(cola, ordenDj = false) {
+  const p = (c) => (c.puesto == null ? 1e6 : c.puesto);
+  return [...cola].sort((a, b) => (ordenDj ? p(a) - p(b) : 0) || b.votos - a.votos || a.id - b.id);
 }
+
+/** Qué pasó con un pedido, para quien lo hizo. */
+export function textoPedido(c) {
+  if (!c) return '';
+  if (c.estado === 'pendiente') return 'Esperando que el anfitrión la apruebe';
+  if (c.estado === 'rechazada') return c.motivo === 'caducada' ? 'Nadie la aprobó a tiempo' : 'El anfitrión no la aprobó';
+  return '';
+}
+
+/** Por qué terminó la fiesta. */
+export const textoFin = (fiesta) => (fiesta && fiesta.caducada
+  ? 'Pasaron sus 12 horas y la fiesta terminó sola. ¡Gracias por la música!'
+  : 'El anfitrión cerró la fiesta. ¡Gracias por la música!');
+
+/** Lo que se dice al pedir bien una canción. */
+export const textoPedida = (fiesta) => (fiesta && fiesta.aprobar
+  ? 'Pedida: espera que el anfitrión la apruebe.'
+  : '¡Pedida! Vótala para que suene antes.');
+
+/** Lo que explica la cola (votos u orden de DJ). */
+export const textoCola = (fiesta) => (fiesta && fiesta.orden_dj
+  ? 'El anfitrión las ordena como un DJ para que encajen; tus votos las adelantan.'
+  : 'Toca el corazón de las que quieres oír antes: suenan primero las más votadas.');
 
 /** Voto «al instante» mientras responde el servidor. */
 export function votarLocal(fiesta, id, voto) {
@@ -108,7 +139,7 @@ export function votarLocal(fiesta, id, voto) {
     if (c.id !== id || c.vote === voto) return c;
     return { ...c, vote: voto, votos: Math.max(0, c.votos + (voto ? 1 : -1)) };
   });
-  return { ...fiesta, cola: ordenarCola(cola) };
+  return { ...fiesta, cola: ordenarCola(cola, fiesta.orden_dj) };
 }
 
 /** ¿Cuántas puede añadir todavía? Infinity si no hay límite. */
@@ -121,15 +152,19 @@ export function quedan(fiesta) {
 export function textoQuedan(fiesta) {
   const q = quedan(fiesta);
   if (!fiesta || !fiesta.abierta) return '';
+  if (fiesta.rechazos >= 3) return 'El anfitrión no aprobó 3 de tus pedidos: ahora solo puedes votar.';
   if (q === Infinity) return 'Puedes pedir todas las que quieras.';
   if (q === 0) return `Ya pediste ${fiesta.limite === 1 ? 'tu canción' : `tus ${fiesta.limite} canciones`}. Ahora toca votar.`;
   return q === 1 ? 'Te queda 1 canción por pedir.' : `Te quedan ${q} canciones por pedir.`;
 }
 
-/** ¿Ya está esperando (o sonando) esta canción? */
+/** ¿Ya está esperando (en la cola o tu pedido por aprobar), sonando o ya sonó esta canción? */
 export function yaEsta(fiesta, videoId) {
   if (!fiesta) return false;
-  return fiesta.cola.some((c) => c.video_id === videoId) || (fiesta.sonando && fiesta.sonando.video_id === videoId);
+  return fiesta.cola.some((c) => c.video_id === videoId)
+    || (fiesta.mis_pedidos || []).some((c) => c.video_id === videoId && c.estado === 'pendiente')
+    || (fiesta.sonadas || []).some((c) => c.video_id === videoId)
+    || Boolean(fiesta.sonando && fiesta.sonando.video_id === videoId);
 }
 
 /** Por dónde va la canción que suena (ms), con la hora del servidor corregida. */

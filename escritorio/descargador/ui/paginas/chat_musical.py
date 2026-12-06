@@ -667,8 +667,8 @@ class InterruptorMostrarEscuchando(QWidget):
         self.chk = QCheckBox("Mostrar lo que escucho")
         self.chk.setChecked(True)
         v.addWidget(self.chk)
-        v.addWidget(PC.etiqueta("Tus amigos ven en el chat la canción que suena (como mucho 10 minutos después de "
-                                "parar). Nadie más la ve.", f"color:{C['texto3']};font-size:11.5px;"))
+        v.addWidget(PC.etiqueta("Tus amigos ven en el chat, en tu perfil y en su lista de amigos la canción que suena "
+                                "(como mucho 10 minutos después de parar). Nadie más la ve.", f"color:{C['texto3']};font-size:11.5px;"))
         self.setVisible(False)                # hasta saber si la nube lo tiene
         self.chat = _chat_de(ctx)
         if self.chat is not None:
@@ -901,9 +901,12 @@ class DialogoUstedesDos(QDialog):
         v.setContentsMargins(18, 16, 18, 16)
         v.setSpacing(12)
         v.addWidget(PC.etiqueta(f"Tú y {_h(nombre)}", "font-size:20px;font-weight:900;"))
-        self.afinidad = PC.etiqueta("", f"color:{C['texto2']};")
-        self.afinidad.hide()
-        v.addWidget(self.afinidad)
+        # la compatibilidad con su porqué (sin botón propio: abajo ya está «Ver la mezcla como lista»)
+        from ..compatibilidad_ui import TarjetaCompatibilidad
+        self.compat = TarjetaCompatibilidad(ctx, c.get("otro"), nombre, chat_id=c.get("id"), con_lista=False,
+                                            cargar=None if cargar is None else (lambda: {"permitido": False,
+                                                                                         "motivo": "no_disponible"}))
+        v.addWidget(self.compat)
         self.en_comun = LoQueLosDosAman(ctx, c.get("otro"), nombre, c.get("id"), cargar=cargar)
         v.addWidget(self.en_comun)
         abajo = QHBoxLayout()

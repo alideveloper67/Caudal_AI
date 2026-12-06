@@ -45,6 +45,8 @@ COMPASES_MEDIA = 8
 COMPASES_CORTA = 4
 COMPASES_VUELTA = 16        # lo que tarda B en volver a su tempo tras la mezcla
 COMPASES_ECO = 1            # el eco «suena» durante un compás tras el corte
+PULSOS_ECO_LARGO = 8        # «Eco largo» (plantilla): la cola del eco dura dos compases
+CAIDA_ENERGIA = 0.35        # la siguiente es mucho más tranquila: la que sale se cierra con filtro
 SEG_PREPARAR = 6.0          # B se abre en pausa estos segundos antes de arrancar
 SEG_RAMPA_CORTE = 0.012     # un corte en el compás no es un clic: 12 ms de rampa
 CRUCE_HZ = 150              # graves por debajo de esto (cruce Linkwitz-Riley de 4.º orden)
@@ -221,6 +223,8 @@ def elegir_transicion(anA, anB):
       tono solo «ajusta», la energía salta mucho o no hay intro/outro que dé para más);
     * el tono choca → 4 compases con filtro (tapa el choque armónico);
     * el tempo choca (más de un 8 %) → eco de salida sobre el compás y B entra seca;
+    * la siguiente es mucho más tranquila (la energía cae más de 0,35) → 8 compases con filtro: la
+      que sale se cierra poco a poco y la bajada no suena a golpe (un cambio de graves la delata);
     * sin pulso en alguna → un fundido sencillo."""
     from . import mezcla_dj
     comp = mezcla_dj.compatibilidad(anA, anB)
@@ -233,6 +237,9 @@ def elegir_transicion(anA, anB):
     if comp["nivel_tono"] == "choca":
         return {"tipo": "filtro", "compases": COMPASES_CORTA, "tempo": True, "curva": "suave",
                 "motivo": "los tonos chocan: mezcla corta con filtro"}
+    if _energia(anA) - _energia(anB) > CAIDA_ENERGIA:
+        return {"tipo": "filtro", "compases": COMPASES_MEDIA, "tempo": True, "curva": "suave",
+                "motivo": "la siguiente es mucho más tranquila: la que suena se cierra con filtro"}
     compases = COMPASES_LARGA
     motivos = []
     if comp["nivel_tono"] == "ajusta":
@@ -378,7 +385,7 @@ class Plan:
                 v = _limitar((tc - t) / r, 0.0, 1.0)
                 envio = 0.0
                 if tipo == "eco":
-                    pe = self.pulso_a
+                    pe = self.pulso_a * (2 if getattr(self, "eco_largo", False) else 1)
                     envio = _limitar((t - (tc - pe)) / pe, 0.0, 1.0) * _limitar((tc + r - t) / r, 0.0, 1.0)
                 return {"v": v, "lo": v, "envio": envio}
             v = _limitar((t - tc) / r, 0.0, 1.0)
@@ -407,7 +414,7 @@ class Plan:
                 v = f"clip(({tc}-t)/{r},0,1)"
                 envio = "0"
                 if tipo == "eco":
-                    pe = _f(self.pulso_a)
+                    pe = _f(self.pulso_a * (2 if getattr(self, "eco_largo", False) else 1))
                     envio = f"clip((t-({tc}-{pe}))/{pe},0,1)*clip(({tc}+{r}-t)/{r},0,1)"
                 return {"v": v, "lo": v, "envio": envio}
             v = f"clip((t-{tc})/{r},0,1)"
@@ -454,6 +461,8 @@ class Plan:
         nombres = {"graves": "mezcla con cambio de graves", "fundido": "fundido",
                    "filtro": "mezcla con filtro", "eco": "eco de salida", "corte": "corte en el compás"}
         texto = nombres.get(self.tipo, self.tipo)
+        if self.tipo == "eco" and getattr(self, "eco_largo", False):
+            texto = "eco largo de salida"
         if self.compases and self.tipo not in ("corte", "eco"):
             texto += f" de {self.compases} compases"
         if self.estira and abs(self.f - 1) > 0.001:
@@ -500,6 +509,8 @@ def planificar(anA, anB, paso=None, fin_a=None, entrada_b=None, desde=0.0, marge
         compases = 0
     elif tipo == "eco":
         compases = COMPASES_ECO
+    elif paso and paso.get("compases"):
+        compases = max(1, min(32, int(paso["compases"])))      # plantilla o cambio grabado: en compases
     elif paso:
         compases = max(1, int(round(float(paso.get("dur") or 8) / barA)))
     else:
@@ -520,17 +531,24 @@ def planificar(anA, anB, paso=None, fin_a=None, entrada_b=None, desde=0.0, marge
 
     elegido = None
     if paso:
-        objetivo = fin - float(paso.get("entra") or 8)
-        x = rA.x_compas_hasta(objetivo)
-        # una frase cerca (±2 compases) manda sobre el compás
-        cerca = [xf for xf in (rA.x_compas_hasta(fr) for fr in rA.frases())
-                 if abs(xf - x) <= 8 and cabe(xf, compases, False)]
-        if cerca:
-            x = min(cerca, key=lambda xf: (abs(xf - x), xf))
-        while not cabe(x, compases, False) and rA.t_de(x) < fin:
-            x += 4
-        if cabe(x, compases, False):
-            elegido = (x, compases)
+        # (si la mezcla pedida no cabe en lo que queda, se prueba con la mitad de compases)
+        while elegido is None:
+            largo = compases if tipo not in ("corte", "eco") else 0
+            objetivo = fin - max(float(paso.get("entra") or 8), largo * barA)
+            x = rA.x_compas_hasta(objetivo)
+            # una frase cerca (±2 compases) manda sobre el compás
+            cerca = [xf for xf in (rA.x_compas_hasta(fr) for fr in rA.frases())
+                     if abs(xf - x) <= 8 and cabe(xf, compases, False)]
+            if cerca:
+                x = min(cerca, key=lambda xf: (abs(xf - x), xf))
+            while not cabe(x, compases, False) and rA.t_de(x) < fin:
+                x += 4
+            if cabe(x, compases, False):
+                elegido = (x, compases)
+            elif compases > 1 and tipo not in ("corte", "eco"):
+                compases //= 2
+            else:
+                break
     else:
         n = compases
         while n >= (1 if tipo in ("corte", "eco") else COMPASES_CORTA) and elegido is None:
@@ -591,7 +609,9 @@ def planificar(anA, anB, paso=None, fin_a=None, entrada_b=None, desde=0.0, marge
     plan = Plan(tipo=tipo, curva=curva, compases=compases, rA=rA, rB=rB, xA0=float(xA0),
                 xB0=float(xB0), tA0=tA0, tB0=tB0, f=f, k=k, a_golpe=a_golpe, estira=estira,
                 margen=float(margen if margen is not None else MARGEN_DEFECTO),
-                pulso_a=rA.periodo_en(tA0), fin_a=fin, motivo=(estilo or {}).get("motivo", "paso del set"))
+                pulso_a=rA.periodo_en(tA0), fin_a=fin, motivo=(estilo or {}).get("motivo", "paso del set"),
+                eco_largo=bool(tipo == "eco" and (paso or {}).get("eco_largo")),
+                plantilla=str((paso or {}).get("plantilla") or ""))
     # ---- fin de la mezcla y cambio de graves
     largo = compases if tipo not in ("corte", "eco") else 0
     plan.tA1 = rA.t_de(xA0 + 4 * largo)
@@ -605,7 +625,8 @@ def planificar(anA, anB, paso=None, fin_a=None, entrada_b=None, desde=0.0, marge
     if plan.tB_g1 <= plan.tB_g0:
         plan.tB_g1 = plan.tB_g0 + 0.01
     if tipo == "eco":
-        plan.fin_sale = tA0 + 4 * plan.pulso_a + 0.3      # el eco se apaga en 4 pulsos
+        # el eco se apaga en 4 pulsos (8 el largo)
+        plan.fin_sale = tA0 + (PULSOS_ECO_LARGO if plan.eco_largo else 4) * plan.pulso_a + 0.3
     elif tipo == "corte":
         plan.fin_sale = tA0 + 0.1
     else:
@@ -654,15 +675,16 @@ def ecos_ms(bpm):
     return [round(p * i, 1) for i in (1, 2, 3, 4)]
 
 
-def bloque_dj(expr=None, bpm=None, barrido=None):
+def bloque_dj(expr=None, bpm=None, barrido=None, eco_largo=False):
     """La entrada `@dj` de la cadena de mpv. `expr`: {"v", "lo", "envio"} (por defecto,
-    neutras: suena igual que sin el bloque). `barrido`: {"lp": (m, f), "hp": (m, f)}."""
+    neutras: suena igual que sin el bloque). `barrido`: {"lp": (m, f), "hp": (m, f)}.
+    `eco_largo`: los ecos caen más despacio (la cola suena unos dos compases)."""
     e = {"v": "1", "lo": "1", "envio": "0"}
     e.update({k: v for k, v in (expr or {}).items() if v is not None})
     b = {"lp": (0.0, 20000.0), "hp": (0.0, 20.0)}
     b.update(barrido or {})
     d = "|".join(str(x) for x in ecos_ms(bpm))
-    caidas = "0.5|0.32|0.2|0.12"
+    caidas = "0.62|0.48|0.36|0.27" if eco_largo else "0.5|0.32|0.2|0.12"
     c = CRUCE_HZ
     # Cruce Linkwitz-Riley: graves y resto suman plano (solo con un giro de fase, que puede subir
     # un poco los picos del bombo: por eso el bloque va ANTES del limitador de la canción, ver
@@ -788,8 +810,10 @@ class Enganche:
 def ordenar_cola(analisis_ancla, pistas, analisis, clave=None):
     """Reordena `pistas` (lo que sigue, sin lo fijado por el usuario) para que cada unión
     encaje, empezando por la canción que suena (`analisis_ancla`). Las que no tienen
-    tempo medido quedan al final en su orden. Vecino más cercano + 2-opt sobre el costo de
-    unión del Mezclador (tempo, tono y energía). Determinista."""
+    tempo medido quedan al final en su orden. Es la búsqueda del Mezclador (haz + pulido,
+    `mezcla_dj.orden_optimo`) sobre el costo de unión (tempo, tono y energía sin saltos),
+    con la primera unión desde lo que suena y sin el mismo artista seguido. Sin arco de
+    energía: la sesión ya está en marcha. Determinista."""
     from . import mezcla_dj
     clave = clave or mezcla_dj._clave_de
 
@@ -797,36 +821,10 @@ def ordenar_cola(analisis_ancla, pistas, analisis, clave=None):
         return analisis.get(clave(p)) or {}
     con = [p for p in pistas if mezcla_dj._bpm(an(p)) > 0]
     sin = [p for p in pistas if mezcla_dj._bpm(an(p)) <= 0]
-    if len(con) < 2 and not (con and analisis_ancla):
-        return list(pistas)
-    ans = [an(p) for p in con]
-    costo = mezcla_dj.costo_union
     ancla = analisis_ancla if analisis_ancla and mezcla_dj._bpm(analisis_ancla) > 0 else None
-    restantes = list(range(len(con)))
-    orden = []
-    actual = ancla
-    while restantes:
-        if actual is None:
-            j = restantes[0]
-        else:
-            j = min(restantes, key=lambda i: (costo(actual, ans[i]), i))
-        orden.append(j)
-        restantes.remove(j)
-        actual = ans[j]
-
-    def total(o):
-        s = costo(ancla, ans[o[0]]) if ancla is not None and o else 0.0
-        return s + sum(costo(ans[o[i]], ans[o[i + 1]]) for i in range(len(o) - 1))
-    mejor = total(orden)
-    mejoro = True
-    vueltas = 0
-    while mejoro and vueltas < 30:
-        mejoro = False
-        vueltas += 1
-        for i in range(len(orden) - 1):
-            for j in range(i + 1, len(orden)):
-                nuevo = orden[:i] + orden[i:j + 1][::-1] + orden[j + 1:]
-                c = total(nuevo)
-                if c < mejor - 1e-9:
-                    orden, mejor, mejoro = nuevo, c, True
+    if len(con) < 2 and not (con and ancla):
+        return list(pistas)
+    artistas = [mezcla_dj._artista(p) for p in con]
+    orden = mezcla_dj.orden_optimo([an(p) for p in con], ancla=ancla,
+                                   artistas=artistas if any(artistas) else None, arco=False)
     return [con[i] for i in orden] + sin

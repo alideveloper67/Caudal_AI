@@ -11,6 +11,7 @@ import '../comunes.dart';
 import '../plataforma.dart' show Haptico;
 import '../servicios.dart';
 import '../tema.dart';
+import '../../nucleo/duracion_segura.dart';
 
 /// Lo que hay que mover la letra para que el verso de [verso] ms empiece donde se tocó. [posicion] es la
 /// del reproductor, que llega a saltos de [pasoPosicion]; el dedo tarda un poco en reaccionar.
@@ -323,7 +324,7 @@ class _HojaOtraLetraState extends State<_HojaOtraLetra> {
   @override
   Widget build(BuildContext context) {
     final lista = _lista;
-    final dur = (widget.pista['duracion'] as num?)?.toInt() ?? 0;
+    final dur = segundosDe(widget.pista['duracion']);
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SizedBox(

@@ -19,6 +19,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'coleccion.dart';
 import 'huella_acustica.dart';
+import 'duracion_segura.dart';
 
 /// Huellas ya calculadas (para no volver a escuchar cada canción). Base aparte de la colección.
 class CacheHuellas {
@@ -66,7 +67,7 @@ class CacheHuellas {
           [for (final v in fila as List) (v as num).toDouble()],
       ];
       return (
-        duracion: (f['duracion'] as num?)?.toDouble() ?? 0,
+        duracion: segundosDeDouble(f['duracion']),
         datos: DatosHuella(huellaDeTexto('${f['huella']}'), contorno),
         origen: '${f['origen'] ?? ''}',
       );
@@ -238,7 +239,7 @@ class BuscadorDuplicados extends ChangeNotifier {
         if (d == null) {
           fallidas++;
         } else {
-          final dur = (p['duracion'] as num?)?.toDouble() ?? 0;
+          final dur = segundosDeDouble(p['duracion']);
           await cache.guardar('${p['clave']}', dur, d.contorno, d.huella, local != null ? 'archivo' : 'internet');
         }
         hechas++;
@@ -254,7 +255,7 @@ class BuscadorDuplicados extends ChangeNotifier {
           clave: '${p['clave']}',
           huella: c.datos.huella,
           contorno: c.datos.contorno,
-          duracion: ((p['duracion'] as num?)?.toDouble() ?? 0) > 0 ? (p['duracion'] as num).toDouble() : c.duracion,
+          duracion: segundosDeDouble(p['duracion']) > 0 ? segundosDeDouble(p['duracion']) : c.duracion,
           tituloN: tituloNormal(p),
           pista: {...p, 'archivo': ?archivoLocal(col, p)},
         ));

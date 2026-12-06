@@ -6,7 +6,10 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+import '../nucleo/set_dj.dart';
 import '../reproduccion/dj_en_vivo.dart';
+import 'cambios_guardados_hoja.dart';
+import 'paginas/cola_hoja.dart' show ColaLista;
 import 'plataforma.dart';
 import 'servicios.dart';
 import 'tema.dart';
@@ -70,19 +73,73 @@ class DjEnVivoCola extends StatelessWidget {
   Widget build(BuildContext context) {
     if (kIsWeb) return const SizedBox.shrink();
     final s = Caudal.of(context);
+    final r = s.reproductor;
     return ListenableBuilder(
-      listenable: Listenable.merge([s.ajustes, DjEnVivo.aviso]),
+      listenable: Listenable.merge([s.ajustes, DjEnVivo.aviso, r]),
       builder: (context, _) {
         final encendido = s.ajustes.sino('dj_en_vivo');
-        return InterruptorDjEnVivo(
-          encendido: encendido,
-          aviso: encendido ? DjEnVivo.aviso.value : DjEnVivo.textoApagado,
-          alCambiar: (v) {
-            Haptico.toque();
-            s.reproductor.ponerDjEnVivo(v);
-          },
-        );
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          InterruptorDjEnVivo(
+            encendido: encendido,
+            aviso: encendido ? DjEnVivo.aviso.value : DjEnVivo.textoApagado,
+            alCambiar: (v) {
+              Haptico.toque();
+              r.ponerDjEnVivo(v);
+            },
+          ),
+          if (encendido && r.actual != null)
+            AccionesDjEnVivo(
+              plantilla: r.plantillaDj,
+              alPlantilla: () async {
+                final c = await elegirPlantillaDj(context, actual: r.plantillaDj, titulo: 'Plantilla para el próximo cambio');
+                if (c != null) r.fijarPlantillaDj(c.isEmpty ? null : c);
+              },
+              alQueSigue: () => ColaLista.queSigue(context),
+              alGuardados: () => abrirCambiosGuardados(context),
+            ),
+        ]);
       },
+    );
+  }
+}
+
+/// Bajo el interruptor encendido: la plantilla del próximo cambio, «¿Qué sigue?» y los cambios guardados.
+class AccionesDjEnVivo extends StatelessWidget {
+  const AccionesDjEnVivo(
+      {super.key, this.plantilla, required this.alPlantilla, required this.alQueSigue, required this.alGuardados});
+  final String? plantilla;
+  final VoidCallback alPlantilla;
+  final VoidCallback alQueSigue;
+  final VoidCallback alGuardados;
+
+  @override
+  Widget build(BuildContext context) {
+    final pl = plantillaDj(plantilla);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(62, 0, 8, 6),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Wrap(spacing: 8, runSpacing: 4, children: [
+          ActionChip(
+            key: const ValueKey('dj-plantilla'),
+            avatar: const Icon(Icons.tune_rounded, size: 18),
+            label: Text(pl == null ? 'Próximo cambio: lo elige el DJ' : 'Próximo cambio: ${pl.nombre}'),
+            onPressed: alPlantilla,
+          ),
+          ActionChip(
+            key: const ValueKey('dj-que-sigue'),
+            avatar: const Icon(Icons.donut_large_rounded, size: 18),
+            label: const Text('¿Qué sigue?'),
+            onPressed: alQueSigue,
+          ),
+          ActionChip(
+            key: const ValueKey('dj-guardados'),
+            avatar: const Icon(Icons.bookmark_outline_rounded, size: 18),
+            label: const Text('Tus cambios guardados'),
+            onPressed: alGuardados,
+          ),
+        ]),
+      ),
     );
   }
 }

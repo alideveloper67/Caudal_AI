@@ -65,6 +65,7 @@ import 'mezclador_ajustes.dart';
 import 'mezclador_pagina.dart';
 import 'segundo_plano_hoja.dart';
 import 'sonido.dart';
+import '../../nucleo/duracion_segura.dart';
 
 class ReproductorPagina extends StatefulWidget {
   const ReproductorPagina({super.key});
@@ -808,7 +809,7 @@ class _ReproductorPaginaState extends State<ReproductorPagina> with SingleTicker
     final calidad = calidadDe(r.fuente, enVideo: r.modo == 'video')?.etiqueta;
     final posicion = r.posicion.value;
     var duracion = r.duracion.value;
-    if (duracion <= Duration.zero) duracion = Duration(seconds: (p['duracion'] as num?)?.toInt() ?? 0);
+    if (duracion <= Duration.zero) duracion = Duration(seconds: segundosDe(p['duracion']));
     final mascota = MascotaApp.i.activa ? MascotaApp.i.actual : null;
     // el sello de los diseños exclusivos (solo se lee el estado de siempre)
     final sello = Premium.i.estado.tipo == 'fundador' || FondoApp.i.titulo.contains('Fundador') ? 'Fundador' : 'Donador';
@@ -1541,11 +1542,13 @@ class _VistaLetraState extends State<_VistaLetra> {
       _pedida = '';
       return;
     }
+    final destino = destinoTraduccion(_ajustes);
     final clave = '${widget.clave}|${_ls.length}|${'${widget.letra['texto'] ?? ''}'.length}';
-    if (clave == _pedida) return;
-    _pedida = clave;
-    Traductor.traducir(clave, _textos).then((t) {
-      if (!mounted || _pedida != clave) return;
+    if ('$clave|$destino' == _pedida) return;
+    _pedida = '$clave|$destino';
+    final pedida = _pedida;
+    Traductor.traducir(clave, _textos, destino: destino).then((t) {
+      if (!mounted || _pedida != pedida) return;
       setState(() => _trad = t == null || t.mismoIdioma ? const [] : t.lineas);
     });
   }

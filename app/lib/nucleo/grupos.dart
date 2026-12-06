@@ -1,6 +1,7 @@
 import 'chat.dart' show Chat;
 import 'coleccion.dart' show Json;
 import 'nube.dart';
+import 'duracion_segura.dart';
 
 /// Grupos para hablar (supabase/grupos.sql): abiertos (cualquiera entra) y privados (con código).
 /// Dentro se manda texto, canciones y notas de voz; nada de imágenes ni videos (la base no tiene dónde
@@ -451,7 +452,7 @@ class Grupos {
       'titulo': '${p['titulo'] ?? ''}',
       'artista': artista,
       'miniatura': '${p['miniatura'] ?? ''}',
-      'duracion': '${(p['duracion'] as num?)?.round() ?? 0}',
+      'duracion': '${segundosDe(p['duracion'])}',
     };
   }
 

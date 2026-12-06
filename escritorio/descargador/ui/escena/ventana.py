@@ -1163,13 +1163,14 @@ class EscenaEscritorio(QObject):
             return
         from ... import traductor
         from ...hilos import en_segundo_plano
+        from .. import letra_idiomas
         clave = self._lineas_clave
 
         def llego(trad, c=clave, n=len(lineas)):
             if not self.abierta or c != self._lineas_clave or not self._traduciendo:
                 return
             if isinstance(trad, str):             # traductor.MISMO_IDIOMA
-                self.ctx.avisar("Esta letra ya está en español.")
+                self.ctx.avisar(f"Esta letra ya está en {letra_idiomas.nombre_destino(self.ctx.ajustes).lower()}.")
                 return
             if not trad or len(trad) != n:
                 self.ctx.avisar("No se pudo traducir esta letra.")
@@ -1177,7 +1178,7 @@ class EscenaEscritorio(QObject):
             self._poner_traducciones([str(x or "") for x in trad])
 
         self.ctx.avisar("Traduciendo la letra…")
-        en_segundo_plano(traductor.traducir, clave or "", lineas, "es", ok=llego,
+        en_segundo_plano(traductor.traducir, clave or "", lineas, letra_idiomas.destino(self.ctx.ajustes), ok=llego,
                          error=lambda _e: self.abierta and self.ctx.avisar("No se pudo traducir (¿sin internet?)."),
                          dueno=self)
 

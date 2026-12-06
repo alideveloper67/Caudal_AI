@@ -33,6 +33,7 @@ class Ajustes extends ChangeNotifier {
     'crossfade': 0,
     'normalizar': true,
     'traducir_letra': true, // la traduccion bajo cada linea de la letra
+    'letra_traducir_a': '', // a qué idioma se traduce la letra ('' = el del teléfono)
     // qué más se ve en la letra (ui/reproductor/letra_idiomas.dart); mismas claves que en el escritorio
     'letra_ver_original': true, // la letra tal cual (se puede dejar solo la pronunciación o la traducción)
     'letra_pronunciacion': false, // en letras latinas bajo cada línea (romaji, coreano, pinyin, cirílico)

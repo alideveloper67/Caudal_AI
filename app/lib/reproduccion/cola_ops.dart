@@ -55,6 +55,40 @@ void tocarDespues(List<Json> proximas, List<Json> secuencia, List<Json> original
   proximas.insert(0, p);
 }
 
+/// Pone [p] justo detrás de [despues] en lo que aún no ha sonado (la manual primero, luego el contexto). Si
+/// [despues] es lo que suena (o null), es «Tocar después de esta». Si [p] ya estaba en la cola, se mueve.
+/// Devuelve false si [despues] ya no está en la cola (entonces [p] va al final de la manual).
+bool moverDetrasDe(List<Json> proximas, List<Json> secuencia, List<Json> original, int pos, Json p, Json? despues,
+    {Json? actual}) {
+  if (despues == null || identical(despues, actual)) {
+    tocarDespues(proximas, secuencia, original, pos, p);
+    return true;
+  }
+  final desde = pos < 0 ? 0 : pos + 1;
+  final i = proximas.indexWhere((x) => identical(x, p));
+  if (i >= 0) {
+    proximas.removeAt(i);
+  } else {
+    final j = secuencia.indexWhere((x) => identical(x, p), desde);
+    if (j >= 0) {
+      secuencia.removeAt(j);
+      original.removeWhere((x) => identical(x, p));
+    }
+  }
+  final k = proximas.indexWhere((x) => identical(x, despues));
+  if (k >= 0) {
+    proximas.insert(k + 1, p);
+    return true;
+  }
+  final m = secuencia.indexWhere((x) => identical(x, despues), desde);
+  if (m >= 0) {
+    secuencia.insert(m + 1, p);
+    return true;
+  }
+  proximas.add(p);
+  return false;
+}
+
 /// Lo que se guarda al «Guardar la cola como lista»: lo que suena, lo que tú
 /// pusiste y lo que viene del contexto; sin repetidas y sin la reproducción
 /// automática (esa no la elegiste tú).

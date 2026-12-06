@@ -24,6 +24,7 @@ ORO = "#F2B829"
 TIC_MS = 5000                   # cada cuánto se mira si suena música
 SEGUNDOS_PARA_CONTAR = 20       # una canción cuenta si sonó al menos esto
 SINCRONIZAR_MS = 120000
+SOCIALES_CADA = 600             # segundos entre preguntas al servidor por los logros de la comunidad
 
 _cache = {}
 
@@ -176,7 +177,9 @@ class TarjetaLogro(QFrame):
                                       f"border:1px solid {C['acento']};border-radius:13px;padding:0 14px;"
                                       "font-weight:700;}")
         else:
-            unidad = {"horas": " h", "dia_horas": " h", "racha": " días"}.get(self.logro.metrica, "")
+            unidad = {"horas": " h", "dia_horas": " h", "racha": " días", "racha_compartir": " días",
+                      "historia_vistas": " personas", "nota_reacciones": " reacciones", "amigos": " amigos",
+                      "mural": " amigos"}.get(self.logro.metrica, "")
             self.estado.setText(f"{min(valor, meta)} de {meta}{unidad}")
             self.bt.setVisible(False)
 
@@ -189,6 +192,7 @@ class PaginaLogros(QWidget):
         self.logros = logros
         self.al_cambiar_vitrina = al_cambiar_vitrina
         self.tarjetas = []
+        self.nota_social = None
         raiz = QVBoxLayout(self)
         raiz.setContentsMargins(0, 0, 0, 0)
         cab = QFrame()
@@ -236,6 +240,11 @@ class PaginaLogros(QWidget):
             et.setStyleSheet(f"color:{C['acento']};font-size:12px;font-weight:800;letter-spacing:1px;"
                              "background:transparent;margin-top:10px;")
             v.addWidget(et)
+            if cat == "social":
+                self.nota_social = QLabel("")
+                self.nota_social.setWordWrap(True)
+                self.nota_social.setStyleSheet(f"color:{C['texto3']};font-size:12px;background:transparent;")
+                v.addWidget(self.nota_social)
             g = QGridLayout()
             g.setSpacing(10)
             g.setColumnStretch(0, 1)
@@ -256,6 +265,13 @@ class PaginaLogros(QWidget):
         dias = "día" if r["racha"] == 1 else "días"
         self.resumen.setText(f"{r['conseguidos']} de {r['total']} conseguidos · racha de {r['racha']} {dias}"
                              f" · {r['horas']} h de música")
+        if self.nota_social is not None:
+            n = self.logros.racha_compartir_actual
+            q = L.QUE_ES_COMPARTIR
+            self.nota_social.setText(
+                "Los cuenta Caudal con lo que pasa con tus amigos y tus publicaciones. Compartir música es: "
+                + q[0].lower() + q[1:]
+                + (f" Llevas {n} {'día' if n == 1 else 'días seguidos'} compartiendo." if n > 0 else ""))
         for t in self.tarjetas:
             t.pintar()
 
@@ -301,6 +317,8 @@ def logros_de_ctx(ctx):
 
 def abrir_logros(ctx, padre=None):
     vigia = getattr(ctx, "vigia_logros", None)
+    if vigia is not None:
+        vigia.revisar_sociales(forzar=True)    # los de la comunidad: se pregunta al abrir
     d = DialogoLogros(logros_de_ctx(ctx), vigia.pronto if vigia else None,
                       padre or getattr(ctx, "ventana", None))
     d.setAttribute(Qt.WA_DeleteOnClose)
@@ -595,6 +613,8 @@ class VigiaLogros(QObject):
         self._pista = None
         self._sonada = 0.0
         self._sincronizando = False
+        self._pidiendo_social = False
+        self._ultima_social = 0.0
         r = getattr(ctx, "reproductor", None)
         if r is not None:
             r.pista_cambio.connect(self._al_pista)
@@ -701,8 +721,42 @@ class VigiaLogros(QObject):
         """Sube a la nube en un momento (la vitrina cambió o hay un logro nuevo)."""
         QTimer.singleShot(4000, self._sincronizar)
 
+    def _sesion(self):
+        return (getattr(self.ctx, "cuenta", None) or {}).get("sesion")
+
+    def revisar_sociales(self, forzar=False):
+        """Los logros de la comunidad (amigos, historias vistas, días compartiendo...): los concede el servidor.
+        Como mucho una vez cada SOCIALES_CADA (va en el mismo latido de la nube), salvo con `forzar`."""
+        sesion = self._sesion()
+        if sesion is None or self._pidiendo_social:
+            return
+        if not forzar and time.monotonic() - self._ultima_social < SOCIALES_CADA and self._ultima_social:
+            return
+        self._pidiendo_social = True
+        self._ultima_social = time.monotonic()
+        from ..hilos import en_segundo_plano
+
+        def fin(remoto=None):
+            self._pidiendo_social = False
+            if isinstance(remoto, dict):
+                self.logros.mezclar_sociales(remoto)
+                self._avisar_sociales()
+                self.revisar()                 # «Vitrina llena» puede llegar con ellos
+        en_segundo_plano(L.revisar_sociales, sesion, ok=fin, error=lambda _e: fin(None), dueno=self)
+
+    def _avisar_sociales(self):
+        nuevos = self.logros.tomar_sociales_nuevos()
+        if not nuevos:
+            return
+        if self.avisos.ventana is None:
+            self.avisos.ventana = getattr(self.ctx, "ventana", None)
+        self.avisos.poner(nuevos)
+        self.pronto()
+
     def _sincronizar(self):
-        sesion = (getattr(self.ctx, "cuenta", None) or {}).get("sesion")
+        sesion = self._sesion()
+        if sesion is not None:
+            self.revisar_sociales()
         if self._sincronizando or sesion is None or not self.logros.pendiente_nube:
             return
         self._sincronizando = True
@@ -717,4 +771,5 @@ class VigiaLogros(QObject):
                 # en el hilo de la interfaz (repinta pantallas)
                 self.logros.mezclar(remoto, (datos.get("p_aporte") or {}).get("c"))
                 self.revisar()
+                self._avisar_sociales()
         en_segundo_plano(L.subir, datos, sesion, ok=fin, error=lambda _e: fin(None), dueno=self)

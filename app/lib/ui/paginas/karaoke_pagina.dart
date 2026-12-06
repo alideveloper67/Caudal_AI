@@ -124,10 +124,11 @@ class _KaraokePaginaState extends State<KaraokePagina> {
     if (a == null || !mounted) return;
     final textos = [for (final l in _ls) l.$2];
     final clave = '${_pista['clave']}|${_ls.length}|${'${_letra?['texto'] ?? ''}'.length}';
-    if (textos.isNotEmpty && a.sino(ajTraduccion) && _pedidaTrad != clave) {
-      _pedidaTrad = clave;
-      Traductor.traducir(clave, textos).then((t) {
-        if (mounted && _pedidaTrad == clave) setState(() => _trad = t == null || t.mismoIdioma ? const [] : t.lineas);
+    final destino = destinoTraduccion(a);
+    if (textos.isNotEmpty && a.sino(ajTraduccion) && _pedidaTrad != '$clave|$destino') {
+      final pedida = _pedidaTrad = '$clave|$destino';
+      Traductor.traducir(clave, textos, destino: destino).then((t) {
+        if (mounted && _pedidaTrad == pedida) setState(() => _trad = t == null || t.mismoIdioma ? const [] : t.lineas);
       });
     }
     if (textos.isNotEmpty && a.sino(ajPronunciacion) && _pedidaPron != clave) {

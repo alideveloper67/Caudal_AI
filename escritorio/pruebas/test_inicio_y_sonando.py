@@ -410,3 +410,69 @@ def test_panel_derecho_con_la_cola_dentro(app, rep):
     rep.cola_cambio.emit()
     pausa(app, 0.2)
     assert c.fila.pista["titulo"] == "Canción 2" and len(c.continua.cola.filas) == 3
+
+
+# ================================================================ las fichas, de verdad (frente 1)
+
+def _esperar_mix(app, rep):
+    fin = time.time() + 5
+    while rep.mix_cargando and time.time() < fin:
+        pausa(app, 0.02)
+
+
+def test_ficha_en_una_radio_cambia_lo_que_sigue_a_la_vista(app, rep, monkeypatch):
+    """La causa del fallo: en una radio de YouTube Music las canciones no llevan «_auto» y las nuevas iban
+    detrás de toda la radio. Ahora la radio cuenta como automática: se cambia y se avisa."""
+    rep.contexto = {"tipo": "radio", "id": "RD", "titulo": "Radio"}
+    monkeypatch.setattr(mix_continuo, "candidatas",
+                        lambda c, p, t: {"pistas": [pista(i) for i in (60, 61, 62)]})
+    avisos = []
+    rep.aviso.connect(avisos.append)
+    rep.elegir_mix("populares")
+    _esperar_mix(app, rep)
+    assert [p["titulo"] for p in rep.secuencia[rep.pos + 1:]] == ["Canción 60", "Canción 61", "Canción 62"]
+    assert rep.tipo_mix == "populares" and avisos[-1] == "Ahora siguen 3 canciones populares"
+
+
+def test_ficha_en_un_album_avisa_y_el_panel_corto_las_ensena(app, rep, monkeypatch):
+    from descargador.ui.sonando import ColaReordenable
+    monkeypatch.setattr(mix_continuo, "candidatas",
+                        lambda c, p, t: {"pistas": [pista(i) for i in (70, 71)]})
+    avisos = []
+    rep.aviso.connect(avisos.append)
+    rep.elegir_mix("descubrir")
+    _esperar_mix(app, rep)
+    assert avisos[-1] == "2 canciones por descubrir sonarán después de las 4 que elegiste tú"
+    corta = ColaReordenable(Ctx(rep), limite=4)
+    titulos = [f[1] for f in corta.filas if f[0] == "titulo"]
+    assert titulos[-1] == "Y después, canciones por descubrir"
+    assert sum(f[0] == "pista" for f in corta.filas) == 4      # 2 del álbum + 2 de la ficha
+
+
+def test_ficha_sin_canciones_nuevas_lo_dice_y_no_cambia(app, rep, monkeypatch):
+    monkeypatch.setattr(mix_continuo, "candidatas", lambda c, p, t: {"pistas": [pista(2), pista(3)]})
+    avisos = []
+    rep.aviso.connect(avisos.append)
+    antes = list(rep.secuencia)
+    rep.elegir_mix("populares")
+    _esperar_mix(app, rep)
+    assert rep.secuencia == antes and rep.tipo_mix == "todo"
+    assert avisos[-1] == "No hay canciones de «Populares» para esta canción: la cola sigue igual."
+
+
+def test_sin_la_misma_cancion_subida_otra_vez():
+    suena = dict(pista(1), titulo="Échame La Culpa")
+    otras = [dict(pista(2), titulo="Echame la culpa (Video Oficial)"), dict(pista(3), titulo="Otra (Lyrics)"),
+             dict(pista(4), titulo="Otra"), pista(3), dict(pista(5), titulo="Hdmi blues")]
+    r = mix_continuo.sin_repetir(otras, suena)
+    assert [p["video_id"] for p in r] == [pista(3)["video_id"], pista(5)["video_id"]]
+    assert mix_continuo.titulo_base({"titulo": "Hdmi blues (HD)"}) == "hdmi blues"
+
+
+def test_anadir_lo_que_ya_sono_avisa_pero_lo_anade(rep):
+    avisos = []
+    rep.aviso.connect(avisos.append)
+    rep.agregar_a_cola(dict(rep.secuencia[0]))
+    assert rep.proximas and avisos[-1] == "«Canción 0» ya sonó en esta sesión: se añadió igualmente"
+    rep.agregar_a_cola(pista(90))
+    assert avisos[-1] == "Añadido a la cola"

@@ -412,6 +412,11 @@ class Ventana(QWidget):
         from .paginas.fiesta import abrir_ventana
         abrir_ventana(self.ctx, self)
 
+    def abrir_reto_dj(self):
+        """Abre el Reto de DJ de la semana (5 canciones, sets de la comunidad, votos e insignias)."""
+        from .paginas.reto_dj import abrir_ventana
+        abrir_ventana(self.ctx, self)
+
     def abrir_que_suena(self):
         """Abre «¿Qué suena?»: reconoce la canción que se oye en la PC."""
         from .dialogo_que_suena import abrir_que_suena
@@ -434,6 +439,7 @@ class Ventana(QWidget):
         menu.addAction(iconos.icono("engranaje", 16, C["texto2"]), "Ajustes",
                        lambda: self.navegar({"pagina": "ajustes"}))
         menu.addAction(iconos.icono("estrella", 16, C["texto2"]), "Fiesta por QR…", self.abrir_fiesta)
+        menu.addAction(iconos.icono("estrella", 16, C["texto2"]), "Reto de DJ…", self.abrir_reto_dj)
         menu.addAction(iconos.icono("musica", 16, C["texto2"]), "¿Qué suena?…", self.abrir_que_suena)
         menu.addAction(iconos.icono("candado", 16, C["texto2"]), "Privacidad y tus datos",
                        self._privacidad)

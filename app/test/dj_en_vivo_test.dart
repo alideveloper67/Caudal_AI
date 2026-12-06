@@ -124,7 +124,7 @@ void main() {
       await _vuelta();
       expect(a.pedidos, isEmpty);
       expect(dj.estado, EstadoDjVivo.lista);
-      expect(DjEnVivo.aviso.value, 'La siguiente está lista para mezclarse.');
+      expect(DjEnVivo.aviso.value, '«Canción 1» está lista para mezclarse.');
       final m0 = _p(0), m1 = _p(1);
       dj.alCambiarCola(m0, [m1]);
       expect(dj.alCambiarCola(m0, [m1]), isFalse);
@@ -153,11 +153,15 @@ void main() {
       dj.alCambiarCola(_p(0), [sig]);
       final plan = planificarTransicion(sale: a.datos['yt:id0'], entra: a.datos['yt:id1'], duracionSale: 200);
       dj.ponerPlan(plan, sig);
-      expect(DjEnVivo.aviso.value, 'Siguiente: ${plan.motivo}');
+      expect(DjEnVivo.aviso.value, 'Siguiente, «Canción 1»: ${plan.motivo}');
       expect(plan.motivo, contains('124 → 128'));
       // si la siguiente cambia, el plan viejo ya no se cuenta
       dj.alCambiarCola(_p(0), [_p(5)]);
-      expect(DjEnVivo.aviso.value, isNot(contains('Siguiente:')));
+      expect(DjEnVivo.aviso.value, isNot(contains('Siguiente, «Canción 1»')));
+      // con una nota (plantilla o cambio guardado), se añade al final
+      dj.alCambiarCola(_p(0), [sig]);
+      dj.ponerPlan(plan, sig, nota: ' Con tu plantilla «Corte seco».');
+      expect(DjEnVivo.aviso.value, endsWith('Con tu plantilla «Corte seco».'));
       dj.encender(false);
       expect(DjEnVivo.aviso.value, DjEnVivo.textoApagado);
     });
@@ -233,6 +237,15 @@ void main() {
         expect(r.pedidos, [true]);
         expect(ajustes.sino('dj_en_vivo'), isTrue);
         expect(t.widget<Switch>(find.byType(Switch)).value, isTrue);
+        // encendido: debajo, la plantilla del próximo cambio, «¿Qué sigue?» y los cambios guardados
+        await t.pump();
+        expect(find.byKey(const ValueKey('dj-plantilla')), findsOneWidget);
+        expect(find.text('Próximo cambio: lo elige el DJ'), findsOneWidget);
+        expect(find.byKey(const ValueKey('dj-que-sigue')), findsOneWidget);
+        expect(t.takeException(), isNull);
+        r.fijarPlantillaDj('corte');
+        await t.pump();
+        expect(find.text('Próximo cambio: Corte seco'), findsOneWidget);
         // el reproductor cuenta cómo va la siguiente (texto largo: dos líneas como mucho, sin desbordar)
         DjEnVivo.aviso.value = 'Siguiente: Tonos que chocan (8A → 3B): barrido de filtro de 4 compases; 124 → 124 BPM.';
         await t.pump();
@@ -272,6 +285,15 @@ class _ReproductorFalso extends ChangeNotifier implements Reproductor {
   List<Json> get siguientesDeContexto => secuencia.sublist(pos + 1);
   @override
   Future<void> alternar() async {}
+  @override
+  String? plantillaDj;
+  final plantillas = <String?>[];
+  @override
+  void fijarPlantillaDj(String? clave) {
+    plantillas.add(clave);
+    plantillaDj = clave;
+    notifyListeners();
+  }
 
   @override
   Future<void> ponerDjEnVivo(bool v) async {

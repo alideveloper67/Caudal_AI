@@ -24,3 +24,28 @@ def _adornos_de_temporada_apagados():
     AT.poner_activos(False)
     yield
     AT.poner_activos(antes)
+
+
+@pytest.fixture(scope="session")
+def _carpeta_traducciones(tmp_path_factory):
+    return tmp_path_factory.mktemp("traducciones")
+
+
+@pytest.fixture(autouse=True)
+def _traducciones_aparte(_carpeta_traducciones, monkeypatch):
+    """Las letras traducidas se guardan en una carpeta de las pruebas (no en la de verdad), cada prueba
+    empieza sin ninguna, el idioma de la PC es el español y no se sale a internet (traductor.py)."""
+    try:
+        from descargador import traductor as T
+    except Exception:  # noqa: BLE001
+        yield
+        return
+    monkeypatch.setitem(T._GUARDADAS, "ruta", str(_carpeta_traducciones / "traducciones_letra.json"))
+    monkeypatch.setitem(T._GUARDADAS, "datos", {})
+    monkeypatch.setattr(T, "idioma_del_sistema", lambda: "es")
+
+    def _sin_red(*_a, **_k):
+        raise OSError("las pruebas no salen a internet")
+    monkeypatch.setattr(T, "_google", _sin_red)       # quien lo necesite, lo finge en su prueba
+    monkeypatch.setattr(T, "_mymemory", _sin_red)
+    yield

@@ -13,12 +13,21 @@ import 'package:flutter/foundation.dart';
 import '../nucleo/coleccion.dart' show Json;
 import '../nucleo/ritmo.dart';
 import '../nucleo/transicion_dj.dart';
+import '../nucleo/duracion_segura.dart';
 
 /// Cómo va la siguiente para el DJ en vivo.
 enum EstadoDjVivo { apagado, sinSiguiente, escuchando, lista, sinAnalisis }
 
 class DjEnVivo extends ChangeNotifier {
-  DjEnVivo({required this.leer, required this.analizar, required this.origen, this.adelante = 2});
+  DjEnVivo({required this.leer, required this.analizar, required this.origen, this.adelante = 2,
+      DateTime Function()? reloj})
+      : _reloj = reloj ?? DateTime.now;
+
+  /// Tras un fallo (sin internet, enlace caducado), se vuelve a intentar pasado este tiempo, igual que la PC
+  /// (`SEG_REINTENTO`): un corte de red de un momento no deja la canción sin mezclar toda la sesión.
+  static const reintento = Duration(seconds: 120);
+
+  final DateTime Function() _reloj;
 
   /// El análisis ya guardado de una canción (por su clave), o null.
   final AnalisisRitmo? Function(String clave) leer;
@@ -44,10 +53,22 @@ class DjEnVivo extends ChangeNotifier {
   List<Json> _proximas = const [];
   final List<Json> _pendientes = [];
   Json? _analizando;
-  final Set<String> _fallidas = {};
+  final Map<String, DateTime> _fallidas = {};
   String _huella = '';
   PlanTransicion? _plan;
   Json? _planPara;
+  String _notaPlan = '';
+
+  /// ¿Falló hace poco? (pasado [reintento] se olvida y se vuelve a intentar)
+  bool _fallo(String c) {
+    final t = _fallidas[c];
+    if (t == null) return false;
+    if (_reloj().difference(t) >= reintento) {
+      _fallidas.remove(c);
+      return false;
+    }
+    return true;
+  }
 
   static String claveDe(Json p) => '${p['clave'] ?? p['video_id'] ?? ''}';
 
@@ -65,7 +86,7 @@ class DjEnVivo extends ChangeNotifier {
 
   bool _falta(Json p) {
     final c = claveDe(p);
-    if (c.isEmpty || _fallidas.contains(c)) return false;
+    if (c.isEmpty || _fallo(c)) return false;
     if (_analizando != null && claveDe(_analizando!) == c) return false;
     return leer(c)?.necesitaAnalisis ?? true;
   }
@@ -95,7 +116,9 @@ class DjEnVivo extends ChangeNotifier {
     if (!_activo) return cambio;
     final quiero = [?actual, ...proximas.take(adelante)];
     final huella = quiero.map(claveDe).join('|');
-    if (huella != _huella || cambio) {
+    // una que falló hace más de [reintento] vuelve a la lista aunque la cola no haya cambiado
+    final reintentar = quiero.any((p) => _fallidas.containsKey(claveDe(p)) && !_fallo(claveDe(p)));
+    if (huella != _huella || cambio || reintentar) {
       _huella = huella;
       _pendientes
         ..clear()
@@ -107,10 +130,12 @@ class DjEnVivo extends ChangeNotifier {
     return cambio;
   }
 
-  /// El reproductor planeó el cambio hacia [siguiente]: se cuenta en el aviso.
-  void ponerPlan(PlanTransicion? plan, Json? siguiente) {
+  /// El reproductor planeó el cambio hacia [siguiente]: se cuenta en el aviso. [nota]: de dónde salió (una
+  /// plantilla elegida o un cambio que guardaste), en palabras de la app.
+  void ponerPlan(PlanTransicion? plan, Json? siguiente, {String nota = ''}) {
     _plan = plan;
     _planPara = siguiente;
+    _notaPlan = nota;
     _actualizarAviso();
   }
 
@@ -124,11 +149,11 @@ class DjEnVivo extends ChangeNotifier {
     final c = claveDe(p);
     try {
       final o = await origen(p);
-      final r = o == null ? null : await analizar(c, o, ((p['duracion'] as num?) ?? 0).toDouble());
-      if (r == null) _fallidas.add(c);
+      final r = o == null ? null : await analizar(c, o, segundosDeDouble(p['duracion']));
+      if (r == null) _fallidas[c] = _reloj();
     } catch (e) {
       debugPrint('Caudal DJ: no se pudo analizar «${p['titulo'] ?? c}» ($e)');
-      _fallidas.add(c);
+      _fallidas[c] = _reloj();
     } finally {
       _analizando = null;
       _actualizarAviso();
@@ -144,7 +169,7 @@ class DjEnVivo extends ChangeNotifier {
     final c = claveDe(s);
     final r = ritmo(s);
     if (r != null && !r.necesitaAnalisis) return r.valido ? EstadoDjVivo.lista : EstadoDjVivo.sinAnalisis;
-    if (_fallidas.contains(c)) return EstadoDjVivo.sinAnalisis;
+    if (_fallo(c)) return EstadoDjVivo.sinAnalisis;
     return EstadoDjVivo.escuchando;
   }
 
@@ -164,7 +189,11 @@ class DjEnVivo extends ChangeNotifier {
             : 'No se pudo escuchar la siguiente (¿sin internet?): entrará con un fundido suave.';
       case EstadoDjVivo.lista:
         final p = _plan;
-        return p != null && identical(_planPara, _siguiente) ? 'Siguiente: ${p.motivo}' : 'La siguiente está lista para mezclarse.';
+        final t = '${_siguiente?['titulo'] ?? ''}'.trim();
+        final quien = t.isEmpty ? 'Siguiente' : 'Siguiente, «$t»';
+        return p != null && identical(_planPara, _siguiente)
+            ? '$quien: ${p.motivo}$_notaPlan'
+            : t.isEmpty ? 'La siguiente está lista para mezclarse.' : '«$t» está lista para mezclarse.';
     }
   }
 

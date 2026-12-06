@@ -19,6 +19,7 @@ import '../nucleo/premium_letras.dart';
 import '../nucleo/recomendador.dart';
 import '../nucleo/ritmo.dart';
 import '../nucleo/red.dart';
+import '../nucleo/set_dj.dart' as set_dj;
 import '../nucleo/sonoridad.dart';
 import '../nucleo/cotejo_audio.dart';
 import '../nucleo/letras_cache.dart';
@@ -45,6 +46,7 @@ import 'sesion_ios.dart';
 import 'salida_unica.dart';
 import 'sesion_medios.dart';
 import 'sin_internet.dart';
+import '../nucleo/duracion_segura.dart';
 
 const frecuenciasEq = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 const presetsEq = <String, List<int>>{
@@ -1141,9 +1143,22 @@ class Reproductor extends ChangeNotifier {
       reproducirLista(pistas, contexto: {'tipo': 'cola', 'id': '', 'titulo': 'Tu cola'});
       return;
     }
+    final repetida = _yaSonoEnSesion(pistas);
     proximas.addAll(pistas);
     notifyListeners();
-    _aviso(pistas.length == 1 ? 'Añadido a la cola' : '${pistas.length} canciones añadidas a la cola');
+    _aviso(repetida ?? (pistas.length == 1 ? 'Añadido a la cola' : '${pistas.length} canciones añadidas a la cola'));
+  }
+
+  /// Lo que ya sonó en esta sesión (la de ahora incluida), como el `sonadas()` de la PC.
+  List<Json> get sonadas => pos < 0 ? const [] : secuencia.take(pos + 1).toList();
+
+  /// Si alguna de [pistas] ya sonó en esta sesión, la frase para avisarlo (se añade igual: tú mandas).
+  String? _yaSonoEnSesion(List<Json> pistas) {
+    final ya = [for (final p in pistas) if (set_dj.yaSono(p, sonadas)) p];
+    if (ya.isEmpty) return null;
+    return ya.length == 1
+        ? '«${ya.first['titulo'] ?? 'Esa canción'}» ya sonó en esta sesión: se añadió igualmente'
+        : '${ya.length} de esas canciones ya sonaron en esta sesión: se añadieron igualmente';
   }
 
   void reproducirDespues(List<Json> pistas) {
@@ -1152,9 +1167,10 @@ class Reproductor extends ChangeNotifier {
       reproducirLista(pistas);
       return;
     }
+    final repetida = _yaSonoEnSesion(pistas);
     proximas.insertAll(0, pistas);
     notifyListeners();
-    _aviso('Sonará a continuación');
+    _aviso(repetida ?? 'Sonará a continuación');
   }
 
   void quitarProxima(int i) {
@@ -1181,9 +1197,17 @@ class Reproductor extends ChangeNotifier {
       reproducirLista([p]);
       return;
     }
+    final repetida = _yaSonoEnSesion([p]);
     cola.tocarDespues(proximas, secuencia, original, pos, p);
     notifyListeners();
-    _aviso('Sonará a continuación');
+    _aviso(repetida ?? 'Sonará a continuación');
+  }
+
+  /// Pone [p] justo detrás de [despues] en la cola (para levantar la energía o elegir «¿Qué sigue?»).
+  void moverDetrasDe(Json p, Json? despues) {
+    if (actual == null) return;
+    cola.moverDetrasDe(proximas, secuencia, original, pos, p, despues, actual: actual);
+    notifyListeners();
   }
 
   /// Mueve una canción del contexto que aún no ha sonado (índices absolutos).
@@ -1597,8 +1621,11 @@ class Reproductor extends ChangeNotifier {
         // si el filtro deja la cola casi vacia, se usa la radio sin afinar
         candidatas = ordenadas.length >= 4 ? ordenadas : Recomendador.limpiarRadio(candidatas, g);
       }
+      // tampoco otra subida de la misma canción («(Official Video)», «(Audio)»…) ni la que suena
+      final titulos = {for (final p in secuencia) '${set_dj.tituloBase(p)}|${set_dj.artistaPrincipal(p)}'};
       for (final p in candidatas) {
-        if (p['video_id'] != null && !vistos.contains(p['video_id'])) {
+        final t = '${set_dj.tituloBase(p)}|${set_dj.artistaPrincipal(p)}';
+        if (p['video_id'] != null && !vistos.contains(p['video_id']) && (t.startsWith('|') || titulos.add(t))) {
           nuevas.add({...p, '_auto': true});
           vistos.add(p['video_id']);
         }
@@ -1693,7 +1720,7 @@ class Reproductor extends ChangeNotifier {
     final gen = ++_gen;
     // una cancion larga (set, mix) que dejaste a medias: se retoma desde ahi
     if (intento == 0 && !mismo && inicio == Duration.zero && _traspaso == null && !sonandoSet && !_probando) {
-      final dur = Duration(seconds: (pista['duracion'] as num?)?.toInt() ?? 0);
+      final dur = Duration(seconds: segundosDe(pista['duracion']));
       if (pideRetomar(dur)) {
         try {
           final p = await _retomar.punto(_claveRetomar(pista), dur);
@@ -1715,7 +1742,7 @@ class Reproductor extends ChangeNotifier {
       _tramosDj = _tramosGuardados(pista);
       _silencioFinal.reiniciar();
       _calidadForzada = null;
-      duracion.value = Duration(seconds: (pista['duracion'] as num?)?.toInt() ?? 0);
+      duracion.value = Duration(seconds: segundosDe(pista['duracion']));
       posicion.value = inicio;
       _ultimoGuardado = DateTime(2000); // otra canción: la sesión se guarda en cuanto suene
     }
@@ -2470,7 +2497,7 @@ class Reproductor extends ChangeNotifier {
     _usaA = identical(entrante, _a);
     final dj = largo != null;
     final tramos = dj ? _tramosGuardados(objetivoPista) : <Tramo>[];
-    final durSig = ((objetivoPista['duracion'] as num?) ?? 0).toDouble();
+    final durSig = segundosDeDouble(objetivoPista['duracion']);
     // DJ: la siguiente entra donde empieza su musica, sin la intro muda
     final pasoSig = _pasosSet[objetivoPista];
     final ritmoEntra = _ritmoSet['${objetivoPista['clave']}'];
@@ -2513,7 +2540,7 @@ class Reproductor extends ChangeNotifier {
     _escuchaContada = false;
     _segmentos = [];
     _tramosDj = tramos;
-    duracion.value = Duration(seconds: (objetivoPista['duracion'] as num?)?.toInt() ?? 0);
+    duracion.value = Duration(seconds: segundosDe(objetivoPista['duracion']));
     posicion.value = Duration.zero;
     _ultimoGuardado = DateTime(2000); // otra canción: la sesión se guarda en cuanto avance
     notifyListeners();
@@ -2646,6 +2673,52 @@ class Reproductor extends ChangeNotifier {
   String _claveDj = '';
   Timer? _regresoDj;
 
+  // «Plantilla para el próximo cambio» (nucleo/set_dj.dart): vale solo para la siguiente que había al elegirla
+  String? _plantillaDj;
+  Json? _plantillaParaDj;
+  // los cambios que guardaste en el Mezclador: el DJ en vivo los repite en parejas parecidas
+  List<set_dj.CambioGrabado>? _grabadasDj;
+  final Map<Json, List<int>> _eqGrabadaDj = Map.identity();
+  String _notaDj = '';
+
+  /// La plantilla elegida para el próximo cambio (null: la elige el DJ).
+  String? get plantillaDj => identical(_plantillaParaDj, _mirarSiguiente()) ? _plantillaDj : null;
+
+  /// Elige cómo será el próximo cambio del DJ en vivo («Subida de fiesta», «Corte seco»…; null: lo elige solo).
+  void fijarPlantillaDj(String? clave) {
+    final pl = set_dj.plantillaDj(clave);
+    final sig = _mirarSiguiente();
+    _plantillaDj = pl?.clave;
+    _plantillaParaDj = pl == null ? null : sig;
+    _planDj = null;
+    _claveDj = '';
+    if (_armado != null && _fundido == null) _desarmarDj(); // se vuelve a preparar con la plantilla
+    notifyListeners();
+    if (pl == null) {
+      _aviso('El próximo cambio lo elige el DJ');
+    } else {
+      _aviso(sig == null
+          ? 'Aún no hay siguiente en la cola: la plantilla «${pl.nombre}» no tiene a quién aplicarse'
+          : 'El próximo cambio será «${pl.nombre}»');
+    }
+  }
+
+  /// Vuelve a leer los cambios guardados (tras guardar o borrar uno).
+  Future<void> olvidarGrabadasDj() async {
+    _grabadasDj = null;
+    _planDj = null;
+    _claveDj = '';
+    await _cargarGrabadasDj();
+  }
+
+  Future<void> _cargarGrabadasDj() async {
+    try {
+      _grabadasDj = await set_dj.CambiosGrabados.leer(coleccion);
+    } catch (_) {
+      _grabadasDj = const [];
+    }
+  }
+
   late final AnalizadorRitmo _analizadorDj = AnalizadorRitmo(coleccion);
 
   /// El DJ en vivo: qué se analiza por adelantado y qué se le dice a la persona.
@@ -2666,6 +2739,7 @@ class Reproductor extends ChangeNotifier {
       _claveDj = '';
     } else {
       await _analizadorDj.cargar();
+      await _cargarGrabadasDj();
     }
     djVivo.encender(djEnVivo);
     _alCambiarColaDj();
@@ -2755,6 +2829,11 @@ class Reproductor extends ChangeNotifier {
       _desarmarDj();
       _planDj = null;
     }
+    // la plantilla era para otra siguiente (se cambió la cola o ya sonó el cambio): se olvida
+    if (_plantillaDj != null && !identical(_plantillaParaDj, _mirarSiguiente())) {
+      _plantillaDj = null;
+      _plantillaParaDj = null;
+    }
     if (djVivo.activo) djVivo.alCambiarCola(actual, _proximasDj());
   }
 
@@ -2783,17 +2862,46 @@ class Reproductor extends ChangeNotifier {
 
   PlanTransicion _planearDj(AnalisisRitmo? rs, AnalisisRitmo? re, double seg, double dur, PasoMezcla? paso, Json sig) {
     final respaldo = _otro.respaldo || _activo.respaldo;
+    // fuera de un set del Mezclador: primero la plantilla elegida para esta siguiente, si no un cambio guardado
+    // que se parezca a esta pareja (tempo, tono y energía)
+    var tipo = paso?.tipo;
+    var segundos = paso?.fundidoEfectivo;
+    var tempo = paso?.igualarTempo ?? true;
+    int? compases;
+    _notaDj = '';
+    _eqGrabadaDj.remove(sig);
+    if (paso == null) {
+      final pl = set_dj.plantillaDj(identical(_plantillaParaDj, sig) ? _plantillaDj : null);
+      if (pl != null) {
+        tipo = pl.tipo;
+        compases = pl.compases > 0 ? pl.compases : null;
+        tempo = pl.tempo;
+        _notaDj = ' Con tu plantilla «${pl.nombre}».';
+      } else if (djVivo.activo) {
+        if (_grabadasDj == null) unawaited(_cargarGrabadasDj());
+        final g = set_dj.CambiosGrabados.buscar(_grabadasDj ?? const [], rs, re);
+        if (g != null) {
+          tipo = g.tipo;
+          segundos = g.segundos;
+          tempo = g.tempo;
+          if (g.compases > 0) compases = g.compases;
+          if (g.eq.any((x) => x != 0)) _eqGrabadaDj[sig] = g.eq;
+          _notaDj = ' Como tu cambio guardado ${g.nombre}.';
+        }
+      }
+    }
     return planificarTransicion(
       sale: rs,
       entra: re,
       duracionSale: finDeMusica(_tramosDj, dur),
-      duracionEntra: ((sig['duracion'] as num?) ?? 0).toDouble(),
+      duracionEntra: segundosDeDouble(sig['duracion']),
       // lo que tarda en abrir la otra, con margen
       desde: seg + 4 + _estCarga,
-      puedeEstirar: puedeEstirarTiempo && !respaldo && (paso?.igualarTempo ?? true),
+      puedeEstirar: puedeEstirarTiempo && !respaldo && tempo,
       puedeFiltrar: puedeFiltrar && !respaldo && !_sinCadenaDj,
-      tipo: paso?.tipo,
-      segundos: paso?.fundidoEfectivo,
+      tipo: tipo,
+      segundos: segundos,
+      compasesPlantilla: compases,
       salida: paso?.salida,
       entrada: _pasosSet[sig]?.entrada,
     );
@@ -2815,7 +2923,7 @@ class Reproductor extends ChangeNotifier {
       plan = _planearDj(rs, re, seg, dur, paso, sig);
       _planDj = plan;
       _claveDj = clave;
-      if (djVivo.activo) djVivo.ponerPlan(plan, sig);
+      if (djVivo.activo) djVivo.ponerPlan(plan, sig, nota: _notaDj);
     }
     if (armado == null) {
       if (seg >= plan!.arranqueSale - (6 + _estCarga)) unawaited(_armarDj(plan, sig));
@@ -2828,7 +2936,7 @@ class Reproductor extends ChangeNotifier {
         ..plan = nuevo
         ..colocado = false;
       _planDj = nuevo;
-      if (djVivo.activo) djVivo.ponerPlan(nuevo, sig);
+      if (djVivo.activo) djVivo.ponerPlan(nuevo, sig, nota: _notaDj);
       return true;
     }
     if (!armado.cargado) return true;
@@ -2874,7 +2982,7 @@ class Reproductor extends ChangeNotifier {
       final gen = _gen;
       await m.prepararSalida(); // suena junto al que sale: nunca dos AudioTrack
       await _prepararGanancia(m, f);
-      _eq3[m] = filtroEq3(_pasosSet[sig]?.eq ?? const [0, 0, 0]);
+      _eq3[m] = filtroEq3(_pasosSet[sig]?.eq ?? _eqGrabadaDj[sig] ?? const [0, 0, 0]);
       _filtroDj[m] = plan.punto(0).entra;
       plan.estira ? _estiradoDj.add(m) : _estiradoDj.remove(m);
       // la que sale, con su cadena del DJ si aún no la tenía (p. ej. el DJ en vivo se encendió a media canción)
@@ -2957,7 +3065,7 @@ class Reproductor extends ChangeNotifier {
     _escuchaContada = false;
     _segmentos = [];
     _tramosDj = _tramosGuardados(objetivo!);
-    duracion.value = Duration(seconds: (objetivo['duracion'] as num?)?.toInt() ?? 0);
+    duracion.value = Duration(seconds: segundosDe(objetivo['duracion']));
     posicion.value = Duration(microseconds: (plan.arranqueEntra * 1e6).round());
     debugPrint('Caudal DJ: $plan');
     notifyListeners();
@@ -3183,7 +3291,7 @@ class Reproductor extends ChangeNotifier {
       }
     } catch (_) {}
     posicion.value = Duration(milliseconds: ms);
-    duracion.value = Duration(seconds: (actual!['duracion'] as num?)?.toInt() ?? 0);
+    duracion.value = Duration(seconds: segundosDe(actual!['duracion']));
     estado = EstadoRepro.parado;
     notifyListeners();
     return true;

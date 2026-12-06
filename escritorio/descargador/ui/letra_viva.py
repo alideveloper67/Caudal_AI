@@ -490,7 +490,8 @@ class LienzoLetra(QWidget):
                 self._ancho_hecho = -1
                 self.update()
         if trad:
-            en_segundo_plano(traductor.traducir, clave, textos, ok=llego, dueno=self)
+            en_segundo_plano(traductor.traducir, clave, textos, letra_idiomas.destino(self.ctx.ajustes), ok=llego,
+                             dueno=self)
         if pron:
             en_segundo_plano(traductor.pronunciar, f"{clave}|{len(textos)}", textos, ok=llego_pron, dueno=self)
 

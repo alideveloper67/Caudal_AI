@@ -27,9 +27,10 @@ def ver_perfil(ctx, usuario):
     ctx.navegar({"pagina": "perfil", "usuario": usuario})
 
 
-def fila_persona(p, compacto=False, acciones=(), al_abrir=None, detalle=""):
+def fila_persona(p, compacto=False, acciones=(), al_abrir=None, detalle="", debajo=None):
     """Una persona: foto, nombre y usuario, y a la derecha sus botones.
-    acciones: lista de (icono, ayuda, función, texto, estilo)."""
+    acciones: lista de (icono, ayuda, función, texto, estilo). `debajo`: un widget en lugar del usuario
+    (p. ej. lo que suena ahora)."""
     f = QFrame()
     f.setObjectName("fila_persona")
     f.setCursor(Qt.PointingHandCursor if al_abrir else Qt.ArrowCursor)
@@ -49,7 +50,7 @@ def fila_persona(p, compacto=False, acciones=(), al_abrir=None, detalle=""):
     sub = f"@{p.get('usuario') or ''}" + (f" · {detalle}" if detalle else "")
     u = PC.etiqueta(sub, f"color:{C['texto3']};font-size:11.5px;", False)
     u.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-    col.addWidget(u)
+    col.addWidget(debajo if debajo is not None else u)
     h.addLayout(col, 1)
     for icono, ayuda, funcion, texto, estilo in acciones:
         if compacto or not texto:
@@ -277,6 +278,21 @@ class PanelAmigos(_PanelLista):
             self.sin_cuenta()
         else:
             self.mensaje("Cargando tus amigos…")
+            # qué suenan mis amigos: la misma lista que el chat (se pide como mucho cada 45 s)
+            from .chat_musical import escuchando
+            self._escuchando = escuchando(ctx)
+            self._escuchando.cambio.connect(self._repintar_escuchando)   # Qt la desconecta al cerrarse
+
+    def _repintar_escuchando(self):
+        if self.cargado and self.amigos:
+            try:
+                self._pintar(self.amigos)
+            except RuntimeError:          # el panel ya se cerró
+                pass
+
+    def _escucha(self, p):
+        e = getattr(self, "_escuchando", None)
+        return e.de(p.get("id")) if e is not None else None
 
     # ------------------------------------------------------------ buscar
     def _buscar(self):
@@ -340,6 +356,9 @@ class PanelAmigos(_PanelLista):
         if self.social is None:
             return
         self.cargado = True
+        e = getattr(self, "_escuchando", None)
+        if e is not None:
+            e.refrescar()
         en_segundo_plano(self.social.mis_amigos, ok=self._pintar,
                          error=lambda e: self.mensaje(S.explicar(e, "cargar tus amigos"), True),
                          dueno=self, urgente=True)
@@ -355,11 +374,21 @@ class PanelAmigos(_PanelLista):
         else:
             self.seccion(f"Mis amigos ({len(amigos)})")
         for p in amigos:
+            e = self._escucha(p)
+            acciones = [("chat", "Escribir", lambda p=p: self.escribir.emit(p), "Escribir", "contorno"),
+                        ("puntos", "Más opciones", lambda p=p: self._menu(p), "", "contorno")]
+            debajo = None
+            if e is not None:
+                from .chat_musical import LineaEscuchando
+                from ..compatibilidad_ui import escuchar_con_amigo
+                debajo = LineaEscuchando(e)
+                ayuda = (f"Unirme a la sala de {S.nombre_visible(p)}" if e.get("sala")
+                         else f"Escuchar juntos con {S.nombre_visible(p)}")
+                acciones.insert(0, ("sonando", ayuda, lambda e=e: escuchar_con_amigo(self.ctx, e, self.window()),
+                                    "", "principal"))
             self.lista.addWidget(fila_persona(
-                p, self.compacto, [
-                    ("chat", "Escribir", lambda p=p: self.escribir.emit(p), "Escribir", "contorno"),
-                    ("puntos", "Más opciones", lambda p=p: self._menu(p), "", "contorno")],
-                al_abrir=lambda p=p: ver_perfil(self.ctx, p["usuario"])))
+                p, self.compacto, acciones, al_abrir=lambda p=p: ver_perfil(self.ctx, p["usuario"]),
+                debajo=debajo))
         bl = QPushButton("Personas bloqueadas")
         bl.setObjectName("enlace")
         bl.setCursor(Qt.PointingHandCursor)

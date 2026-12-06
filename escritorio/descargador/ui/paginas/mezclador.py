@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QF
 
 from ... import armonia
 from ... import mezcla_dj as md
+from ... import set_dj
 from .. import iconos
 from ..componentes import Pagina, Portada, SinResultados, _borrar_layout, formato_tiempo
 from ..estilos import C
@@ -518,6 +519,8 @@ class FilaPaso(QFrame):
 
     cambio = Signal(int, dict)
     probar = Signal(int)
+    plantilla = Signal(int, str)      # aplicar una plantilla de transición a este paso
+    guardar = Signal(int)             # guardar este cambio para que el DJ en vivo lo repita
 
     def __init__(self, indice, paso, duracion, compat=None, texto_compat="", padre=None):
         super().__init__(padre)
@@ -546,8 +549,25 @@ class FilaPaso(QFrame):
         self.bt_probar.setCursor(Qt.PointingHandCursor)
         self.bt_probar.setToolTip("Suena solo esta unión: el final de una y el principio de la otra")
         self.bt_probar.clicked.connect(lambda: self.probar.emit(self.indice))
+        # plantillas («Subida de fiesta», «Corte seco», «Eco largo»…) y guardar el cambio afinado
+        self.bt_plantilla = QPushButton("Plantilla")
+        self.bt_plantilla.setObjectName("contorno")
+        self.bt_plantilla.setCursor(Qt.PointingHandCursor)
+        self.bt_plantilla.setToolTip("Aplica de un toque una forma de entrar: subida de fiesta, corte seco, "
+                                     "eco largo, filtro lento o fundido largo")
+        self.bt_plantilla.clicked.connect(self._menu_plantilla)
+        self.bt_guardar = QPushButton("Guardar este cambio")
+        self.bt_guardar.setObjectName("contorno")
+        self.bt_guardar.setCursor(Qt.PointingHandCursor)
+        self.bt_guardar.setToolTip("Lo guarda para que el DJ en vivo lo repita cuando dos canciones se parezcan "
+                                   "a estas (tempo, tono y energía)")
+        self.bt_guardar.clicked.connect(lambda: self.guardar.emit(self.indice))
+        cab.addWidget(self.bt_plantilla)
+        cab.addWidget(self.bt_guardar)
         cab.addWidget(self.bt_probar)
         v.addLayout(cab)
+        if self.paso.get("plantilla") and set_dj.plantilla(self.paso["plantilla"]):
+            self.bt_plantilla.setText("Plantilla: " + set_dj.plantilla(self.paso["plantilla"])[1])
 
         # encaje de tempos, con color
         nivel = (compat or {}).get("nivel", "desconocido")
@@ -630,11 +650,21 @@ class FilaPaso(QFrame):
             self.s_dur.setValue(self.s_entra.value())
         self._emitir()
 
+    def _menu_plantilla(self):
+        m = QMenu(self)
+        for clave, nombre, ayuda, _d, _solo_pc in set_dj.PLANTILLAS:
+            a = m.addAction(nombre, lambda k=clave: self.plantilla.emit(self.indice, k))
+            a.setToolTip(ayuda)
+        m.setToolTipsVisible(True)
+        m.exec(self.bt_plantilla.mapToGlobal(self.bt_plantilla.rect().bottomLeft()))
+
     def _emitir(self):
+        # tocar a mano una perilla deja de ser la plantilla tal cual (se queda como paso normal)
         self.paso = md.normalizar_paso(
             {"entra": self.s_entra.value(), "dur": self.s_dur.value(),
              "tipo": self.c_tipo.currentData(), "curva": self.c_curva.currentData(),
              "tempo": self.k_tempo.isChecked()}, self.duracion)
+        self.bt_plantilla.setText("Plantilla")
         self.cambio.emit(self.indice, self.paso)
 
 
@@ -823,6 +853,33 @@ class PaginaMezclador(Pagina):
         fila2.addWidget(self.bt_mashup)
         fila2.addStretch(1)
         vd.addLayout(fila2)
+        # herramientas del set: qué sigue, energía, deshacer el orden y los cambios guardados
+        fila3 = QHBoxLayout()
+        fila3.setSpacing(10)
+        self.bt_que_sigue = QPushButton("¿Qué sigue?")
+        self.bt_que_sigue.setObjectName("contorno")
+        self.bt_que_sigue.setCursor(Qt.PointingHandCursor)
+        self.bt_que_sigue.setToolTip("La rueda armónica: qué canción de tu cola o de Tus me gusta encaja "
+                                     "detrás de la última del set")
+        self.bt_que_sigue.clicked.connect(self.que_sigue)
+        self.bt_energia = QPushButton("Energía del set")
+        self.bt_energia.setObjectName("contorno")
+        self.bt_energia.setCursor(Qt.PointingHandCursor)
+        self.bt_energia.setToolTip("La curva de energía del set, con ideas para levantarla si se estanca o cae")
+        self.bt_energia.clicked.connect(self.energia)
+        self.bt_deshacer = QPushButton("Deshacer el orden")
+        self.bt_deshacer.setObjectName("contorno")
+        self.bt_deshacer.setCursor(Qt.PointingHandCursor)
+        self.bt_deshacer.clicked.connect(self.deshacer_orden)
+        self.bt_grabadas = QPushButton("Tus cambios guardados")
+        self.bt_grabadas.setObjectName("contorno")
+        self.bt_grabadas.setCursor(Qt.PointingHandCursor)
+        self.bt_grabadas.clicked.connect(self._ver_grabadas)
+        for b in (self.bt_que_sigue, self.bt_energia, self.bt_deshacer, self.bt_grabadas):
+            fila3.addWidget(b)
+        fila3.addStretch(1)
+        vd.addLayout(fila3)
+        self._antes_orden = None
         self.cuerpo.addWidget(dj)
 
         self.et_resumen = QLabel("")
@@ -860,6 +917,9 @@ class PaginaMezclador(Pagina):
         self.bt_dj.setEnabled(n >= 2)
         self.bt_ordenar.setEnabled(n >= 2)
         self.bt_analizar.setEnabled(n >= 1)
+        self.bt_que_sigue.setEnabled(n >= 1)
+        self.bt_energia.setEnabled(n >= 2)
+        self.bt_deshacer.setEnabled(self._antes_orden is not None)
         if n == 0:
             self.v_set.addWidget(SinResultados(
                 "album", "Tu mesa está vacía",
@@ -892,6 +952,8 @@ class PaginaMezclador(Pagina):
                 paso = FilaPaso(i, self.pasos[i], p.get("duracion") or 0, comp, texto)
                 paso.cambio.connect(self._paso_cambiado)
                 paso.probar.connect(self.probar)
+                paso.plantilla.connect(self.aplicar_plantilla)
+                paso.guardar.connect(self.guardar_cambio)
                 self.v_set.addWidget(paso)
         if n == 1:
             ayuda = QLabel("Añade al menos una canción más para poder mezclar.")
@@ -947,7 +1009,9 @@ class PaginaMezclador(Pagina):
                                        self.ctx.ajustes["mezcla_dj_graves"])
             self._cambio_en_set()
 
-    def _cambio_en_set(self):
+    def _cambio_en_set(self, conservar_deshacer=False):
+        if not conservar_deshacer:
+            self._antes_orden = None
         self._guardar_borrador()
         self._repintar()
 
@@ -1070,19 +1134,35 @@ class PaginaMezclador(Pagina):
         else:
             self._aplicar_orden()
 
+    def _an(self, p):
+        return self.analisis.get(self._clave(p))
+
     def _aplicar_orden(self):
+        foto = (list(self.pistas), list(self.pasos))
         antes = [self._clave(p) for p in self.pistas]
-        self.pistas = md.ordenar_set(self.pistas, self.analisis)
-        self.pasos = md.pasos_para(self.pistas, [], self.ctx.ajustes["mezcla_dj_seg"],
-                                   self.ctx.ajustes["mezcla_dj_graves"])
+        self.pistas = md.ordenar_set(self.pistas, self.analisis, separar_artistas=True)
         con = sum(1 for p in self.pistas if (self.analisis.get(self._clave(p)) or {}).get("bpm"))
         cambio = antes != [self._clave(p) for p in self.pistas]
-        self._cambio_en_set()
+        if cambio:
+            self.pasos = md.pasos_para(self.pistas, [], self.ctx.ajustes["mezcla_dj_seg"],
+                                       self.ctx.ajustes["mezcla_dj_graves"])
+        self._antes_orden = foto if cambio and con >= 2 else None
+        self._cambio_en_set(conservar_deshacer=True)
         if con < 2:
             self.ctx.aviso.emit("Hace falta el ritmo de al menos dos canciones para ordenarlas")
         else:
-            self.ctx.aviso.emit("Set ordenado por tempo, tono y energía" if cambio
-                                else "El set ya estaba bien ordenado")
+            resumen = set_dj.resumen_orden(foto[0], self.pistas, self._an)["texto"]
+            self.ctx.aviso.emit(f"Set ordenado por tempo, tono y energía: {resumen}" if cambio
+                                else f"El set ya estaba bien ordenado: {resumen}")
+
+    def deshacer_orden(self):
+        """Vuelve al orden (y a los pasos) de antes de «Ordenar mi set» o «Mezclar como un DJ»."""
+        if self._antes_orden is None:
+            return
+        self.pistas, self.pasos = [list(x) for x in self._antes_orden]
+        self._antes_orden = None
+        self._cambio_en_set()
+        self.ctx.aviso.emit("Orden deshecho: el set vuelve a estar como antes")
 
     def mezclar_como_dj(self, perfil=None):
         """Mide el ritmo, ordena y deja cada paso listo según el estilo elegido."""
@@ -1097,17 +1177,103 @@ class PaginaMezclador(Pagina):
 
     def _aplicar_dj(self):
         perfil = getattr(self, "_perfil_pendiente", "suave")
-        self.pistas = md.ordenar_set(self.pistas, self.analisis)
+        foto = (list(self.pistas), list(self.pasos))
+        self.pistas = md.ordenar_set(self.pistas, self.analisis, separar_artistas=True)
         self.pasos = md.pasos_automaticos(self.pistas, self.analisis, perfil)
         sin = [p for p in self.pistas if not (self.analisis.get(self._clave(p)) or {}).get("bpm")]
         a_tempo = sum(1 for p in self.pasos if p["tempo"])
-        self._cambio_en_set()
+        self._antes_orden = foto if len(foto[0]) >= 2 else None
+        self._cambio_en_set(conservar_deshacer=True)
         nombre = md.perfil_mezcla(perfil)[0]
         mensaje = f"Listo, estilo {nombre}: {len(self.pistas)} canciones ordenadas, {a_tempo} " \
-                  f"{'unión' if a_tempo == 1 else 'uniones'} a tempo"
+                  f"{'unión' if a_tempo == 1 else 'uniones'} a tempo; " \
+                  + set_dj.resumen_orden(foto[0], self.pistas, self._an)["texto"]
         if sin:
             mensaje += f"; {len(sin)} sin ritmo medido se mezclan de forma sencilla"
         self.ctx.aviso.emit(mensaje)
+
+    # ------------------------------------------------------------ plantillas, cambios guardados, qué sigue, energía
+
+    def aplicar_plantilla(self, i, clave):
+        if not (0 <= i < len(self.pasos)):
+            return
+        p = self.pistas[i]
+        self.pasos[i] = set_dj.paso_de_plantilla(clave, self._an(p), p.get("duracion") or 0)
+        self._cambio_en_set(conservar_deshacer=True)
+        self.ctx.aviso.emit(f"Paso {i + 1}: «{set_dj.plantilla(clave)[1]}»")
+
+    def guardar_cambio(self, i):
+        """Guarda el paso i (con el ecualizador de la que entra) para que el DJ en vivo lo repita."""
+        if not (0 <= i < len(self.pasos)):
+            return
+        a, b = self.pistas[i], self.pistas[i + 1]
+        try:
+            set_dj.guardar_grabada(self.col, self._an(a), self._an(b), self.pasos[i],
+                                   f"«{_titulo(a)}» → «{_titulo(b)}»",
+                                   eq_b=(self.marcas.get(self._clave(b)) or {}).get("eq"))
+        except ValueError as e:
+            self.ctx.aviso.emit(f"{e}: pulsa «Analizar el ritmo» primero")
+            return
+        dj = getattr(self.ctx.reproductor, "dj", None)
+        if dj is not None:
+            dj.olvidar_grabadas()
+        self.ctx.aviso.emit("Cambio guardado: con «DJ en vivo», las parejas parecidas entrarán así")
+
+    def _ver_grabadas(self):
+        from ..cambios_grabados import abrir_grabadas
+        abrir_grabadas(self.ctx, self.window())
+
+    def _candidatas_extra(self):
+        """De dónde sugiere «¿Qué sigue?» y la energía: la cola y Tus me gusta (sin lo que ya está)."""
+        ya = {self._clave(p) for p in self.pistas}
+        salida = []
+        try:
+            fuentes = self._de_la_cola() + list(self.col.lista_me_gusta())[:150]
+        except Exception:  # noqa: BLE001
+            fuentes = self._de_la_cola()
+        for p in fuentes:
+            if p.get("clave") and p["clave"] not in ya:
+                ya.add(p["clave"])
+                salida.append(p)
+        return salida
+
+    def _an_de(self, p):
+        a = self._an(p)
+        if a:
+            return a
+        try:
+            return self.ctx.reproductor._analisis_de(p)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def que_sigue(self):
+        from ..que_sigue import HojaQueSigue
+        if not self.pistas:
+            return
+        ultima = self.pistas[-1]
+        hoja = HojaQueSigue(self.ctx, ultima, self._candidatas_extra(), self.window(), texto_boton="Añadir al set",
+                            analisis_de=self._an_de)
+        hoja.exec()
+        if hoja.elegida is not None:
+            self.anadir([hoja.elegida])
+            self.ctx.aviso.emit(f"«{_titulo(hoja.elegida)}» añadida al final del set")
+
+    def energia(self):
+        from ..energia_set import abrir_energia
+
+        def aplicar(sug, lista):
+            if sug.get("de_extras"):
+                self.anadir([sug["pista"]])
+            nueva = set_dj.mover_detras(self.pistas, next((p for p in self.pistas
+                                                            if self._clave(p) == self._clave(sug["pista"])),
+                                                           sug["pista"]), sug["despues_de"])
+            self.pistas = nueva
+            self.pasos = md.pasos_para(self.pistas, [], self.ctx.ajustes["mezcla_dj_seg"],
+                                       self.ctx.ajustes["mezcla_dj_graves"])
+            self._cambio_en_set()
+            return list(self.pistas)
+        abrir_energia(self.ctx, self.window(), self.pistas, self._an_de, aplicar,
+                      extras=self._candidatas_extra()[:60])
 
     # ------------------------------------------------------------ de dónde salen las canciones
 

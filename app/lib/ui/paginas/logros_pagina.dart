@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../../nucleo/logros.dart';
+import '../../nucleo/logros_vigia.dart';
 import '../logros_insignia.dart';
 import '../tema.dart';
 
@@ -27,6 +28,14 @@ class LogrosPagina extends StatefulWidget {
 
 class _LogrosPaginaState extends State<LogrosPagina> {
   String _aviso = '';
+
+  @override
+  void initState() {
+    super.initState();
+    // los de la comunidad los cuenta el servidor: al abrir se pregunta en el acto
+    final v = VigiaLogros.vigente;
+    if (v != null && identical(v.logros, widget.logros)) v.revisarSociales(forzar: true);
+  }
 
   void _alternar(String id) {
     final ok = widget.logros.alternarVitrina(id);
@@ -55,6 +64,16 @@ class _LogrosPaginaState extends State<LogrosPagina> {
                     child: Text(titulo.toUpperCase(),
                         style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: C.acento, letterSpacing: 1)),
                   ),
+                  if (cat == 'social')
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+                      child: Text(
+                          'Los cuenta Caudal con lo que pasa con tus amigos y tus publicaciones. Compartir música es: '
+                          '${queEsCompartir[0].toLowerCase()}${queEsCompartir.substring(1)}'
+                          '${lg.rachaCompartirActual > 0 ? ' Llevas ${lg.rachaCompartirActual} '
+                              '${lg.rachaCompartirActual == 1 ? 'día' : 'días seguidos'} compartiendo.' : ''}',
+                          style: estiloDetalle),
+                    ),
                   _Rejilla(
                     columnas: columnas,
                     hijos: [
@@ -154,7 +173,14 @@ class TarjetaLogro extends StatelessWidget {
     final (valor, meta, frac) = logros.progreso(logro);
     final hecho = logros.conseguido(logro.id);
     final enVitrina = logros.vitrina.contains(logro.id);
-    final unidad = switch (logro.metrica) { 'horas' || 'dia_horas' => ' h', 'racha' => ' días', _ => '' };
+    final unidad = switch (logro.metrica) {
+      'horas' || 'dia_horas' => ' h',
+      'racha' || 'racha_compartir' => ' días',
+      'historia_vistas' => ' personas',
+      'nota_reacciones' => ' reacciones',
+      'amigos' || 'mural' => ' amigos',
+      _ => '',
+    };
     return AnimatedContainer(
       duration: Mov.normal,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),

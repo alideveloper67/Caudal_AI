@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../nucleo/recomendador.dart';
 import '../../nucleo/catalogo.dart';
 import '../../nucleo/coleccion.dart';
+import '../../nucleo/duracion_segura.dart';
 import '../../nucleo/listas_compartidas.dart';
 import '../../nucleo/seleccion.dart';
 import '../comunes.dart';
@@ -206,7 +207,8 @@ class _ColeccionPaginaState extends State<ColeccionPagina> {
   }
 
   String _duracionTotal() {
-    final s = _pistas.fold<int>(0, (a, p) => a + ((p['duracion'] as num?)?.toInt() ?? 0));
+    // la duración puede venir como número o como texto («215», «3:35») según de dónde salió
+    final s = _pistas.fold<int>(0, (a, p) => a + segundosDe(p['duracion']));
     final h = s ~/ 3600, m = (s % 3600) ~/ 60;
     return h > 0 ? '$h h $m min' : '$m min';
   }
@@ -454,7 +456,9 @@ class _ColeccionPaginaState extends State<ColeccionPagina> {
                 listaSel: _listaSel,
                 numero: _tipo == 'album' ? i + 1 : null,
                 mostrarPortada: _tipo != 'album',
-                alPulsar: () => s.reproducirLista(context, visibles, inicio: i, contexto: _contexto),
+                // con la búsqueda puesta suena la lista ENTERA desde la tocada (la búsqueda solo
+                // sirve para encontrarla; con aleatorio, las demás salen de toda la lista)
+                alPulsar: () => s.reproducirLista(context, _pistas, inicio: indiceEnLista(_pistas, p, i), contexto: _contexto),
                 extraMenu: [
                   if (_tipo == 'mi_lista')
                     ListTile(
@@ -610,3 +614,14 @@ bool mismaColeccion(Map<String, dynamic> a, Map<String, dynamic> b) {
   }
   return true;
 }
+
+/// Dónde está [p] en la lista completa [todas] (la misma fila; si no, la misma canción). Si no
+/// aparece, [respaldo].
+int indiceEnLista(List<Json> todas, Json p, int respaldo) {
+  final i = todas.indexWhere((x) => identical(x, p));
+  if (i >= 0) return i;
+  final clave = '${p['clave'] ?? p['video_id'] ?? ''}';
+  final j = clave.isEmpty ? -1 : todas.indexWhere((x) => '${x['clave'] ?? x['video_id'] ?? ''}' == clave);
+  return j >= 0 ? j : respaldo.clamp(0, todas.isEmpty ? 0 : todas.length - 1);
+}
+

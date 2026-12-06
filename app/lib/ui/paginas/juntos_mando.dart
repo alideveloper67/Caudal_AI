@@ -8,6 +8,7 @@ import '../../nucleo/juntos.dart';
 import '../comunes.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import '../../nucleo/duracion_segura.dart';
 
 /// El mando de la sala de «Escuchar juntos»: anterior, pausa, siguiente, la barra
 /// y «Elegir canción». Lo usa cualquiera de la sala (si el anfitrión no puso «Solo
@@ -26,7 +27,7 @@ class MandoSala extends StatelessWidget {
     final puede = sala.puedoCambiar;
     final hay = sala.pistaSala != null;
     final r = Caudal.of(context).reproductor;
-    final dur = ((sala.pistaSala?['duracion'] as num?)?.toInt() ?? 0) * 1000;
+    final dur = (segundosDe(sala.pistaSala?['duracion'])) * 1000;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (hay && dur > 0)
         ValueListenableBuilder<Duration>(

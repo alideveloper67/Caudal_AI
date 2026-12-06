@@ -1,38 +1,73 @@
 import 'package:caudal/nucleo/fiesta.dart';
+import 'package:caudal/nucleo/fiesta_dj.dart';
+import 'package:caudal/nucleo/fiesta_invitado.dart';
+import 'package:caudal/nucleo/ritmo.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Una base de fiesta en memoria con las mismas reglas que supabase/fiesta.sql (cola por votos,
-/// límite por invitado, quitar, tomar, sonando y cerrar). Las reglas de verdad se prueban en
-/// supabase/pruebas/fiesta.prueba.mjs; aquí se prueba lo que hace la app con ellas.
+/// Una base de fiesta en memoria con las mismas reglas que supabase/fiesta.sql y fiesta_dj.sql (cola
+/// por votos o por el orden de DJ, aprobar pedidos, límite por invitado, quitar, tomar, sonando y
+/// cerrar). Las reglas de verdad se prueban en supabase/pruebas/fiesta*.prueba.mjs; aquí se prueba lo
+/// que hace la app con ellas. Con [sinDj] imita un servidor que aún no tiene fiesta_dj.sql.
 class BaseFalsa {
+  BaseFalsa({this.sinDj = false});
+  final bool sinDj;
   final llamadas = <String>[];
   final cola = <Map<String, dynamic>>[];
+  final pendientes = <Map<String, dynamic>>[];
+  final rechazadas = <Map<String, dynamic>>[];
   final sonadas = <Map<String, dynamic>>[];
   Map<String, dynamic>? sonando;
   bool abierta = true;
+  bool aprobar = false;
+  bool ordenDj = false;
+  int caduca = 1800000000000;
   int limite = 5;
   int version = 1;
   int _id = 0;
+  List<int>? ultimoOrden;
 
-  void pedir(String vid, {String nombre = 'Ana', int votos = 0}) {
-    cola.add({'id': ++_id, 'video_id': vid, 'titulo': 'Canción $vid', 'artista': 'Artista', 'duracion': 200,
-        'nombre': nombre, 'votos': votos, 'estado': 'cola', 'miniatura': 'https://i.ytimg.com/vi/$vid/hqdefault.jpg'});
+  static const _dj = {
+    'fiesta_ver_anfitrion', 'fiesta_ajustes', 'fiesta_decidir', 'fiesta_aprobar_todos', 'fiesta_orden', 'fiesta_alargar',
+  };
+
+  Map<String, dynamic> pedir(String vid, {String nombre = 'Ana', int votos = 0, double? bpm, double? energia,
+      String? camelot, double? tonoConf}) {
+    final c = {'id': ++_id, 'video_id': vid, 'titulo': 'Canción $vid', 'artista': 'Artista', 'duracion': 200,
+        'nombre': nombre, 'votos': votos, 'estado': aprobar ? 'pendiente' : 'cola',
+        'miniatura': 'https://i.ytimg.com/vi/$vid/hqdefault.jpg', 'bpm': bpm, 'energia': energia,
+        'camelot': camelot, 'tono_conf': tonoConf};
+    (aprobar ? pendientes : cola).add(c);
     version++;
+    return c;
   }
 
-  Map<String, dynamic> ver() => {
+  Map<String, dynamic> ver({bool anfitrion = false}) => {
         'codigo': 'ABC234', 'nombre': 'Cumple', 'abierta': abierta, 'limite': limite, 'version': version,
         'invitados': 2, 'sonando': sonando, 'cola': ordenada(), 'sonadas': sonadas,
+        if (!sinDj) ...{
+          'aprobar': aprobar, 'orden_dj': ordenDj, 'caduca': caduca, 'ahora': caduca - 6 * 3600000,
+          'caducada': false, 'esperando': pendientes.length,
+          'pendientes': anfitrion ? pendientes : null,
+        },
       };
 
   List<Map<String, dynamic>> ordenada() => [...cola]
-    ..sort((a, b) => (b['votos'] as int) != (a['votos'] as int)
-        ? (b['votos'] as int) - (a['votos'] as int)
-        : (a['id'] as int) - (b['id'] as int));
+    ..sort((a, b) {
+      if (ordenDj) {
+        final pa = (a['puesto'] as int?) ?? 1000000, pb = (b['puesto'] as int?) ?? 1000000;
+        if (pa != pb) return pa - pb;
+      }
+      return (b['votos'] as int) != (a['votos'] as int)
+          ? (b['votos'] as int) - (a['votos'] as int)
+          : (a['id'] as int) - (b['id'] as int);
+    });
 
   Future<dynamic> llamar(String nombre, Map<String, dynamic> p) async {
     llamadas.add(nombre);
+    if (sinDj && _dj.contains(nombre)) {
+      throw const ErrorFiesta('La fiesta todavía no está activa en el servidor de Caudal.');
+    }
     if (nombre != 'fiesta_crear' && nombre != 'fiesta_ver' && p['p_clave'] != 'secreta') {
       throw const ErrorFiesta('Solo el anfitrión puede hacer eso en esta fiesta.');
     }
@@ -42,6 +77,8 @@ class BaseFalsa {
         return {'codigo': 'ABC234', 'clave': 'secreta'};
       case 'fiesta_ver':
         return ver();
+      case 'fiesta_ver_anfitrion':
+        return ver(anfitrion: true);
       case 'fiesta_quitar':
         cola.removeWhere((c) => c['id'] == p['p_cancion']);
       case 'fiesta_limite':
@@ -57,11 +94,48 @@ class BaseFalsa {
         return {...c, 'estado': 'sonando'};
       case 'fiesta_sonando':
         sonando = p['p_pista'] as Map<String, dynamic>?;
+      case 'fiesta_ajustes':
+        if (p['p_aprobar'] is bool) {
+          aprobar = p['p_aprobar'] as bool;
+          if (!aprobar) {
+            cola.addAll([for (final c in pendientes) {...c, 'estado': 'cola'}]);
+            pendientes.clear();
+          }
+        }
+        if (p['p_orden_dj'] is bool) {
+          ordenDj = p['p_orden_dj'] as bool;
+          if (!ordenDj) {
+            for (final c in cola) {
+              c['puesto'] = null;
+            }
+          }
+        }
+      case 'fiesta_decidir':
+        final i = pendientes.indexWhere((c) => c['id'] == p['p_cancion']);
+        if (i < 0) throw const ErrorFiesta('Ese pedido ya no espera tu respuesta.');
+        final c = pendientes.removeAt(i);
+        if (p['p_aprobar'] == true) {
+          cola.add({...c, 'estado': 'cola'});
+        } else {
+          rechazadas.add({...c, 'estado': 'rechazada', 'motivo': 'rechazada'});
+        }
+      case 'fiesta_aprobar_todos':
+        cola.addAll([for (final c in pendientes) {...c, 'estado': 'cola'}]);
+        pendientes.clear();
+      case 'fiesta_orden':
+        ultimoOrden = [...(p['p_ids'] as List).cast<int>()];
+        for (final c in cola) {
+          final i = ultimoOrden!.indexOf(c['id'] as int);
+          c['puesto'] = i < 0 ? null : i + 1;
+        }
+        ordenDj = true;
+      case 'fiesta_alargar':
+        caduca += 12 * 3600000;
       default:
         throw StateError(nombre);
     }
     version++;
-    return ver();
+    return ver(anfitrion: nombre != 'fiesta_ver');
   }
 }
 
@@ -312,6 +386,187 @@ void main() {
       expect(await f.tomarSiguiente(), isFalse);
       await Future<void>.delayed(const Duration(milliseconds: 400));
       expect(base.llamadas.length, n);
+    });
+  });
+
+  group('aprobar pedidos y orden de DJ (fiesta_dj.sql)', () {
+    test('lee los campos nuevos y ordena por puesto con orden de DJ', () {
+      final e = EstadoFiesta.desde({
+        'codigo': 'ABC234', 'abierta': true, 'version': 2, 'aprobar': true, 'orden_dj': true,
+        'caduca': 1000 * 60 * 90, 'ahora': 0 + 1000 * 60 * 30, 'esperando': 1, 'mias': 2, 'rechazos': 1,
+        'cola': [
+          {'id': 1, 'video_id': 'AAAAAAAAAAA', 'votos': 5},
+          {'id': 2, 'video_id': 'BBBBBBBBBBB', 'votos': 0, 'puesto': 1, 'bpm': 124, 'energia': 0.8, 'camelot': '8A', 'tono_conf': 0.9},
+          {'id': 3, 'video_id': 'CCCCCCCCCCC', 'votos': 1, 'puesto': 2},
+        ],
+        'pendientes': [
+          {'id': 4, 'video_id': 'DDDDDDDDDDD', 'estado': 'pendiente'},
+          {'id': 5, 'video_id': 'EEEEEEEEEEE', 'estado': 'cola'},
+        ],
+        'mis_pedidos': [
+          {'id': 6, 'video_id': 'FFFFFFFFFFF', 'estado': 'rechazada', 'motivo': 'caducada'},
+        ],
+      })!;
+      expect(e.cola.map((c) => c.id), [2, 3, 1], reason: 'primero por puesto; sin puesto, detrás');
+      expect(e.aprobar && e.ordenDj, isTrue);
+      expect(e.minutosRestantes, 60);
+      expect(e.pendientes!.map((c) => c.id), [4]);
+      expect(e.cola.first.ritmo!.bpm, 124);
+      expect(textoRitmoFiesta(e.cola.first.ritmo), '124 BPM · 8A · energía alta');
+      expect(textoPedido(e.misPedidos.single), 'Nadie la aprobó a tiempo');
+      expect(textoPedido(const CancionFiesta(id: 1, videoId: 'x', estado: 'pendiente')), contains('Esperando'));
+      expect(textoPedido(const CancionFiesta(id: 1, videoId: 'x', estado: 'rechazada', motivo: 'rechazada')),
+          'El anfitrión no la aprobó');
+      // sin el SQL nuevo: no hay pendientes ni orden de DJ y se ordena por votos
+      final viejo = EstadoFiesta.desde({'codigo': 'ABC234', 'cola': [
+        {'id': 1, 'video_id': 'AAAAAAAAAAA', 'votos': 0, 'puesto': 1},
+        {'id': 2, 'video_id': 'BBBBBBBBBBB', 'votos': 2},
+      ]})!;
+      expect(viejo.pendientes, isNull);
+      expect(viejo.cola.map((c) => c.id), [2, 1]);
+    });
+
+    test('el anfitrión aprueba, rechaza y aprueba todos', () async {
+      final base = BaseFalsa();
+      final f = await FiestaAnfitrion.crear(control: ReproductorFalso(), llamar: base.llamar, conTiempoReal: false, aprobar: true);
+      expect(base.aprobar, isTrue);
+      expect(base.llamadas, contains('fiesta_ver_anfitrion'));
+      final a = base.pedir('AAAAAAAAAAA');
+      final b = base.pedir('BBBBBBBBBBB');
+      base.pedir('CCCCCCCCCCC');
+      base.pedir('DDDDDDDDDDD');
+      await f.refrescar();
+      expect(f.estado!.pendientes!.length, 4);
+      expect(f.estado!.cola, isEmpty);
+      await f.decidir(f.estado!.pendientes!.firstWhere((c) => c.id == a['id']), true);
+      await f.decidir(f.estado!.pendientes!.firstWhere((c) => c.id == b['id']), false);
+      expect(f.estado!.cola.map((c) => c.videoId), ['AAAAAAAAAAA']);
+      expect(base.rechazadas.single['video_id'], 'BBBBBBBBBBB');
+      await f.aprobarTodos();
+      expect(f.estado!.pendientes, isEmpty);
+      expect(f.estado!.cola.length, 3);
+      // apagar «aprobar»: lo que espere entra solo
+      base.pedir('EEEEEEEEEEE');
+      await f.fijarAprobacion(false);
+      expect(f.estado!.aprobar, isFalse);
+      expect(f.estado!.cola.length, 4);
+      await f.alargar();
+      expect(base.caduca, 1800000000000 + 12 * 3600000);
+      await f.cerrar();
+    });
+
+    test('con orden de DJ, la app manda el orden calculado con los ritmos de este aparato', () async {
+      final base = BaseFalsa();
+      final rep = ReproductorFalso();
+      final medidos = {
+        'yt:AAAAAAAAAAA': AnalisisRitmo(bpm: 128, energia: 0.8, camelot: '8A', tonoConf: 0.9),
+        'yt:MIAMIAMIA01': AnalisisRitmo(bpm: 125, energia: 0.7, camelot: '8A', tonoConf: 0.9),
+      };
+      final f = await FiestaAnfitrion.crear(control: rep, llamar: base.llamar, conTiempoReal: false,
+          cargarRitmos: () async => medidos);
+      f.fijarAutomatico(false);
+      base.pedir('AAAAAAAAAAA');
+      base.pedir('BBBBBBBBBBB', votos: 1, bpm: 90, energia: 0.3, camelot: '3B', tonoConf: 0.8); // ritmo que mandó el invitado
+      base.pedir('CCCCCCCCCCC', votos: 0, bpm: 126, energia: 0.7, camelot: '9A', tonoConf: 0.9);
+      rep.sonar(pistaSuelta('MIAMIAMIA01'));
+      await f.refrescar();
+      await f.fijarOrdenDj(true);
+      // el aviso de «suena» (400 ms) también reprograma el envío del orden (800 ms)
+      await Future<void>.delayed(const Duration(milliseconds: 2000));
+      final esperado = ordenFiestaDj([
+        CandidataFiesta(1, 0, medidos['yt:AAAAAAAAAAA']),
+        CandidataFiesta(2, 1, ritmoFiesta(bpm: 90, energia: 0.3, camelot: '3B', tonoConf: 0.8)),
+        CandidataFiesta(3, 0, ritmoFiesta(bpm: 126, energia: 0.7, camelot: '9A', tonoConf: 0.9)),
+      ], actual: medidos['yt:MIAMIAMIA01']);
+      expect(base.ultimoOrden, esperado);
+      expect(f.estado!.cola.map((c) => c.id), esperado);
+      expect(esperado, [1, 3, 2], reason: 'la lenta y en otro tono, al final aunque tenga un voto');
+      // ya ordenada: no se vuelve a mandar
+      final n = base.llamadas.where((l) => l == 'fiesta_orden').length;
+      await f.refrescar();
+      await Future<void>.delayed(const Duration(milliseconds: 1000));
+      expect(base.llamadas.where((l) => l == 'fiesta_orden').length, n);
+      // tomar respeta el orden de DJ
+      expect(await f.tomarSiguiente(), isTrue);
+      const vids = {1: 'AAAAAAAAAAA', 2: 'BBBBBBBBBBB', 3: 'CCCCCCCCCCC'};
+      expect(rep.puestas, ['despues:${vids[esperado.first]}']);
+      await f.cerrar();
+    });
+
+    test('con un servidor sin fiesta_dj.sql sigue funcionando como antes', () async {
+      final base = BaseFalsa(sinDj: true);
+      final f = await FiestaAnfitrion.crear(control: ReproductorFalso(), llamar: base.llamar, conTiempoReal: false, aprobar: true);
+      expect(f.sinFuncionesDj, isTrue);
+      expect(f.estado, isNotNull);
+      expect(f.error, contains('todavía no está activo'));
+      base.pedir('AAAAAAAAAAA');
+      await f.refrescar();
+      expect(f.estado!.cola.single.videoId, 'AAAAAAAAAAA');
+      await f.cerrar();
+    });
+  });
+
+  group('invitado desde la app', () {
+    test('código, token y lo que se manda al pedir', () {
+      expect(normalizarCodigoFiesta('abc 234'), 'ABC234');
+      expect(normalizarCodigoFiesta('https://caudal-musica.netlify.app/fiesta/ABC234?x=1'), 'ABC234');
+      expect(normalizarCodigoFiesta('ABC-23O'), '', reason: 'la O no existe en los códigos');
+      final t = nuevoTokenFiesta();
+      expect(tokenFiestaValido(t), isTrue);
+      expect(t.length, 32);
+      expect(tokenFiestaValido('corto'), isFalse);
+      final p = pistaParaPedir({'video_id': 'AAAAAAAAAAA', 'titulo': 'T', 'duracion': 200.4},
+          AnalisisRitmo(bpm: 124.567, energia: 0.81234, camelot: '8A', tonoConf: 0.9));
+      expect(p['bpm'], 124.57);
+      expect(p['energia'], 0.812);
+      expect(p['camelot'], '8A');
+      expect(p['duracion'], 200);
+      final sinTono = pistaParaPedir({'video_id': 'AAAAAAAAAAA'}, AnalisisRitmo(bpm: 124, camelot: '8A', tonoConf: 0.1));
+      expect(sinTono.containsKey('camelot'), isFalse, reason: 'un tono poco fiable no se manda');
+      expect(pistaParaPedir({'video_id': 'AAAAAAAAAAA'}, null).containsKey('bpm'), isFalse);
+    });
+
+    test('cuántas le quedan y si ya está pedida', () {
+      final e = EstadoFiesta.desde({'codigo': 'ABC234', 'limite': 3, 'mias': 2,
+        'cola': [{'id': 1, 'video_id': 'AAAAAAAAAAA'}],
+        'mis_pedidos': [{'id': 2, 'video_id': 'BBBBBBBBBBB', 'estado': 'pendiente'}]})!;
+      expect(quedanPorPedir(e), 1);
+      expect(textoQuedan(e), 'Te queda 1 canción por pedir.');
+      expect(yaPedida(e, 'AAAAAAAAAAA') && yaPedida(e, 'BBBBBBBBBBB'), isTrue);
+      expect(yaPedida(e, 'CCCCCCCCCCC'), isFalse);
+      expect(textoQuedan(EstadoFiesta.desde({'codigo': 'X', 'limite': 3, 'rechazos': 3})), contains('solo puedes votar'));
+      expect(quedanPorPedir(EstadoFiesta.desde({'codigo': 'X', 'limite': 0})), isNull);
+    });
+
+    test('entra, pide con su ritmo, vota y ve sus pedidos', () async {
+      final llamadas = <String, Map<String, dynamic>>{};
+      var version = 1;
+      Map<String, dynamic> estado({List<Map<String, dynamic>> cola = const [], List<Map<String, dynamic>> mios = const []}) =>
+          {'codigo': 'ABC234', 'abierta': true, 'limite': 2, 'version': ++version, 'aprobar': true, 'cola': cola,
+            'mis_pedidos': mios, 'mias': mios.length + cola.where((c) => c['mia'] == true).length};
+      final g = FiestaInvitado(codigo: 'ABC234', token: 'x' * 32, nombre: 'Lu', conTiempoReal: false,
+          ritmoDe: (p) => p['video_id'] == 'AAAAAAAAAAA' ? AnalisisRitmo(bpm: 120, energia: 0.6) : null,
+          llamar: (n, p) async {
+            llamadas[n] = p;
+            return switch (n) {
+              'fiesta_entrar' || 'fiesta_ver' => estado(),
+              'fiesta_anadir' => estado(mios: [{'id': 7, 'video_id': 'AAAAAAAAAAA', 'estado': 'pendiente'}]),
+              'fiesta_votar' => estado(cola: [{'id': 8, 'video_id': 'CCCCCCCCCCC', 'votos': 1, 'vote': true}]),
+              _ => throw const ErrorFiesta('Esa canción ya está en la cola.'),
+            };
+          });
+      await g.entrar();
+      expect(llamadas['fiesta_entrar']!['p_nombre'], 'Lu');
+      expect(g.estado!.aprobar, isTrue);
+      expect(await g.pedir({'video_id': 'AAAAAAAAAAA', 'titulo': 'Uno'}), isTrue);
+      expect((llamadas['fiesta_anadir']!['p_pista'] as Map)['bpm'], 120);
+      expect(g.estado!.misPedidos.single.esperando, isTrue);
+      expect(await g.pedir({'video_id': 'malo'}), isFalse);
+      expect(g.error, contains('YouTube Music'));
+      await g.votar(const CancionFiesta(id: 8, videoId: 'CCCCCCCCCCC'), true);
+      expect(llamadas['fiesta_votar']!['p_voto'], isTrue);
+      expect(g.estado!.cola.single.vote, isTrue);
+      await g.salir();
     });
   });
 }

@@ -7,6 +7,7 @@ import 'package:caudal/nucleo/social.dart' show CancionFav;
 import 'package:caudal/ui/paginas/historias_ui.dart';
 import 'package:caudal/ui/paginas/notas_fila.dart';
 import 'package:caudal/ui/tema.dart';
+import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -585,6 +586,67 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
+    // El fallo de la 2.11.0: el «+» se dibujaba fuera de los límites de su Stack y el toque no le
+    // llegaba (en el celular «le doy al + y no pasa nada»).
+    bool llegaElToque(WidgetTester t, Finder f) {
+      final res = HitTestResult();
+      WidgetsBinding.instance.hitTestInView(res, t.getCenter(f), t.view.viewId);
+      final ro = t.renderObject(f);
+      return res.path.any((e) => e.target == ro);
+    }
+
+    for (final hay in [false, true]) {
+      testWidgets('el «+» de la foto del perfil recibe el toque (${hay ? 'con' : 'sin'} historias)', (t) async {
+        final f = _ApiFalsa();
+        final g = GrupoHistorias(
+            persona: const PersonaBreve(usuario: 'yo'),
+            esMio: true,
+            historias: [if (hay) Historia.desde(_historia(1, mia: true))!]);
+        await t.pumpWidget(_app(Scaffold(
+          body: Center(
+            child: HistoriasEnAvatar(usuario: 'yo', propio: true, api: f.api, grupo: g, radio: 58,
+                child: const CircleAvatar(radius: 58)),
+          ),
+        )));
+        await t.pump();
+        expect(llegaElToque(t, find.byType(BotonNuevaHistoria)), isTrue);
+        expect(t.getSize(find.byType(BotonNuevaHistoria)).width, greaterThanOrEqualTo(40), reason: 'fácil de tocar');
+      });
+    }
+
+    testWidgets('el «+» de la fila de notas recibe el toque', (t) async {
+      final f = _ApiFalsa();
+      await t.pumpWidget(_app(Scaffold(
+          body: FilaNotas(notas: const [], historias: const [], historiasApi: f.api, miNombre: 'yo', mostrarVacia: true))));
+      await t.pump(const Duration(milliseconds: 600));
+      expect(find.byType(BotonNuevaHistoria), findsOneWidget);
+      expect(llegaElToque(t, find.byType(BotonNuevaHistoria)), isTrue);
+      expect(t.takeException(), isNull);
+    });
+
+    for (final tam in [const Size(320, 640), const Size(412, 915)]) {
+      testWidgets('el creador nuevo se ve sin desbordes en ${tam.width.toInt()}×${tam.height.toInt()}', (t) async {
+        await t.binding.setSurfaceSize(tam);
+        await t.pumpWidget(_app(
+          CrearHistoriaPagina(
+            api: _ApiFalsa().api,
+            pista: {..._cancion, 'duracion': 180},
+            cargarLetra: (_) async => const [],
+            conSonido: false,
+            conPaleta: false,
+            animar: false,
+          ),
+          tam: tam,
+        ));
+        await t.pump(const Duration(milliseconds: 300));
+        expect(t.takeException(), isNull);
+        expect(find.text('Compartir'), findsOneWidget);
+        // el botón de compartir queda siempre a la vista, abajo
+        expect(t.getBottomLeft(find.text('Compartir')).dy, lessThanOrEqualTo(tam.height));
+        await t.binding.setSurfaceSize(null);
+      });
+    }
+
     testWidgets('el creador: tramo sugerido, letra del tramo, texto, emoji y publicar', (t) async {
       final f = _ApiFalsa()..respuestas['publicar_historia'] = _historia(10, mia: true);
       final lineas = [(55000, 'Antes del estribillo'), (61000, 'El estribillo'), (66000, 'Sigue')];
@@ -613,6 +675,10 @@ void main() {
       await t.scrollUntilVisible(find.text('1:01 – 1:16'), 200, scrollable: find.byType(Scrollable).first);
       expect(find.text('1:01 – 1:16'), findsOneWidget);
       expect(find.byType(BarraTramo), findsOneWidget);
+      // el botón de compartir va fijo abajo: se sube un poco más para que no tape los botones
+      await t.scrollUntilVisible(find.text('−5 s'), 200, scrollable: find.byType(Scrollable).first);
+      Scrollable.ensureVisible(t.element(find.text('−5 s')), alignment: 0.4);
+      await t.pumpAndSettle();
       await t.tap(find.text('−5 s'));
       await t.pump();
       expect(estado.inicio, 56);

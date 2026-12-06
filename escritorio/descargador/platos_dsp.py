@@ -16,7 +16,7 @@ valor nuevo de a poco (máximo 4 % por cada 64 muestras): sin chasquidos.
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 SR = 44100
 CUADRO = 16                          # muestras por cuadro dentro de la cadena (0,36 ms): la rampa es fina
@@ -343,11 +343,13 @@ class EstadoPlato:
     ancla: float = 0.0               # un pulso de la rejilla (para la compuerta)
     ganancia: float = 1.0            # fader × crossfader × máster
     techo: float = TECHO
+    entrada: float = 1.0             # lo que entra a los efectos y al seco (0 = el eco de salida suena solo)
+    voz: bool = True                 # «VOZ» encendida (acapella e instrumental)
+    musica: bool = True              # «MÚSICA» encendida
+    stems: bool = False              # el archivo trae voz y música separadas (4 canales, ver platos_separar)
 
     def copia(self):
-        return EstadoPlato(dict(self.eq), dict(self.corte), self.filtro, self.barrido, self.eco, self.division_eco,
-                           self.reverb, self.flanger, self.compuerta, self.division_compuerta, self.mezcla_fx,
-                           self.periodo, self.ancla, self.ganancia, self.techo)
+        return replace(self, eq=dict(self.eq), corte=dict(self.corte))
 
     def banda(self, nombre):
         return 0.0 if self.corte[nombre] else ganancia_eq(self.eq[nombre])
@@ -410,7 +412,47 @@ def objetivos(st):
     for i, div in enumerate(DIVISIONES_ECO):
         o[f"volume@e{i}"] = ("pl", "volume", 1.0 if st.eco and abs(st.division_eco - div) < 1e-6 else 0.0, True)
     o["volume@gt"] = ("pl", "volume", expr_compuerta(st) if st.compuerta else 1.0, "expr")
+    o["volume@ent"] = ("pl", "volume", limitar(float(st.entrada), 0.0, 1.0), True)
+    for clave, v in ganancias_voz(st).items():
+        o[f"volume@{clave}"] = ("pl", "volume", v, True)
     return o
+
+
+def ganancias_voz(st):
+    """Ganancias de los caminos de «VOZ» y «MÚSICA».
+
+    Con la canción separada (4 canales): vz = la voz, in = la música, cada una entera o en silencio.
+    Sin separar (camino rápido): vo = la canción tal cual (las dos encendidas), in = sin voz (se quita el centro
+    de la mezcla y los graves quedan enteros), vz = solo voz (el centro en la banda de la voz)."""
+    if st.stems:
+        return {"vz": 1.0 if st.voz else 0.0, "in": 1.0 if st.musica else 0.0}
+    return {"vo": 1.0 if (st.voz and st.musica) else 0.0,
+            "in": 1.0 if (st.musica and not st.voz) else 0.0,
+            "vz": 1.0 if (st.voz and not st.musica) else 0.0}
+
+
+CRUCE_KARAOKE = 140                  # Hz: por debajo, todo se queda (bombo y bajo van al centro)
+BANDA_VOZ = (180, 7000)              # Hz: el «solo voz» rápido deja el centro en esta banda
+
+
+def entrada_voz(st):
+    """El principio de la cadena: de dónde sale el estéreo que entra al ecualizador."""
+    g = ganancias_voz(st)
+    if st.stems:
+        return (f"asetnsamples=n={CUADRO}:p=0,asplit=2[sv][si];"
+                f"[sv]pan=stereo|c0=c0|c1=c1,{_vol('vz', g['vz'])}[xv];"
+                f"[si]pan=stereo|c0=c2|c1=c3,{_vol('in', g['in'])}[xi];"
+                f"[xv][xi]amix=inputs=2:normalize=0,aformat=sample_fmts=fltp:channel_layouts=stereo,")
+    bv_a, bv_b = BANDA_VOZ
+    return (f"asetnsamples=n={CUADRO}:p=0,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=3[so][sk][sc];"
+            f"[so]{_vol('vo', g['vo'])}[xo];"
+            f"[sk]acrossover=split={CRUCE_KARAOKE}:order=4th[kb][ka];"
+            f"[kb]pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1[kbm];"
+            f"[ka]pan=stereo|c0=0.7*c0-0.7*c1|c1=0.7*c0-0.7*c1[kas];"
+            f"[kbm][kas]amix=inputs=2:normalize=0,{_vol('in', g['in'])}[xk];"
+            f"[sc]pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1,highpass=f={bv_a}:p=2,lowpass=f={bv_b}:p=2,"
+            f"{_vol('vz', g['vz'])}[xc];"
+            f"[xo][xk][xc]amix=inputs=3:normalize=0,")
 
 
 def _texto(v):
@@ -431,7 +473,7 @@ def grafo_pl(st):
         ms, caidas = retardos_eco(st.periodo, div)
         ecos.append(f"[fe{i}]{_vol(f'e{i}', val(f'volume@e{i}'))},aecho=0:1:{ms}:{caidas}[eo{i}]")
     vel_fl = limitar(1.0 / max(0.5, st.periodo * 16), 0.1, 10.0)
-    g = (f"asetnsamples=n={CUADRO}:p=0,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+    g = (entrada_voz(st) +
          f"acrossover=split={CRUCE_BAJO} {CRUCE_ALTO}:order=4th[b0][b1][b2];"
          f"[b0]{_vol('lo', val('volume@lo'))}[q0];[b1]{_vol('mi', val('volume@mi'))}[q1];"
          f"[b2]{_vol('hi', val('volume@hi'))}[q2];"
@@ -440,6 +482,7 @@ def grafo_pl(st):
          f"lowpass@lp=f={lp}:t=q:w=0.9:m={val('lowpass@lp#m'):.0f},"
          f"highpass@sw=f={val('highpass@sw'):.1f}:t=q:w=1.6:m={val('highpass@sw#m'):.0f},"
          f"volume@gt=volume={gt_txt}:eval=frame:precision=float,"
+         f"{_vol('ent', val('volume@ent'))},"
          f"asplit=6[fs][fl][fe0][fe1][fe2][fr];"
          f"[fs]{_vol('seco', val('volume@seco'))}[s0];"
          f"[fl]flanger=delay=1.5:depth=4:regen=-35:width=80:speed={vel_fl:.3f}:shape=triangular,"
@@ -467,7 +510,7 @@ def cadena_af(st):
 def ordenes(antes, despues):
     """Órdenes (etiqueta, comando, argumento, filtro) para pasar de `antes` a `despues` sin rehacer la cadena.
     None si algo de la estructura cambió (el tempo de los efectos): entonces hay que poner la cadena nueva."""
-    if antes is not None and abs(antes.periodo - despues.periodo) > 1e-6:
+    if antes is not None and (abs(antes.periodo - despues.periodo) > 1e-6 or antes.stems != despues.stems):
         return None
     o0 = objetivos(antes) if antes is not None else {}
     o1 = objetivos(despues)

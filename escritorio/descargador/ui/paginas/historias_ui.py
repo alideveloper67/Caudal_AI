@@ -173,10 +173,12 @@ class LienzoHistoria(QWidget):
     canción, la letra del tramo (la línea que toca, grande y con brillo) y la pegatina del texto. Abajo
     y arriba deja sitio para los controles del visor (que van como hijos encima)."""
 
-    def __init__(self, historia=None, animar=True, con_paleta=True, padre=None):
+    def __init__(self, historia=None, animar=True, con_paleta=True, padre=None, ctx=None):
         super().__init__(padre)
         self.h = None
         self.ms = 0
+        self.ctx = ctx                # con él, la traducción del verso (ajuste «Traducir la letra»)
+        self.traduccion = []
         self.animar = animar
         self.con_paleta = con_paleta
         self.paleta = None
@@ -189,6 +191,7 @@ class LienzoHistoria(QWidget):
     def poner(self, h):
         self.h = h
         self.ms = 0
+        self._pedir_traduccion(h)
         self.pm = None
         self._clave_pm = None
         self.paleta = None
@@ -214,6 +217,29 @@ class LienzoHistoria(QWidget):
     def poner_ms(self, ms):
         self.ms = int(ms)
         self.update()
+
+    def _pedir_traduccion(self, h):
+        """La traducción de la letra del tramo, como en la letra del reproductor (queda guardada en el disco)."""
+        self.traduccion = []
+        letra = (h or {}).get("letra") or []
+        if self.ctx is None or not letra:
+            return
+        from ... import traductor
+        from ..letra_idiomas import capas, destino
+        if not capas(self.ctx.ajustes)[2]:
+            return
+        textos = [str(x[1] or "") for x in letra]
+        yo = self
+
+        def llego(t, hh=h):
+            try:
+                if yo.h is hh and isinstance(t, list) and len(t) == len(textos):
+                    yo.traduccion = t
+                    yo.update()
+            except RuntimeError:
+                pass
+        en_segundo_plano(traductor.traducir, "historia|" + traductor.huella(textos), textos,
+                         destino(self.ctx.ajustes), ok=llego, dueno=self)
 
     def colores(self):
         return colores_de((self.h or {}).get("estilo", "portada"), self.paleta)
@@ -330,6 +356,8 @@ class LienzoHistoria(QWidget):
             desde = self.ms - letra[i][0]
             entrar = min(1.0, max(0.0, desde / 350.0)) if self.animar else 1.0
             bloques.append((letra[i][1], grande, fm, -entrar))      # negativo = la activa
+            if i < len(self.traduccion) and self.traduccion[i]:
+                bloques.append((self.traduccion[i], chica, fmc, 0.82 * entrar))   # su traducción, debajo
         if i + 1 < len(letra):
             bloques.append((letra[i + 1][1], chica, fmc, 0.62))
         flags = int(Qt.AlignHCenter | Qt.TextWordWrap)
@@ -460,7 +488,7 @@ class VisorHistorias(QDialog):
             pass
         alto = max(560, alto)
         self.setFixedSize(int(alto * 9 / 16.3), alto)
-        self.lienzo = LienzoHistoria(animar=not quieto(ctx), con_paleta=con_paleta, padre=self)
+        self.lienzo = LienzoHistoria(animar=not quieto(ctx), con_paleta=con_paleta, padre=self, ctx=ctx)
         fuera = QVBoxLayout(self)
         fuera.setContentsMargins(0, 0, 0, 0)
         fuera.addWidget(self.lienzo)
@@ -1038,7 +1066,7 @@ class DialogoCrearHistoria(QDialog):
         raiz.setSpacing(22)
         # la vista previa (9:16)
         izq = QVBoxLayout()
-        self.vista = LienzoHistoria(animar=not quieto(ctx), con_paleta=con_paleta)
+        self.vista = LienzoHistoria(animar=not quieto(ctx), con_paleta=con_paleta, ctx=ctx)
         self.vista.setFixedSize(270, 494)
         izq.addWidget(self.vista)
         izq.addWidget(PC.etiqueta("Así la verán tus amigos", f"color:{C['texto3']};font-size:11.5px;", False),

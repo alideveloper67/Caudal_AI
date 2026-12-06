@@ -2,7 +2,7 @@
 // Toda la lógica que no toca la pantalla está en fiesta-logica.js (y tiene pruebas).
 import {
   codigoDeDireccion, normalizarCodigo, nuevoToken, tokenValido, peticionRpc, mensajeDeError, leerFiesta,
-  votarLocal, textoQuedan, quedan, yaEsta, posicionAhora, duracionTexto, cuerpoBusqueda, cancionesDeBusqueda,
+  votarLocal, textoQuedan, quedan, yaEsta, textoPedido, textoFin, textoPedida, textoCola, posicionAhora, duracionTexto, cuerpoBusqueda, cancionesDeBusqueda,
   urlRealtime, mensajeUnirse, mensajeLatido, leerMensaje, esperaReconexion,
 } from './fiesta-logica.js';
 
@@ -41,7 +41,7 @@ function aplicar(d) {
   if (fiesta && f.version < fiesta.version) return;       // llegó una respuesta vieja
   desfase = f.ahora - Date.now();
   fiesta = f;
-  if (!f.abierta) return mostrarFin('cerrada');
+  if (!f.abierta) return mostrarFin('cerrada', f);
   pintar();
 }
 
@@ -94,7 +94,7 @@ function vivo(si) {
 function ver(id) {
   for (const v of ['cargando', 'v-entrada', 'v-fin', 'v-fiesta']) $(v).hidden = v !== id;
 }
-function mostrarFin(motivo) {
+function mostrarFin(motivo, f = null) {
   ver('v-fin');
   $('vivo').hidden = true;
   if (ws) { ws.onclose = null; ws.close(); }
@@ -103,7 +103,7 @@ function mostrarFin(motivo) {
     $('fin-texto').textContent = 'Revisa el código o vuelve a escanear el QR de la pantalla del anfitrión.';
   } else {
     $('fin-titulo').textContent = 'La fiesta terminó';
-    $('fin-texto').textContent = 'El anfitrión cerró la fiesta. ¡Gracias por la música!';
+    $('fin-texto').textContent = textoFin(f);
   }
 }
 
@@ -139,6 +139,20 @@ function pintar() {
   $('f-nombre').textContent = f.nombre;
   $('f-sub').textContent = `Código ${f.codigo} · ${f.invitados === 1 ? '1 persona' : `${f.invitados} personas`} en la fiesta`;
   $('quedan').textContent = textoQuedan(f);
+  $('aprobar').hidden = !f.aprobar;
+  $('t-cola').textContent = textoCola(f);
+  $('h-cola').textContent = f.orden_dj ? 'Siguientes (orden de DJ)' : 'Siguientes';
+  // lo que pediste y aún no entra (esperando o rechazado)
+  $('sec-mios').hidden = !f.mis_pedidos.length;
+  const mios = $('mios');
+  mios.replaceChildren();
+  for (const c of f.mis_pedidos) {
+    const li = el('li');
+    const t = el('div', 'txt');
+    t.append(el('b', null, c.titulo), el('span', c.estado === 'rechazada' ? 'no' : null, textoPedido(c)));
+    li.append(caratula(c.miniatura), t);
+    mios.append(li);
+  }
   pintarSuena();
   // cola
   const cola = $('cola');
@@ -221,7 +235,7 @@ function pintarResultados(vacio = '') {
   const ul = $('resultados');
   ul.replaceChildren();
   if (!resultados.length) { if (vacio) ul.append(el('li', 'vacio', vacio)); return; }
-  const puede = quedan(fiesta) > 0;
+  const puede = quedan(fiesta) > 0 && fiesta.rechazos < 3;
   for (const c of resultados) {
     const li = el('li');
     const t = el('div', 'txt');
@@ -229,7 +243,7 @@ function pintarResultados(vacio = '') {
     const b = el('button', 'boton chico');
     b.type = 'button';
     const esta = yaEsta(fiesta, c.video_id);
-    b.textContent = esta ? 'En la cola' : pidiendoVid.has(c.video_id) ? 'Pidiendo…' : 'Pedir';
+    b.textContent = esta ? 'Ya está' : pidiendoVid.has(c.video_id) ? 'Pidiendo…' : 'Pedir';
     b.disabled = esta || !puede || pidiendoVid.has(c.video_id);
     b.onclick = () => pedir(c);
     li.append(caratula(c.miniatura), t, b);
@@ -242,7 +256,7 @@ async function pedir(c) {
   pintarResultados();
   try {
     aplicar(await rpc('fiesta_anadir', { p_codigo: codigo, p_invitado: token, p_pista: c, p_nombre: nombreActual() }));
-    avisar('¡Pedida! Vótala para que suene antes.');
+    avisar(textoPedida(fiesta));
   } catch (e) {
     avisar(e instanceof ErrorFiesta ? e.message : 'No se pudo pedir. Vuelve a probar.', true);
     refrescar();

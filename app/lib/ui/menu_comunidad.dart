@@ -6,6 +6,7 @@ import 'paginas/mezclador_pagina.dart';
 import 'paginas/perfil_comun.dart';
 import 'paginas/perfil_pagina.dart';
 import 'paginas/platos_pagina.dart';
+import 'paginas/reto_dj_pagina.dart';
 import 'paginas/revision_pagina.dart';
 import 'paginas/subir_musica_comunidad.dart';
 import 'paginas/subir_musica_pagina.dart';
@@ -31,6 +32,8 @@ class MenuComunidad {
         (_) => const MezcladorPagina()),
     _Opcion(Icons.album_outlined, 'Platos', 'Mezcla a mano con dos platos y graba tu set',
         (_) => const PlatosPagina()),
+    _Opcion(Icons.emoji_events_rounded, 'Reto de DJ', '5 canciones por semana: mezcla, vota y gana insignias',
+        (_) => const RetoDjPagina()),
   ];
 
   /// Abre una de las pantallas por su posición (0 = Mi perfil ... 5 = Mezclador, 6 = Platos).

@@ -1,9 +1,28 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import 'pronunciacion.dart';
+import 'traducciones_guardadas.dart';
+
+/// El idioma del teléfono (o del navegador) como lo entiende el traductor: «es», «en», «pt»…; el chino lleva
+/// su variante («zh-CN» o «zh-TW»).
+String idiomaDelSistema([ui.Locale? l]) {
+  final loc = l ?? ui.PlatformDispatcher.instance.locale;
+  final c = loc.languageCode.toLowerCase();
+  if (c.isEmpty || c == 'und') return 'es';
+  if (c == 'zh') {
+    final pais = (loc.countryCode ?? '').toUpperCase();
+    final tradicional = loc.scriptCode == 'Hant' || pais == 'TW' || pais == 'HK' || pais == 'MO';
+    return tradicional ? 'zh-TW' : 'zh-CN';
+  }
+  if (c == 'iw') return 'he';
+  return c;
+}
 
 /// Traduce la letra de una canción línea a línea (como la traducción de letras
 /// de YouTube Music Premium).
@@ -16,11 +35,24 @@ class Traductor {
 
   static final Map<String, Future<Traduccion?>> _cache = {};
 
-  /// Las líneas traducidas a [destino] (misma cantidad que [lineas]). Si la
-  /// letra ya está en ese idioma, [Traduccion.mismoIdioma]. Null si no se pudo.
-  static Future<Traduccion?> traducir(String clave, List<String> lineas, {String destino = 'es'}) {
-    final k = '$clave|$destino';
-    final f = _cache[k] ??= _traducir(lineas, destino);
+  /// A qué idioma se traduce cuando no se dice: el del teléfono.
+  static String Function() destinoActual = idiomaDelSistema;
+
+  /// Dónde quedan las traducciones hechas para verlas luego sin conexión (null = solo en memoria).
+  static TraduccionesGuardadas? guardadas = TraduccionesGuardadas.i;
+
+  /// Para pruebas: un traductor falso en lugar de la red (texto, destino) → (traducción, idioma de origen).
+  @visibleForTesting
+  static Future<(String, String)> Function(String texto, String destino)? motorDePrueba;
+
+  /// Las líneas traducidas a [destino] (misma cantidad que [lineas]); sin [destino], al idioma del teléfono.
+  /// Si la letra ya está en ese idioma, [Traduccion.mismoIdioma]. Null si no se pudo.
+  ///
+  /// Una vez traducida, la letra queda guardada en el teléfono ([guardadas]) y se ve aunque no haya conexión.
+  static Future<Traduccion?> traducir(String clave, List<String> lineas, {String? destino}) {
+    final d = (destino == null || destino.trim().isEmpty) ? destinoActual() : destino.trim();
+    final k = '$clave|$d';
+    final f = _cache[k] ??= _traducirGuardando(k, lineas, d);
     // un fallo de red no se queda guardado: se reintenta la próxima vez
     f.then((t) {
       if (t == null) _cache.remove(k);
@@ -28,9 +60,30 @@ class Traductor {
     return f;
   }
 
+  static Future<Traduccion?> _traducirGuardando(String k, List<String> lineas, String destino) async {
+    final g = guardadas;
+    if (g != null) {
+      try {
+        final hecha = await g.leer(k, lineas);
+        if (hecha != null) return hecha.mismo ? Traduccion.mismo() : Traduccion(hecha.lineas, hecha.idioma);
+      } catch (_) {}
+    }
+    final t = await _traducir(lineas, destino);
+    if (t != null && g != null) {
+      try {
+        await g.guardar(k, lineas, traducidas: t.lineas, idioma: t.idioma, mismo: t.mismoIdioma);
+      } catch (_) {}
+    }
+    return t;
+  }
+
   static Future<Traduccion?> _traducir(List<String> lineas, String destino) async {
     if (lineas.every((l) => l.trim().isEmpty)) return Traduccion.mismo();
-    for (final motor in [_google, _myMemory]) {
+    final prueba = motorDePrueba;
+    for (final motor in [
+      if (prueba != null) (String t, String d, int _) => prueba(t, d) else _google,
+      if (prueba == null) _myMemory,
+    ]) {
       try {
         final t = await _porTrozos(lineas, destino, motor);
         if (t != null) return t;
@@ -70,7 +123,7 @@ class Traductor {
       final texto = t.map((i) => lineas[i].trim()).join('\n');
       final (traducido, origen) = await motor(texto, destino, max);
       if (idioma.isEmpty) idioma = origen;
-      if (origen.isNotEmpty && origen.split('-').first == destino) {
+      if (origen.isNotEmpty && origen.split('-').first == destino.split('-').first) {
         // ya está en el idioma de destino
         throw _MismoIdioma();
       }

@@ -548,12 +548,35 @@ double costoOrden(List<int> orden, List<List<double>> t, List<List<double>> a) {
   return total;
 }
 
-(List<List<double>>, List<List<double>>) matricesDeOrden(List<AnalisisRitmo> ans) {
+/// Dos seguidas del mismo artista (solo si se dan los artistas), igual que `PENAL_MISMO_ARTISTA` de la PC.
+const double penalMismoArtista = 3.0;
+
+/// Costos de unión (t) y de posición (a). [ancla]: la que suena antes del set (la primera paga su unión con
+/// ella). [artistas]: quién canta cada una (seguidas, penalizan). Sin [arco] no hay forma de energía.
+(List<List<double>>, List<List<double>>) matricesDeOrden(List<AnalisisRitmo> ans,
+    {AnalisisRitmo? ancla, List<String>? artistas, bool arco = true}) {
   final n = ans.length;
   final t = [for (var i = 0; i < n; i++) [for (var j = 0; j < n; j++) i == j ? 0.0 : costoUnion(ans[i], ans[j])]];
+  if (artistas != null && artistas.length == n) {
+    for (var i = 0; i < n; i++) {
+      for (var j = 0; j < n; j++) {
+        if (i != j && artistas[i].isNotEmpty && artistas[i] == artistas[j]) t[i][j] += penalMismoArtista;
+      }
+    }
+  }
   final ener = [for (final x in ans) _energiaDe(x)];
-  final obj = arcoDeEnergia(ener);
-  final a = [for (var j = 0; j < n; j++) [for (var p = 0; p < n; p++) costoArco(ener[j], obj[p])]];
+  final List<List<double>> a;
+  if (arco) {
+    final obj = arcoDeEnergia(ener);
+    a = [for (var j = 0; j < n; j++) [for (var p = 0; p < n; p++) costoArco(ener[j], obj[p])]];
+  } else {
+    a = [for (var j = 0; j < n; j++) List.filled(n, 0.0)];
+  }
+  if (ancla != null && ancla.bpm > 0) {
+    for (var j = 0; j < n; j++) {
+      a[j][0] += costoUnion(ancla, ans[j]);
+    }
+  }
   return (t, a);
 }
 
@@ -684,16 +707,18 @@ List<int> _pulir(List<int> inicial, List<List<double>> t, List<List<double>> a) 
 }
 
 /// Indices de [ans] (analisis con tempo) en el orden del set.
-List<int> ordenOptimo(List<AnalisisRitmo> ans) {
+List<int> ordenOptimo(List<AnalisisRitmo> ans, {AnalisisRitmo? ancla, List<String>? artistas, bool arco = true}) {
   if (ans.length < 2) return [for (var i = 0; i < ans.length; i++) i];
-  final (t, a) = matricesDeOrden(ans);
+  final (t, a) = matricesDeOrden(ans, ancla: ancla, artistas: artistas, arco: arco);
   return _pulir(_haz(t, a), t, a);
 }
 
 /// Reordena el set como un DJ: uniones suaves en tempo, tonalidad compatible (Camelot)
 /// y energia con forma (calentamiento, subida, pico y bajada). Lo que no tiene ritmo
 /// analizado va al final, en su orden. [ritmo] da el analisis de cada pista por su clave.
-List<PasoMezcla> ordenarComoDj(List<PasoMezcla> pasos, Map<String, AnalisisRitmo> ritmo) {
+/// Con [separarArtistas], dos seguidas del mismo artista cuestan más (como `separar_artistas` de la PC).
+List<PasoMezcla> ordenarComoDj(List<PasoMezcla> pasos, Map<String, AnalisisRitmo> ritmo,
+    {bool separarArtistas = false}) {
   AnalisisRitmo? de(PasoMezcla p) {
     final r = ritmo['${p.pista['clave']}'];
     return r != null && r.valido ? r : null;
@@ -702,7 +727,22 @@ List<PasoMezcla> ordenarComoDj(List<PasoMezcla> pasos, Map<String, AnalisisRitmo
   final con = [for (final p in pasos) if (de(p) != null) p];
   final sin = [for (final p in pasos) if (de(p) == null) p];
   if (con.length < 2) return List.of(pasos);
-  return [for (final i in ordenOptimo([for (final p in con) de(p)!])) con[i], ...sin];
+  final artistas = separarArtistas ? [for (final p in con) artistaDeLaPista(p.pista)] : null;
+  return [for (final i in ordenOptimo([for (final p in con) de(p)!], artistas: artistas)) con[i], ...sin];
+}
+
+/// Quién canta (minúsculas, '' si no se sabe): el primer artista con id o nombre, o el campo «artista».
+String artistaDeLaPista(Map<String, dynamic>? p) {
+  final l = p?['artistas'];
+  if (l is List) {
+    for (final a in l) {
+      if (a is Map) {
+        final n = '${a['id'] ?? a['nombre'] ?? ''}'.trim().toLowerCase();
+        if (n.isNotEmpty) return n;
+      }
+    }
+  }
+  return '${p?['artista'] ?? ''}'.trim().toLowerCase();
 }
 
 /// «Mezclar esta lista como un DJ»: la ordena y pone a cada paso lo del perfil.

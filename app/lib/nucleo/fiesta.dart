@@ -6,13 +6,16 @@ import 'package:http/http.dart' as http;
 
 import 'catalogo.dart';
 import 'coleccion.dart' show Json;
+import 'fiesta_dj.dart';
 import 'juntos.dart' show CanalRealtime;
 import 'nube.dart';
+import 'ritmo.dart';
 
 export 'coleccion.dart' show Json;
+export 'fiesta_dj.dart' show textoRitmoFiesta;
 
 /// «Fiesta por QR»: el anfitrión abre una fiesta, enseña un QR y los invitados piden canciones
-/// y votan desde la página web /fiesta/<CODIGO> (web/fiesta.html), sin instalar nada.
+/// y votan desde la página web `/fiesta/<CODIGO>` (web/fiesta.html), sin instalar nada.
 ///
 /// Envuelve las funciones de supabase/fiesta.sql. El anfitrión se identifica con la «clave»
 /// secreta que devuelve fiesta_crear; la cola vive en la base y cada cambio avisa por Realtime
@@ -53,7 +56,7 @@ String mensajeErrorFiesta(int estado, String cuerpo) {
   return 'Algo falló. Vuelve a intentarlo.';
 }
 
-/// La llamada de verdad: POST /rest/v1/rpc/<nombre> con la clave pública (sin sesión).
+/// La llamada de verdad: POST `/rest/v1/rpc/<nombre>` con la clave pública (sin sesión).
 Future<dynamic> llamarFiesta(String nombre, Map<String, dynamic> parametros, {http.Client? cliente}) async {
   final c = cliente ?? http.Client();
   try {
@@ -82,10 +85,13 @@ String _https(Object? v) {
   return RegExp(r'''^https://[^\s"'<>]+$''').hasMatch(s) && s.length <= 500 ? s : '';
 }
 
+double? _real(Object? v) => v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+
 class CancionFiesta {
   const CancionFiesta({required this.id, required this.videoId, this.titulo = '', this.artista = '',
       this.miniatura = '', this.duracion = 0, this.nombre = '', this.votos = 0, this.estado = 'cola',
-      this.deAnfitrion = false});
+      this.deAnfitrion = false, this.motivo = '', this.puesto, this.bpm, this.energia, this.camelot = '',
+      this.tonoConf, this.mia = false, this.vote = false});
 
   final int id;
   final String videoId;
@@ -95,10 +101,31 @@ class CancionFiesta {
   final int duracion;
   final String nombre; // quién la pidió
   final int votos;
-  final String estado; // cola | sonando | sonada
+  final String estado; // pendiente | cola | sonando | sonada | rechazada
   final bool deAnfitrion;
 
+  /// Por qué no entró: «rechazada» (el anfitrión dijo que no) o «caducada» (nadie respondió a tiempo).
+  final String motivo;
+
+  /// Su sitio en el orden de DJ (1 = la siguiente), si el anfitrión lo usa.
+  final int? puesto;
+
+  /// El ritmo que mandó quien la pidió desde la app (la web no lo tiene).
+  final double? bpm;
+  final double? energia;
+  final String camelot;
+  final double? tonoConf;
+
+  /// Para el invitado que mira: si la pidió él y si la votó.
+  final bool mia;
+  final bool vote;
+
   String get quien => nombre.isNotEmpty ? nombre : (deAnfitrion ? 'el anfitrión' : 'un invitado');
+  bool get esperando => estado == 'pendiente';
+  bool get rechazada => estado == 'rechazada';
+
+  /// El ritmo que trae la canción (o null).
+  AnalisisRitmo? get ritmo => ritmoFiesta(bpm: bpm, energia: energia, camelot: camelot, tonoConf: tonoConf);
 
   static CancionFiesta? desde(Object? d) {
     if (d is! Map) return null;
@@ -109,6 +136,10 @@ class CancionFiesta {
       artista: _t(d['artista']), miniatura: _https(d['miniatura']), duracion: _n(d['duracion']),
       nombre: _t(d['nombre']), votos: _n(d['votos']), estado: _t(d['estado']).isEmpty ? 'cola' : _t(d['estado']),
       deAnfitrion: d['de_anfitrion'] == true,
+      motivo: _t(d['motivo']),
+      puesto: d['puesto'] == null ? null : _n(d['puesto']),
+      bpm: _real(d['bpm']), energia: _real(d['energia']), camelot: _t(d['camelot']), tonoConf: _real(d['tono_conf']),
+      mia: d['mia'] == true, vote: d['vote'] == true,
     );
   }
 
@@ -142,10 +173,12 @@ class SonandoFiesta {
   }
 }
 
-/// Lo que devuelve fiesta_ver.
+/// Lo que devuelve fiesta_ver (o fiesta_ver_anfitrion, que añade los [pendientes]).
 class EstadoFiesta {
   const EstadoFiesta({required this.codigo, this.nombre = 'Fiesta', this.abierta = true, this.limite = 0,
-      this.version = 0, this.invitados = 0, this.sonando, this.cola = const [], this.sonadas = const []});
+      this.version = 0, this.invitados = 0, this.sonando, this.cola = const [], this.sonadas = const [],
+      this.aprobar = false, this.ordenDj = false, this.caduca = 0, this.caducada = false, this.ahora = 0,
+      this.esperando = 0, this.pendientes, this.misPedidos = const [], this.mias = 0, this.rechazos = 0});
 
   final String codigo;
   final String nombre;
@@ -157,28 +190,77 @@ class EstadoFiesta {
   final List<CancionFiesta> cola; // en el orden en que sonarán
   final List<CancionFiesta> sonadas;
 
+  /// El anfitrión aprueba cada pedido antes de que entre a la cola.
+  final bool aprobar;
+
+  /// La cola va en el orden de DJ que calcula el aparato del anfitrión.
+  final bool ordenDj;
+
+  /// Cuándo termina sola la fiesta (ms desde 1970; 0 = no se sabe) y si ya pasó.
+  final int caduca;
+  final bool caducada;
+
+  /// La hora del servidor cuando respondió (ms).
+  final int ahora;
+
+  /// Cuántos pedidos esperan la aprobación (lo ven todos).
+  final int esperando;
+
+  /// Los pedidos que esperan (solo para el anfitrión; null si no vinieron).
+  final List<CancionFiesta>? pendientes;
+
+  /// Lo que pidió quien mira y aún no está en la cola (esperando o rechazado).
+  final List<CancionFiesta> misPedidos;
+
+  /// Cuántas pidió quien mira (cuentan para el límite) y cuántas le rechazaron.
+  final int mias;
+  final int rechazos;
+
   CancionFiesta? get siguiente => cola.isEmpty ? null : cola.first;
+
+  /// Minutos que le quedan a la fiesta (null si no se sabe).
+  int? get minutosRestantes => caduca <= 0 || ahora <= 0 ? null : ((caduca - ahora) / 60000).floor().clamp(0, 1 << 30);
 
   static EstadoFiesta? desde(Object? d) {
     if (d is! Map) return null;
     List<CancionFiesta> lista(Object? v) =>
         [for (final c in (v is List ? v : const [])) ?CancionFiesta.desde(c)];
+    final ordenDj = d['orden_dj'] == true;
     return EstadoFiesta(
       codigo: _t(d['codigo']), nombre: _t(d['nombre']).isEmpty ? 'Fiesta' : _t(d['nombre']),
       abierta: d['abierta'] != false, limite: _n(d['limite']), version: _n(d['version']),
       invitados: _n(d['invitados']), sonando: SonandoFiesta.desde(d['sonando']),
-      cola: ordenarCola(lista(d['cola'])),
+      cola: ordenarCola(lista(d['cola']), ordenDj: ordenDj),
       sonadas: lista(d['sonadas']).where((c) => c.estado == 'sonada').toList(),
+      aprobar: d['aprobar'] == true, ordenDj: ordenDj, caduca: _n(d['caduca']), caducada: d['caducada'] == true,
+      ahora: _n(d['ahora']), esperando: _n(d['esperando']),
+      pendientes: d['pendientes'] is List ? lista(d['pendientes']).where((c) => c.esperando).toList() : null,
+      misPedidos: lista(d['mis_pedidos']), mias: _n(d['mias']), rechazos: _n(d['rechazos']),
     );
   }
 }
 
-/// Más votos primero; a igualdad, la que llegó antes (id menor). Igual que la base.
-List<CancionFiesta> ordenarCola(List<CancionFiesta> cola) {
+/// El orden de la base: con orden de DJ, por su puesto (las que no tienen, detrás); luego más
+/// votos primero y, a igualdad, la que llegó antes (id menor).
+List<CancionFiesta> ordenarCola(List<CancionFiesta> cola, {bool ordenDj = false}) {
   final c = [...cola];
-  c.sort((a, b) => b.votos != a.votos ? b.votos - a.votos : a.id - b.id);
+  c.sort((a, b) {
+    if (ordenDj) {
+      final pa = a.puesto ?? 1000000, pb = b.puesto ?? 1000000;
+      if (pa != pb) return pa - pb;
+    }
+    return b.votos != a.votos ? b.votos - a.votos : a.id - b.id;
+  });
   return c;
 }
+
+/// Texto de lo que pasó con un pedido, para quien lo hizo.
+String textoPedido(CancionFiesta c) => switch (c.estado) {
+      'pendiente' => 'Esperando que el anfitrión la apruebe',
+      'rechazada' when c.motivo == 'caducada' => 'Nadie la aprobó a tiempo',
+      'rechazada' => 'El anfitrión no la aprobó',
+      _ => '',
+    };
 
 /// Texto del límite para el anfitrión.
 String textoLimite(int limite) => limite <= 0
@@ -239,8 +321,11 @@ abstract class ControlFiesta implements Listenable {
 
 // ============================================================== la fiesta del anfitrión
 
+/// Los ritmos que ya midió este aparato (clave de canción → análisis).
+typedef CargarRitmos = Future<Map<String, AnalisisRitmo>> Function();
+
 class FiestaAnfitrion extends ChangeNotifier {
-  FiestaAnfitrion._(this.codigo, this.clave, this.control, this._llamar, {this.conTiempoReal = true});
+  FiestaAnfitrion._(this.codigo, this.clave, this.control, this._llamar, {this.conTiempoReal = true, this.cargarRitmos});
 
   /// La fiesta abierta en este aparato (una a la vez). Sigue aunque se cierre la pantalla.
   static final ValueNotifier<FiestaAnfitrion?> activa = ValueNotifier(null);
@@ -250,6 +335,18 @@ class FiestaAnfitrion extends ChangeNotifier {
   final ControlFiesta control;
   final LlamadaFiesta _llamar;
   final bool conTiempoReal;
+  final CargarRitmos? cargarRitmos;
+
+  /// Lo que este aparato sabe del ritmo de cada canción (se recarga cada minuto).
+  Map<String, AnalisisRitmo> ritmos = const {};
+
+  /// El servidor aún no tiene supabase/fiesta_dj.sql: sin aprobar pedidos ni orden de DJ.
+  bool sinFuncionesDj = false;
+
+  Timer? _ordenPendiente;
+  bool _ordenando = false;
+  String _ultimoOrdenMandado = '';
+  int _vueltas = 0;
 
   EstadoFiesta? estado;
   String? error;
@@ -271,25 +368,69 @@ class FiestaAnfitrion extends ChangeNotifier {
 
   /// Crea la fiesta en la base y empieza a escuchar el reproductor.
   static Future<FiestaAnfitrion> crear({required ControlFiesta control, String nombre = '', int limite = 5,
-      LlamadaFiesta? llamar, bool conTiempoReal = true}) async {
+      LlamadaFiesta? llamar, bool conTiempoReal = true, CargarRitmos? cargarRitmos, bool aprobar = false,
+      bool ordenDj = false}) async {
     final l = llamar ?? llamarFiesta;
     final r = await l('fiesta_crear', {'p_nombre': nombre.trim(), 'p_limite': limite});
     if (r is! Map || '${r['codigo'] ?? ''}'.length != 6 || '${r['clave'] ?? ''}'.isEmpty) {
       throw const ErrorFiesta('No se pudo crear la fiesta. Vuelve a intentarlo.');
     }
-    final f = FiestaAnfitrion._('${r['codigo']}', '${r['clave']}', control, l, conTiempoReal: conTiempoReal);
+    final f = FiestaAnfitrion._('${r['codigo']}', '${r['clave']}', control, l,
+        conTiempoReal: conTiempoReal, cargarRitmos: cargarRitmos);
+    await f._recargarRitmos();
     await f._empezar();
+    if (aprobar || ordenDj) await f.ajustar(aprobar: aprobar ? true : null, ordenDj: ordenDj ? true : null);
     return f;
   }
 
   String get enlace => enlaceFiesta(codigo);
+
+  Future<void> _recargarRitmos() async {
+    final c = cargarRitmos;
+    if (c == null) return;
+    try {
+      ritmos = await c();
+    } catch (_) {
+      // sin ritmos se ordena por votos
+    }
+  }
+
+  /// El ritmo de una canción de la fiesta: lo que midió este aparato o, si no, lo que mandó quien la pidió.
+  AnalisisRitmo? ritmoDe(CancionFiesta c) {
+    final propio = ritmos['yt:${c.videoId}'];
+    if (propio != null && propio.valido) return propio;
+    return c.ritmo;
+  }
+
+  /// El ritmo de lo que suena ahora en este aparato (o null).
+  AnalisisRitmo? get ritmoActual {
+    final a = control.actual;
+    if (a == null) return null;
+    final propio = ritmos['${a['clave'] ?? 'yt:${a['video_id']}'}'];
+    if (propio != null && propio.valido) return propio;
+    final fid = a['fiesta_id'];
+    for (final c in [...?estado?.sonadas, ...?estado?.cola]) {
+      if (c.id == fid) return c.ritmo;
+    }
+    return null;
+  }
+
+  /// El orden de DJ para la cola de ahora (ids), desde lo que suena.
+  List<int> ordenCalculado() {
+    final e = estado;
+    if (e == null) return const [];
+    return ordenFiestaDj([for (final c in e.cola) CandidataFiesta(c.id, c.votos, ritmoDe(c))], actual: ritmoActual);
+  }
 
   Future<void> _empezar() async {
     control.addListener(_alReproductor);
     await refrescar();
     _ultimaClave = '';
     _alReproductor(); // cuenta lo que ya suena
-    _sondeo = Timer.periodic(const Duration(seconds: 20), (_) => refrescar());
+    _sondeo = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (++_vueltas % 3 == 0) unawaited(_recargarRitmos().then((_) => _revisarOrden()));
+      refrescar();
+    });
     _tic = Timer.periodic(const Duration(seconds: 2), (_) => revisarSiguiente());
     if (conTiempoReal) {
       final canal = CanalRealtime('realtime:fiesta-$codigo',
@@ -315,8 +456,32 @@ class FiestaAnfitrion extends ChangeNotifier {
     if (e == null) return;
     if (estado != null && e.version < estado!.version) return;
     estado = e;
-    if (!e.abierta) cerrada = true;
+    if (!e.abierta && !e.caducada) cerrada = true;
     notifyListeners();
+    _revisarOrden();
+  }
+
+  /// Con orden de DJ: si el orden calculado no es el de la base, se manda (con un respiro).
+  void _revisarOrden() {
+    final e = estado;
+    if (e == null || !e.ordenDj || cerrada || sinFuncionesDj || e.cola.length < 2) return;
+    final orden = ordenCalculado();
+    final clave = orden.join(',');
+    if (clave == e.cola.map((c) => c.id).join(',') || clave == _ultimoOrdenMandado) return;
+    _ordenPendiente?.cancel();
+    _ordenPendiente = Timer(const Duration(milliseconds: 800), () => mandarOrden(orden));
+  }
+
+  /// Guarda en la base el orden de DJ (lo ven todos y fiesta_tomar lo respeta).
+  Future<void> mandarOrden(List<int> orden) async {
+    if (_ordenando || cerrada) return;
+    _ordenando = true;
+    _ultimoOrdenMandado = orden.join(',');
+    try {
+      await _hacer(() async => _aplicar(await _llamar('fiesta_orden', {'p_codigo': codigo, 'p_clave': clave, 'p_ids': orden})));
+    } finally {
+      _ordenando = false;
+    }
   }
 
   Future<T?> _hacer<T>(Future<T> Function() que) async {
@@ -339,7 +504,17 @@ class FiestaAnfitrion extends ChangeNotifier {
     }
     _pidiendo = true;
     try {
-      _aplicar(await _llamar('fiesta_ver', {'p_codigo': codigo}));
+      if (sinFuncionesDj) {
+        _aplicar(await _llamar('fiesta_ver', {'p_codigo': codigo}));
+      } else {
+        try {
+          _aplicar(await _llamar('fiesta_ver_anfitrion', {'p_codigo': codigo, 'p_clave': clave}));
+        } on ErrorFiesta catch (e) {
+          if (!e.mensaje.contains('todavía no está activa')) rethrow;
+          sinFuncionesDj = true; // servidor sin fiesta_dj.sql: se sigue como antes
+          _aplicar(await _llamar('fiesta_ver', {'p_codigo': codigo}));
+        }
+      }
     } catch (_) {
       // se reintenta con el siguiente aviso
     } finally {
@@ -359,6 +534,32 @@ class FiestaAnfitrion extends ChangeNotifier {
 
   Future<void> renombrar(String nombre) => _hacer(() async =>
       _aplicar(await _llamar('fiesta_renombrar', {'p_codigo': codigo, 'p_clave': clave, 'p_nombre': nombre})));
+
+  /// Enciende o apaga «aprobar pedidos» y el «orden de DJ» (null = no se toca).
+  Future<void> ajustar({bool? aprobar, bool? ordenDj}) async {
+    if (sinFuncionesDj) {
+      error = 'Esto todavía no está activo en el servidor de Caudal.';
+      notifyListeners();
+      return;
+    }
+    _ultimoOrdenMandado = '';
+    await _hacer(() async => _aplicar(await _llamar('fiesta_ajustes',
+        {'p_codigo': codigo, 'p_clave': clave, 'p_aprobar': aprobar, 'p_orden_dj': ordenDj})));
+  }
+
+  Future<void> fijarAprobacion(bool si) => ajustar(aprobar: si);
+  Future<void> fijarOrdenDj(bool si) => ajustar(ordenDj: si);
+
+  /// Aprobar (entra a la cola) o rechazar un pedido que espera.
+  Future<void> decidir(CancionFiesta c, bool aprobar) => _hacer(() async => _aplicar(await _llamar('fiesta_decidir',
+      {'p_codigo': codigo, 'p_clave': clave, 'p_cancion': c.id, 'p_aprobar': aprobar})));
+
+  Future<void> aprobarTodos() => _hacer(() async =>
+      _aplicar(await _llamar('fiesta_aprobar_todos', {'p_codigo': codigo, 'p_clave': clave})));
+
+  /// Doce horas más de fiesta desde ahora.
+  Future<void> alargar() => _hacer(() async =>
+      _aplicar(await _llamar('fiesta_alargar', {'p_codigo': codigo, 'p_clave': clave})));
 
   void fijarAutomatico(bool si) {
     automatico = si;
@@ -425,7 +626,10 @@ class FiestaAnfitrion extends ChangeNotifier {
             'p_pista': control.parado ? null : pistaParaSonando(control.actual, posMs: control.posicionMs, pausa: control.enPausa),
           })));
     });
-    if (cambio) unawaited(revisarSiguiente());
+    if (cambio) {
+      unawaited(revisarSiguiente());
+      _revisarOrden(); // el orden de DJ parte de lo que suena
+    }
   }
 
   /// Cierra la fiesta para todos.
@@ -442,6 +646,7 @@ class FiestaAnfitrion extends ChangeNotifier {
     _sondeo?.cancel();
     _tic?.cancel();
     _avisoSonando?.cancel();
+    _ordenPendiente?.cancel();
     final c = _canal;
     _canal = null;
     if (c != null) await c.cerrar();

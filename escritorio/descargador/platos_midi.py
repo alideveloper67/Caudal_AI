@@ -10,6 +10,11 @@ MIDI de verdad (una mesa de DJ, un teclado con perillas, etc.):
   ("A.play", "xfader", ...) y traduce cada mensaje en acciones.
 - ``GuardaMapas``: guarda un mapa por cada controlador, para que al volver a
   enchufarlo todo siga en su sitio.
+- ``Perfiles``: mapas con nombre que se cargan en cualquier controlador y se
+  exportan o importan como archivo.
+- Perillas sin fin (relativas): al aprender una perilla se mira cómo se mueve
+  un momento; si manda «+1, +1, +1...» se marca como sin fin y mueve los
+  controles de pantalla a pasitos en vez de saltar.
 - ``dispositivos`` y ``EntradaMidi``: leen el controlador en Windows a través
   de winmm.dll (viene con Windows, no hace falta instalar nada). Sin Windows o
   sin controladores conectados simplemente no hay dispositivos.
@@ -189,13 +194,39 @@ def texto_a_clave(texto: str) -> tuple[str, int, int] | None:
     return (tipo, canal, numero)
 
 
-def _delta_relativo(crudo7: int) -> int:
-    """Valor de una rueda sin fin: 1..63 suma, 65..127 resta, 0 y 64 nada."""
+def _delta_relativo(crudo7: int, codificacion: str = "comp2") -> int:
+    """Valor de una rueda o perilla sin fin.
+
+    - "comp2" (la más común): 1..63 suma, 65..127 resta (127 = −1), 0 y 64 nada.
+    - "desplazado" (algunas marcas): 65..127 suma (65 = +1), 1..63 resta (63 = −1), 64 nada.
+    """
+    if codificacion == "desplazado":
+        return crudo7 - 64 if crudo7 else 0
     if 1 <= crudo7 <= 63:
         return crudo7
     if 65 <= crudo7 <= 127:
         return -(128 - crudo7)
     return 0
+
+
+# Tras aprender una perilla se mira cómo se mueve durante este rato para saber si es «sin fin» (relativa).
+VENTANA_OBSERVAR = 0.6
+PASO_INCREMENTO = 1.0 / 100.0   # una perilla sin fin mueve un control de pantalla un 1 % por paso
+
+
+def detectar_codificacion(valores: list[int]) -> str | None:
+    """Mira los valores de una perilla recién aprendida. Las perillas normales solo mandan cuando cambian (nunca
+    dos iguales seguidos); las sin fin mandan «+1, +1, +1...». Devuelve None (normal), "comp2" o "desplazado"."""
+    if len(valores) < 3:
+        return None
+    repite = any(a == b for a, b in zip(valores, valores[1:]))
+    if not repite:
+        return None
+    if all(49 <= v <= 79 and v != 64 for v in valores):
+        return "desplazado"
+    if all((1 <= v <= 15) or (113 <= v <= 127) for v in valores):
+        return "comp2"
+    return None
 
 
 class Mapa:
@@ -208,8 +239,10 @@ class Mapa:
     def __init__(self, tipos: dict) -> None:
         self.tipos: dict[str, str] = dict(tipos or {})
         self.asignaciones: dict[tuple[str, int, int], str] = {}
+        self.relativas: dict[tuple[str, int, int], str] = {}   # perillas sin fin: clave -> codificación
         self._aprendiendo: str | None = None
         self._boton_pulsado: dict[str, bool] = {}
+        self._observando = None          # (clave, instante, [valores]) tras aprender una perilla
 
     # -- modo aprender -----------------------------------------------------
 
@@ -227,24 +260,35 @@ class Mapa:
 
     # -- asignaciones ------------------------------------------------------
 
-    def asignar(self, clave: tuple[str, int, int], id_control: str) -> None:
+    def asignar(self, clave: tuple[str, int, int], id_control: str, relativa: str | None = None) -> None:
         """Une un control físico con un id (quitando uniones anteriores)."""
         self.quitar(id_control)
-        self.asignaciones.pop(tuple(clave), None)
-        self.asignaciones[tuple(clave)] = id_control
+        clave = tuple(clave)
+        self.asignaciones.pop(clave, None)
+        self.relativas.pop(clave, None)
+        self.asignaciones[clave] = id_control
+        if relativa in ("comp2", "desplazado"):
+            self.relativas[clave] = relativa
         self._boton_pulsado.pop(id_control, None)
 
     def quitar(self, id_control: str) -> None:
         """Deja ``id_control`` sin control físico."""
         for clave in [c for c, i in self.asignaciones.items() if i == id_control]:
             del self.asignaciones[clave]
+            self.relativas.pop(clave, None)
         self._boton_pulsado.pop(id_control, None)
 
     def vaciar(self) -> None:
         """Quita todas las asignaciones."""
         self.asignaciones.clear()
+        self.relativas.clear()
         self._boton_pulsado.clear()
         self._aprendiendo = None
+        self._observando = None
+
+    def es_relativa(self, id_control: str) -> bool:
+        clave = self.clave_de(id_control)
+        return clave is not None and clave in self.relativas
 
     def clave_de(self, id_control: str) -> tuple[str, int, int] | None:
         for clave, i in self.asignaciones.items():
@@ -254,25 +298,56 @@ class Mapa:
 
     # -- traducción --------------------------------------------------------
 
-    def recibir(self, m: Mensaje) -> list[tuple]:
+    def recibir(self, m: Mensaje, t: float | None = None) -> list[tuple]:
         """Traduce un ``Mensaje`` en acciones para la página.
 
         Acciones posibles:
         ("aprendido", id), ("pulsar", id, bool), ("valor", id, float),
-        ("relativo", id, int).
+        ("relativo", id, int), ("incremento", id, float) — una perilla sin fin sobre un control
+        de pantalla normal: súmale ese tanto —, ("es_relativa", id, codificación) — tras aprender,
+        se vio que la perilla es sin fin —.
         """
+        if t is None:
+            t = time.monotonic()
         if self._aprendiendo is not None:
             if m.tipo == "nota" and not m.pulsado:
                 return []  # soltar una tecla no cuenta como gesto para aprender
             id_control = self._aprendiendo
             self.asignar(m.clave, id_control)
             self._aprendiendo = None
+            if m.tipo == "cc" and self.tipos.get(id_control) in ("continuo", "relativo"):
+                # se sigue mirando cómo se mueve para saber si es una perilla sin fin
+                self._observando = (m.clave, t, [m.crudo >> 7 if m.alta_resolucion else m.crudo])
             return [("aprendido", id_control)]
+
+        obs = self._observando
+        if obs is not None:
+            clave_o, t0, valores = obs
+            if t - t0 > VENTANA_OBSERVAR or m.clave != clave_o:
+                self._observando = None          # pasó el rato o ya toca otra cosa: era una perilla normal
+            else:
+                valores.append(m.crudo >> 7 if m.alta_resolucion else m.crudo)
+                cod = detectar_codificacion(valores)
+                if cod is not None:
+                    self.relativas[clave_o] = cod
+                    self._observando = None
+                    return [("es_relativa", self.asignaciones.get(clave_o, ""), cod)]
+                return []  # mientras se observa, ese control no mueve nada (evita un salto)
 
         id_control = self.asignaciones.get(m.clave)
         if id_control is None:
             return []
         tipo = self.tipos.get(id_control)
+        cod = self.relativas.get(m.clave)
+        if cod is not None and m.tipo == "cc":
+            crudo7 = m.crudo >> 7 if m.alta_resolucion else m.crudo
+            delta = _delta_relativo(crudo7, cod)
+            if not delta:
+                return []
+            if tipo == "relativo":
+                return [("relativo", id_control, delta)]
+            if tipo == "continuo":
+                return [("incremento", id_control, delta * PASO_INCREMENTO)]
 
         if tipo == "boton":
             if m.tipo == "nota":
@@ -319,6 +394,7 @@ class Mapa:
         return {
             "version": 1,
             "asignaciones": {clave_a_texto(c): i for c, i in self.asignaciones.items()},
+            "relativas": {clave_a_texto(c): cod for c, cod in self.relativas.items() if c in self.asignaciones},
         }
 
     @classmethod
@@ -328,12 +404,24 @@ class Mapa:
         asignaciones = (d or {}).get("asignaciones") if isinstance(d, dict) else None
         if not isinstance(asignaciones, dict):
             return mapa
+        relativas = d.get("relativas") if isinstance(d.get("relativas"), dict) else {}
         for texto, id_control in asignaciones.items():
             clave = texto_a_clave(texto)
             if clave is None or id_control not in mapa.tipos:
                 continue
-            mapa.asignar(clave, id_control)
+            mapa.asignar(clave, id_control, relativas.get(texto))
         return mapa
+
+    def resumen(self, nombres=None) -> list[tuple[str, str]]:
+        """[(control de la página, control del aparato)] ordenado, para enseñar el mapa en pantalla."""
+        salida = []
+        for clave, id_control in self.asignaciones.items():
+            texto = self.texto_de(id_control)
+            if clave in self.relativas:
+                texto += " · sin fin"
+            salida.append(((nombres or {}).get(id_control, id_control) if not callable(nombres)
+                           else nombres(id_control), texto))
+        return sorted(salida)
 
 
 # ---------------------------------------------------------------------------
@@ -356,14 +444,20 @@ class GuardaMapas:
     def __init__(self, almacen) -> None:
         self.almacen = almacen
 
-    def _todo(self) -> dict:
+    def _crudo(self) -> dict:
         try:
             datos = self.almacen.estado(self.CLAVE, {})
         except Exception:
             datos = {}
-        if not isinstance(datos, dict):
-            return {}
-        dispositivos = datos.get("dispositivos")
+        return dict(datos) if isinstance(datos, dict) else {}
+
+    def _escribir(self, parte: str, valor: dict) -> None:
+        datos = self._crudo()          # se conserva lo demás (perfiles con nombre, dispositivos)
+        datos[parte] = valor
+        self.almacen.guardar_estado(self.CLAVE, datos)
+
+    def _todo(self) -> dict:
+        dispositivos = self._crudo().get("dispositivos")
         return dict(dispositivos) if isinstance(dispositivos, dict) else {}
 
     def nombres(self) -> list[str]:
@@ -382,13 +476,84 @@ class GuardaMapas:
         dispositivos[nombre] = mapa.a_dict()  # al final = el más reciente
         while len(dispositivos) > self.MAXIMO:
             dispositivos.pop(next(iter(dispositivos)))
-        self.almacen.guardar_estado(self.CLAVE, {"dispositivos": dispositivos})
+        self._escribir("dispositivos", dispositivos)
 
     def olvidar(self, nombre_dispositivo: str) -> None:
         """Borra el mapa guardado de ese controlador."""
         dispositivos = self._todo()
         if dispositivos.pop(str(nombre_dispositivo), None) is not None:
-            self.almacen.guardar_estado(self.CLAVE, {"dispositivos": dispositivos})
+            self._escribir("dispositivos", dispositivos)
+
+
+class Perfiles(GuardaMapas):
+    """Perfiles con nombre («Mi mesa de casa», «Teclado del estudio»): se cargan en cualquier controlador, se
+    exportan a un archivo para llevarlos a otra PC y se importan de vuelta.
+
+    Viven junto a los mapas por controlador (estado «platos_midi», parte «perfiles»)."""
+
+    MAXIMO_PERFILES = 50
+    FORMATO = "caudal-platos-midi"
+
+    def _perfiles(self) -> dict:
+        p = self._crudo().get("perfiles")
+        return dict(p) if isinstance(p, dict) else {}
+
+    def nombres_perfiles(self) -> list[str]:
+        return sorted(self._perfiles(), key=str.lower)
+
+    def guardar_perfil(self, nombre: str, mapa: Mapa) -> str:
+        nombre = " ".join(str(nombre or "").split())[:60]
+        if not nombre:
+            raise ValueError("Ponle un nombre al perfil.")
+        perfiles = self._perfiles()
+        perfiles.pop(nombre, None)
+        perfiles[nombre] = mapa.a_dict()
+        while len(perfiles) > self.MAXIMO_PERFILES:
+            perfiles.pop(next(iter(perfiles)))
+        self._escribir("perfiles", perfiles)
+        return nombre
+
+    def cargar_perfil(self, nombre: str, tipos: dict) -> Mapa:
+        return Mapa.desde_dict(self._perfiles().get(str(nombre)), tipos)
+
+    def borrar_perfil(self, nombre: str) -> None:
+        perfiles = self._perfiles()
+        if perfiles.pop(str(nombre), None) is not None:
+            self._escribir("perfiles", perfiles)
+
+    def renombrar_perfil(self, viejo: str, nuevo: str) -> str:
+        perfiles = self._perfiles()
+        if viejo not in perfiles:
+            raise ValueError("Ese perfil ya no existe.")
+        nuevo = " ".join(str(nuevo or "").split())[:60]
+        if not nuevo:
+            raise ValueError("Ponle un nombre al perfil.")
+        datos = perfiles.pop(viejo)
+        perfiles[nuevo] = datos
+        self._escribir("perfiles", perfiles)
+        return nuevo
+
+    @classmethod
+    def exportar(cls, nombre: str, mapa: Mapa, ruta: str) -> None:
+        import json
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump({"formato": cls.FORMATO, "version": 1, "nombre": nombre, "mapa": mapa.a_dict()}, f,
+                      ensure_ascii=False, indent=2)
+
+    @classmethod
+    def importar(cls, ruta: str, tipos: dict) -> tuple[str, Mapa]:
+        import json
+        import os
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError) as e:
+            raise ValueError("No se pudo leer ese archivo.") from e
+        if not isinstance(datos, dict) or datos.get("formato") != cls.FORMATO:
+            raise ValueError("Ese archivo no es un perfil de controlador de Caudal.")
+        mapa = Mapa.desde_dict(datos.get("mapa"), tipos)
+        nombre = str(datos.get("nombre") or os.path.splitext(os.path.basename(ruta))[0])
+        return nombre, mapa
 
 
 # ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ import 'bloqueo_youtube.dart';
 import 'motor_local.dart';
 import 'plataforma.dart';
 import 'red.dart';
+import 'duracion_segura.dart';
 
 /// Una descarga vista desde el teléfono.
 ///
@@ -829,7 +830,7 @@ class GestorDescargas extends ChangeNotifier {
       archivo: archivo,
       esAudio: d.esAudio,
       tamano: tamano,
-      duracion: (meta['duracion'] as num?)?.toInt() ?? d.duracion,
+      duracion: (segundosDe(meta['duracion']) > 0 ? segundosDe(meta['duracion']) : null) ?? d.duracion,
       calidad: d.esAudio ? d.formatoAudio.toUpperCase() : d.calidad,
       caratula: '${meta['miniatura'] ?? d.miniatura}',
       datos: meta.isEmpty ? null : Coleccion.paraNube(meta),

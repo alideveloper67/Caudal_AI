@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../nucleo/ajustes.dart';
 import '../../nucleo/palabras_aprendidas.dart';
+import '../../nucleo/traducciones_guardadas.dart';
 import '../../nucleo/traductor.dart';
 import '../servicios.dart';
 import '../tema.dart';
@@ -18,6 +19,34 @@ const ajOriginal = 'letra_ver_original';
 const ajPronunciacion = 'letra_pronunciacion';
 const ajTraduccion = 'traducir_letra';
 const ajAprender = 'letra_aprender';
+
+/// A qué idioma se traduce la letra: '' = el del teléfono.
+const ajTraducirA = 'letra_traducir_a';
+
+/// Los idiomas que se pueden elegir para la traducción (el primero, '' = el del teléfono).
+const idiomasTraduccion = <(String, String)>[
+  ('', 'El de tu teléfono'),
+  ('es', 'Español'), ('en', 'Inglés'), ('pt', 'Portugués'), ('fr', 'Francés'), ('it', 'Italiano'),
+  ('de', 'Alemán'), ('ja', 'Japonés'), ('ko', 'Coreano'), ('zh-CN', 'Chino'), ('ru', 'Ruso'),
+];
+
+/// El idioma al que se traduce la letra ahora mismo («es», «en»…): el elegido o el del teléfono.
+String destinoTraduccion(Ajustes? a) {
+  String elegido = '';
+  try {
+    elegido = a?.texto(ajTraducirA).trim() ?? '';
+  } catch (_) {}
+  return elegido.isNotEmpty ? elegido : Traductor.destinoActual();
+}
+
+/// «Español», «Inglés»… del idioma al que se traduce.
+String nombreDestinoTraduccion(Ajustes? a) {
+  final d = destinoTraduccion(a);
+  for (final (c, n) in idiomasTraduccion) {
+    if (c.isNotEmpty && c == d) return n;
+  }
+  return nombreIdioma(d);
+}
 
 /// (original, pronunciación, traducción) que se quieren ver. Si se apagan las tres, el original.
 ({bool original, bool pronunciacion, bool traduccion}) capasLetra(Ajustes a) {
@@ -195,6 +224,10 @@ class HojaIdiomasLetra extends StatelessWidget {
                 chip('Pronunciación', ajPronunciacion, c.pronunciacion, Icons.record_voice_over_rounded),
                 chip('Traducción', ajTraduccion, c.traduccion, Icons.translate_rounded),
               ]),
+              if (c.traduccion) ...[
+                const SizedBox(height: 10),
+                ElegirIdiomaTraduccion(ajustes: a),
+              ],
               const SizedBox(height: 12),
               Divider(color: C.borde, height: 20),
               SwitchListTile.adaptive(
@@ -220,6 +253,109 @@ class HojaIdiomasLetra extends StatelessWidget {
               ),
             ]),
           ),
+        );
+      },
+    );
+  }
+}
+
+/// «Traducir al: Español ▾»: el idioma de la traducción (por defecto, el del teléfono).
+class ElegirIdiomaTraduccion extends StatelessWidget {
+  const ElegirIdiomaTraduccion({super.key, required this.ajustes});
+  final Ajustes ajustes;
+
+  @override
+  Widget build(BuildContext context) {
+    final elegido = ajustes.texto(ajTraducirA);
+    final valor = idiomasTraduccion.any((x) => x.$1 == elegido) ? elegido : '';
+    return Row(children: [
+      const Icon(Icons.language_rounded, size: 20, color: C.texto2),
+      const SizedBox(width: 10),
+      const Text('Traducir al', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(width: 12),
+      Expanded(
+        child: DropdownButton<String>(
+          value: valor,
+          isExpanded: true,
+          underline: const SizedBox.shrink(),
+          borderRadius: BorderRadius.circular(14),
+          dropdownColor: C.superficie2,
+          items: [
+            for (final (c, n) in idiomasTraduccion)
+              DropdownMenuItem(
+                value: c,
+                child: Text(c.isEmpty ? '$n (${nombreIdioma(Traductor.destinoActual())})' : n,
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+          ],
+          onChanged: (v) => ajustes.poner(ajTraducirA, v ?? ''),
+        ),
+      ),
+    ]);
+  }
+}
+
+/// Ajustes › Letra: la traducción de la letra (encendida o no, a qué idioma y las guardadas para verlas sin
+/// conexión). La misma traducción sale en la letra, en el karaoke y en las historias.
+class TarjetaTraduccionLetra extends StatelessWidget {
+  const TarjetaTraduccionLetra({super.key, this.guardadas});
+
+  /// Para pruebas: otro almacén.
+  final TraduccionesGuardadas? guardadas;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = Caudal.leer(context).ajustes;
+    final g = guardadas ?? TraduccionesGuardadas.i;
+    g.cargar();
+    return ListenableBuilder(
+      listenable: Listenable.merge([a, g]),
+      builder: (context, _) {
+        final on = a.sino(ajTraduccion);
+        final n = g.cuantas;
+        return Container(
+          padding: const EdgeInsets.fromLTRB(16, 6, 12, 10),
+          decoration: BoxDecoration(color: C.superficie2, borderRadius: BorderRadius.circular(18)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              value: on,
+              onChanged: (si) => ponerCapa(a, ajTraduccion, si),
+              secondary: const Icon(Icons.translate_rounded),
+              title: const Text('Traducir la letra', style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text(
+                  on
+                      ? 'Debajo de cada verso, en ${nombreDestinoTraduccion(a).toLowerCase()}. También en el karaoke y '
+                          'en las historias.'
+                      : 'Apagada. Enciéndela para ver qué dice cada verso.',
+                  style: const TextStyle(color: C.texto2, fontSize: 13)),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              child: !on
+                  ? const SizedBox(width: double.infinity)
+                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      ElegirIdiomaTraduccion(ajustes: a),
+                      const SizedBox(height: 4),
+                      Row(children: [
+                        const Icon(Icons.offline_pin_rounded, size: 20, color: C.texto2),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                              n == 0
+                                  ? 'Lo que traduzcas se guarda para verlo sin conexión.'
+                                  : '$n ${n == 1 ? 'letra traducida guardada' : 'letras traducidas guardadas'} '
+                                      'para verlas sin conexión.',
+                              style: const TextStyle(color: C.texto2, fontSize: 13)),
+                        ),
+                        if (n > 0)
+                          TextButton(onPressed: g.borrarTodo, child: const Text('Borrar')),
+                      ]),
+                    ]),
+            ),
+          ]),
         );
       },
     );

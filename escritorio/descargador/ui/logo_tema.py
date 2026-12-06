@@ -32,6 +32,11 @@ def _canal(v):
     return max(0, min(255, round(v * 255)))
 
 
+def _luz(r, g, b):
+    """Luminancia relativa (sRGB sin linealizar: basta para comparar lo oscuro)."""
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
 def recolorear(img, acento):
     """Devuelve una copia de `img` (QImage) con lo azul llevado al tono de `acento` (#RRGGBB).
     Lo casi sin color (saturación < 0.18: la nota y los brillos) queda igual."""
@@ -54,11 +59,14 @@ def recolorear(img, acento):
                     nuevo = rgb
                 else:
                     ch *= 360.0
-                    rel = max(0.0, min(1.15, cv / 0.92))
-                    r, g, b = colorsys.hsv_to_rgb(
-                        ((mh + (ch - 215.0) * 0.35 + 360.0) % 360.0) / 360.0,
-                        max(0.0, min(1.0, ms * (0.75 + 0.3 * cs))),
-                        max(0.0, min(1.0, mv * rel)))
+                    # el tono pasa al del acento conservando la LUMINANCIA de cada píxel (un azul
+                    # marino a V 0.6 se ve oscuro; un rosa a V 0.6 se ve claro)
+                    tono = ((mh + (ch - 224.0) * 0.35 + 360.0) % 360.0) / 360.0
+                    sat = max(0.0, min(1.0, ms * (0.75 + 0.3 * cs)))
+                    pleno = colorsys.hsv_to_rgb(tono, sat, 1.0)
+                    antes = _luz(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255)
+                    valor = max(antes * 1.25 / max(0.05, _luz(*pleno)), cv * 0.35)
+                    r, g, b = colorsys.hsv_to_rgb(tono, sat, max(0.0, min(1.0, valor)))
                     # mezcla según cuánto color tenía (los bordes suaves con la nota no hacen escalón)
                     peso = max(0.0, min(1.0, (cs - 0.18) / 0.25))
                     nuevo = tuple(round(o + (_canal(n) - o) * peso) for o, n in zip(rgb, (r, g, b)))

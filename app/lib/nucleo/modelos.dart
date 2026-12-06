@@ -1,6 +1,8 @@
 /// Modelos de datos de Caudal.
 library;
 
+import 'duracion_segura.dart';
+
 /// Un fallo que se le puede contar al usuario tal cual, con sus palabras.
 class ErrorCaudal implements Exception {
   ErrorCaudal(this.mensaje, {this.esDeConexion = false});
@@ -95,7 +97,7 @@ class Ficha {
       titulo: '${j['titulo'] ?? ''}',
       autor: '${j['autor'] ?? ''}',
       miniatura: '${j['miniatura'] ?? ''}',
-      duracion: (j['duracion'] as num?)?.toInt() ?? 0,
+      duracion: segundosDe(j['duracion']),
       duracionTexto: '${j['duracion_texto'] ?? ''}',
       plataforma: '${j['plataforma'] ?? ''}',
       tieneVideo: j['tiene_video'] != false,
@@ -204,7 +206,7 @@ class Pista {
         autor: '${f['autor'] ?? ''}',
         archivo: '${f['archivo'] ?? ''}',
         miniatura: '${f['miniatura'] ?? ''}',
-        duracion: (f['duracion'] as num?)?.toInt() ?? 0,
+        duracion: segundosDe(f['duracion']),
         tamano: (f['tamano'] as num?)?.toInt() ?? 0,
         origen: '${f['origen'] ?? ''}',
         esAudio: ((f['es_audio'] as num?)?.toInt() ?? 0) == 1,
@@ -235,7 +237,7 @@ class CancionLista {
   factory CancionLista.desdeJson(Map<String, dynamic> j) => CancionLista(
         titulo: '${j['titulo'] ?? ''}',
         artista: '${j['artista'] ?? ''}',
-        duracion: (j['duracion'] as num?)?.toInt() ?? 0,
+        duracion: segundosDe(j['duracion']),
         url: '${j['url'] ?? ''}',
         busqueda: '${j['busqueda'] ?? ''}',
         miniatura: '${j['miniatura'] ?? ''}',

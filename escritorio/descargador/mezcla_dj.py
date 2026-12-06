@@ -82,8 +82,21 @@ def normalizar_paso(paso, duracion=0):
     if tipo not in _TIPOS_VALIDOS:
         tipo = "graves" if paso.get("graves", True) else "fundido"
     curva = paso.get("curva") if paso.get("curva") in _CURVAS_VALIDAS else "suave"
-    return {"entra": entra, "dur": dur, "graves": tipo == "graves", "tipo": tipo,
-            "curva": curva, "tempo": bool(paso.get("tempo", False))}
+    salida = {"entra": entra, "dur": dur, "graves": tipo == "graves", "tipo": tipo,
+              "curva": curva, "tempo": bool(paso.get("tempo", False))}
+    # lo que trae una plantilla (set_dj.PLANTILLAS) o un cambio grabado: solo si viene, así los pasos de
+    # siempre siguen siendo iguales
+    try:
+        compases = int(paso.get("compases") or 0)
+    except (TypeError, ValueError):
+        compases = 0
+    if compases > 0:
+        salida["compases"] = max(1, min(32, compases))
+    if paso.get("eco_largo") and tipo == "eco":
+        salida["eco_largo"] = True
+    if isinstance(paso.get("plantilla"), str) and paso.get("plantilla"):
+        salida["plantilla"] = paso["plantilla"][:24]
+    return salida
 
 
 def configuracion_paso(paso, mezcla_dj, segundos, graves, crossfade, duracion=0):
@@ -269,6 +282,8 @@ def partes_transicion(tipo, avance):
         return sal, ent
     if tipo == "eco":
         return (() if avance < 0.15 else ("aecho=0.8:0.7:380|760:0.45|0.3",)), ()
+    if tipo == "eco_largo":         # la plantilla «Eco largo»: tres repeticiones que caen despacio
+        return (() if avance < 0.1 else ("aecho=0.8:0.8:500|1000|1500:0.55|0.4|0.28",)), ()
     return (), ()
 
 
@@ -459,12 +474,29 @@ def costo_arco(energia, objetivo):
     return 2.5 * min(4.0, x * x)
 
 
-def _matrices(ans):
+PENAL_MISMO_ARTISTA = 3.0   # dos seguidas del mismo artista (solo si se dan los artistas)
+
+
+def _matrices(ans, ancla=None, artistas=None, arco=True):
+    """Costos de unión (T) y de posición (A). `ancla`: el análisis de la que suena antes del set (la
+    primera canción paga su unión con ella). `artistas`: quién canta cada una (seguidas, penalizan).
+    `arco`: sin él no hay forma de energía (la cola: solo cuentan las uniones)."""
     n = len(ans)
     T = [[0.0 if i == j else costo_union(ans[i], ans[j]) for j in range(n)] for i in range(n)]
+    if artistas:
+        for i in range(n):
+            for j in range(n):
+                if i != j and artistas[i] and artistas[i] == artistas[j]:
+                    T[i][j] += PENAL_MISMO_ARTISTA
     ener = [_energia(a) for a in ans]
-    obj = arco_de_energia(ener)
-    A = [[costo_arco(ener[j], obj[p]) for p in range(n)] for j in range(n)]
+    if arco:
+        obj = arco_de_energia(ener)
+        A = [[costo_arco(ener[j], obj[p]) for p in range(n)] for j in range(n)]
+    else:
+        A = [[0.0] * n for _j in range(n)]
+    if ancla is not None and _bpm(ancla) > 0:
+        for j in range(n):
+            A[j][0] += costo_union(ancla, ans[j])
     return T, A
 
 
@@ -573,25 +605,38 @@ def _pulir(orden, T, A):
     return orden
 
 
-def orden_optimo(ans):
-    """Índices de `ans` (análisis con tempo) en el orden del set."""
-    if len(ans) < 2:
+def orden_optimo(ans, ancla=None, artistas=None, arco=True):
+    """Índices de `ans` (análisis con tempo) en el orden del set (ver `_matrices`)."""
+    if len(ans) < 2 and ancla is None:
         return list(range(len(ans)))
-    T, A = _matrices(ans)
+    if not ans:
+        return []
+    T, A = _matrices(ans, ancla, artistas, arco)
     return _pulir(_haz(T, A), T, A)
 
 
-def ordenar_set(pistas, analisis):
+def _artista(p):
+    for a in (p or {}).get("artistas") or []:
+        n = str(a.get("id") or a.get("nombre") or "").strip().lower()
+        if n:
+            return n
+    return str((p or {}).get("artista") or "").strip().lower()
+
+
+def ordenar_set(pistas, analisis, ancla=None, arco=True, separar_artistas=False):
     """Reordena el set como un DJ: uniones suaves en tempo, tonalidad compatible
     (Camelot) y energía con forma (calentamiento, subida, pico y bajada). Las que no
-    tienen análisis van al final, en su orden. `analisis` = {clave: dict}."""
+    tienen análisis van al final, en su orden. `analisis` = {clave: dict}.
+    `ancla`: análisis de lo que suena justo antes (la cola); `separar_artistas`: evita el mismo
+    artista seguido."""
     def an(p):
         return analisis.get(_clave_de(p)) or {}
     con = [p for p in pistas if _bpm(an(p)) > 0]
     sin = [p for p in pistas if _bpm(an(p)) <= 0]
-    if len(con) < 2:
+    if len(con) < 2 and not (con and ancla is not None and _bpm(ancla) > 0):
         return list(pistas)
-    return [con[i] for i in orden_optimo([an(p) for p in con])] + sin
+    artistas = [_artista(p) for p in con] if separar_artistas else None
+    return [con[i] for i in orden_optimo([an(p) for p in con], ancla, artistas, arco)] + sin
 
 
 # ================================================================ compás

@@ -721,6 +721,8 @@ class PaginaAjustes(Pagina):
         self.vista_letra = VistaPreviaLetra(self.ctx, None, 110, "Así se ve tu letra")
         s.v.addWidget(self.vista_letra)
         s.v.addSpacing(8)
+        from ..letra_idiomas import filas_traduccion
+        self.traducir_letra, self.traducir_al = filas_traduccion(s, self.ctx)
         tipografia_letra.suscribir(self)
         estilo_letra.suscribir(self)
         self._pintar_diseno_letra()

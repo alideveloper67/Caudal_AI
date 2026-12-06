@@ -11,6 +11,7 @@ import '../paginas/cola_hoja.dart';
 import '../plataforma.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import '../../nucleo/duracion_segura.dart';
 
 /// Qué se pone delante en lo que sigue. Nada se quita: lo demás queda detrás.
 enum OrdenCola { todo, nuevas, conocidas, artista }
@@ -179,7 +180,7 @@ class FilaCola extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Caudal.leer(context);
-    final dur = (pista['duracion'] as num?)?.toInt() ?? 0;
+    final dur = segundosDe(pista['duracion']);
     final detalle = [
       '${pista['artista'] ?? ''}'.trim(),
       if (dur > 0) formatoSegundos(dur),

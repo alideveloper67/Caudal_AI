@@ -5,7 +5,13 @@ Cada plato: onda por bandas que corre, pulsos y frases, tempo y tonalidad, CUE d
 bucles a ritmo (con roll), tono ±8/16 % con tono fijo, SYNC, empuje, efectos (eco a ritmo, reverberación,
 compuerta, barrido de filtro y flanger) en modo mantener o fijo, con su perilla de mezcla. La mesa: ecualizador
 de 3 bandas con corte, filtro de una perilla, faders con vúmetro, crossfader con 3 curvas y máster.
-También: grabar el set (y guardarlo en MP3 con capítulos, o compartirlo en la Comunidad) y controlador MIDI.
+También: grabar el set (y guardarlo en MP3 con capítulos, o compartirlo en la Comunidad) y controlador MIDI
+(con perfiles y perillas sin fin).
+
+Lo nuevo de diciembre: eco de salida y giro hacia atrás a ritmo, scratch arrastrando la onda (o con la rueda del
+controlador), VOZ y MÚSICA por plato (acapella e instrumental: rápido al momento, o de calidad con «Separar»),
+sampler de 8 sonidos hechos por síntesis (o tuyos), pantalla de cabina para la tele, pads compartidos con el
+teléfono («puntos_dj») y el botón «¿Qué sigue?».
 
 El sonido lo hace `platos_motor` (un libmpv por plato). Mientras esta página está abierta, el reproductor
 principal se pausa y al salir sigue donde estaba.
@@ -46,18 +52,25 @@ ATAJOS = {
     Qt.Key_J: ("B", "eco"), Qt.Key_I: ("B", "mitad"), Qt.Key_U: ("B", "doble"),
     Qt.Key_G: (None, "cruce_a"), Qt.Key_H: (None, "cruce_b"), Qt.Key_Space: (None, "grabar"),
     Qt.Key_F1: (None, "ayuda"), Qt.Key_Question: (None, "ayuda"),
+    Qt.Key_F: ("A", "ecosalida"), Qt.Key_V: ("A", "giro"),
+    Qt.Key_Period: ("B", "ecosalida"), Qt.Key_Minus: ("B", "giro"),
+    Qt.Key_T: (None, "cabina"), Qt.Key_Y: (None, "que_sigue"),
+    **{getattr(Qt, f"Key_F{5 + i}"): (None, f"sampler{i + 1}") for i in range(8)},
 }
 TEXTO_ATAJOS = (
     ("Plato A", (("Z", "CUE (mantener = escuchar)"), ("X", "Reproducir / pausa"), ("C", "SYNC"),
-                 ("1 2 3 4", "Hot cues (Mayús = borrar)"), ("Q / W", "Empujar más lento / más rápido"),
-                 ("A", "Bucle"), ("S", "Roll (mantener)"), ("D", "Eco"), ("E / R", "Bucle a la mitad / doble"))),
+                 ("1 2 3 4", "Pads (Mayús = borrar)"), ("Q / W", "Empujar más lento / más rápido"),
+                 ("A", "Bucle"), ("S", "Roll (mantener)"), ("D", "Eco"), ("E / R", "Bucle a la mitad / doble"),
+                 ("F / V", "Eco de salida / giro hacia atrás"))),
     ("Plato B", ((",", "CUE (mantener = escuchar)"), ("M", "Reproducir / pausa"), ("N", "SYNC"),
-                 ("7 8 9 0", "Hot cues (Mayús = borrar)"), ("O / P", "Empujar más lento / más rápido"),
-                 ("L", "Bucle"), ("K", "Roll (mantener)"), ("J", "Eco"), ("I / U", "Bucle a la mitad / doble"))),
+                 ("7 8 9 0", "Pads (Mayús = borrar)"), ("O / P", "Empujar más lento / más rápido"),
+                 ("L", "Bucle"), ("K", "Roll (mantener)"), ("J", "Eco"), ("I / U", "Bucle a la mitad / doble"),
+                 (". / -", "Eco de salida / giro hacia atrás"))),
     ("Mesa", (("G / H", "Crossfader hacia A / hacia B"), ("Espacio", "Grabar el set / parar"),
+              ("F5 … F12", "Sampler (los 8 sonidos)"), ("T / Y", "Cabina / ¿Qué sigue?"),
               ("F1 o ?", "Esta ayuda"), ("Rueda", "Sobre perillas y faders: mover (Mayús = fino)"),
-              ("Doble clic", "Perilla o fader a su valor inicial"),
-              ("Rueda en la onda", "Empujar la canción (jog) · Ctrl + rueda: zoom"))),
+              ("Arrastrar la onda", "Scratch (también hacia atrás)"),
+              ("Rueda en la onda", "Empujar la canción · Ctrl + rueda: zoom"))),
 )
 
 
@@ -271,7 +284,8 @@ class PanelPlato(QFrame):
         tit.addWidget(self.et_titulo)
         tit.addWidget(self.et_artista)
         cab.addLayout(tit, 1)
-        self.bt_cargar = _boton("Cargar", f"Elegir la canción del plato {n}", nombre=pad, alto=28)
+        self.bt_cargar = _boton("Cargar", f"Elegir la canción del plato {n}", nombre=pad, alto=28,
+                                id_midi=f"{n}.cargar")
         self.bt_cargar.setIcon(iconos.icono("abrir", 14, C["texto2"]))
         self.bt_cargar.clicked.connect(lambda: pagina.elegir_para(n))
         cab.addWidget(self.bt_cargar)
@@ -320,8 +334,8 @@ class PanelPlato(QFrame):
         hc.setSpacing(5)
         self.bt_hot = []
         for i in range(8):
-            b = _boton(str(i + 1), f"Hot cue {i + 1}: pulsa para marcar o saltar; Mayús o clic derecho para "
-                       "borrar", nombre="hot", alto=26, id_midi=f"{n}.hot{i + 1}")
+            b = _boton(str(i + 1), f"Pad {i + 1}: pulsa para marcar o saltar; Mayús o clic derecho para "
+                       "borrar. Se comparten con el teléfono", nombre="hot", alto=26, id_midi=f"{n}.hot{i + 1}")
             b.clicked.connect(lambda _=False, i=i: pagina.hot(n, i))
             b.setContextMenuPolicy(Qt.CustomContextMenu)
             b.customContextMenuRequested.connect(lambda _p, i=i: plato.hot_cue(i, borrar=True))
@@ -333,7 +347,7 @@ class PanelPlato(QFrame):
         cuerpo.addWidget(self._titulo("BUCLE A RITMO"))
         bl = QHBoxLayout()
         bl.setSpacing(4)
-        self.bt_mitad = _boton("½", "Bucle a la mitad", nombre=pad, alto=26)
+        self.bt_mitad = _boton("½", "Bucle a la mitad", nombre=pad, alto=26, id_midi=f"{n}.mitad")
         self.bt_mitad.clicked.connect(plato.bucle_mitad)
         bl.addWidget(self.bt_mitad, 1)
         self.grupo_tam = QButtonGroup(self)
@@ -345,7 +359,7 @@ class PanelPlato(QFrame):
             self.grupo_tam.addButton(b)
             self.bt_tam[t] = b
             bl.addWidget(b, 1)
-        self.bt_doble = _boton("×2", "Bucle al doble", nombre=pad, alto=26)
+        self.bt_doble = _boton("×2", "Bucle al doble", nombre=pad, alto=26, id_midi=f"{n}.doble")
         self.bt_doble.clicked.connect(plato.bucle_doble)
         bl.addWidget(self.bt_doble, 1)
         cuerpo.addLayout(bl)
@@ -413,6 +427,32 @@ class PanelPlato(QFrame):
         mez.addWidget(self.k_mezcla)
         fx.addLayout(mez, 1, 2)
         cuerpo.addLayout(fx)
+
+        # voz y música (acapella / instrumental) y los efectos de salida
+        ex = QHBoxLayout()
+        ex.setSpacing(4)
+        self.bt_voz = _boton("VOZ", f"Voz del plato {n}: apágala para dejar la canción instrumental",
+                             conmutable=True, nombre=pad, alto=26, id_midi=f"{n}.voz")
+        self.bt_musica = _boton("MÚSICA", f"Música del plato {n}: apágala para dejar solo la voz (acapella)",
+                                conmutable=True, nombre=pad, alto=26, id_midi=f"{n}.musica")
+        self.bt_voz.clicked.connect(lambda si: plato.voz_musica(voz=si))
+        self.bt_musica.clicked.connect(lambda si: plato.voz_musica(musica=si))
+        self.bt_separar = _boton("Separar", "Separar la voz con calidad (tarda un poco; la primera vez baja el "
+                                 "separador). Sin separar, VOZ y MÚSICA son aproximados", nombre=pad, alto=26)
+        self.bt_separar.clicked.connect(lambda: pagina.separar(n))
+        self.bt_ecosalida = _boton("Eco salida", "Eco de salida: en el próximo pulso la canción se va en eco y el "
+                                   "plato se para", conmutable=True, nombre=pad, alto=26, id_midi=f"{n}.ecosalida")
+        self.bt_ecosalida.clicked.connect(lambda: (plato.eco_salida(), self.refrescar()))
+        self.bt_giro = _boton("Giro ⟲", "Giro hacia atrás (backspin): en el próximo pulso la canción gira hacia "
+                              "atrás hasta pararse", conmutable=True, nombre=pad, alto=26, id_midi=f"{n}.giro")
+        self.bt_giro.clicked.connect(lambda: (plato.giro_atras(), self.refrescar()))
+        ex.addWidget(self.bt_voz, 1)
+        ex.addWidget(self.bt_musica, 1)
+        ex.addWidget(self.bt_separar, 1)
+        ex.addSpacing(6)
+        ex.addWidget(self.bt_ecosalida, 1)
+        ex.addWidget(self.bt_giro, 1)
+        cuerpo.addLayout(ex)
         cuerpo.addStretch(1)
 
         # tono (al lado de fuera)
@@ -515,9 +555,35 @@ class PanelPlato(QFrame):
             if not b.isDown():
                 b.setChecked(p.efecto_activo(clave))
         self.k_mezcla.poner(st.mezcla_fx)
+        self.bt_voz.setChecked(st.voz)
+        self.bt_musica.setChecked(st.musica)
+        self.bt_ecosalida.setChecked(p.eco_saliendo)
+        self.bt_giro.setChecked(p.girando)
+        tarea = self.pagina.separando.get(p.nombre)
+        if tarea is not None:
+            self.bt_separar.setText(f"{int(tarea * 100)} %")
+            self.bt_separar.setToolTip("Separando la voz de la música…")
+        elif p.separada:
+            self.bt_separar.setText("Separada ✓")
+            self.bt_separar.setToolTip("Voz y música separadas con calidad: VOZ y MÚSICA suenan limpias")
+        elif p.stems_pendiente:
+            self.bt_separar.setText("Al parar")
+            self.bt_separar.setToolTip("Ya está separada: se usa en cuanto pares el plato (cambiar el archivo "
+                                       "con la canción sonando dejaría un hueco)")
+        else:
+            self.bt_separar.setText("Separar")
+            self.bt_separar.setToolTip("Separar la voz con calidad (tarda un poco; la primera vez baja el "
+                                       "separador). Sin separar, VOZ y MÚSICA son aproximados")
+        aproximado = cargado and not p.separada
+        self.bt_voz.setToolTip(f"Voz del plato {p.nombre}: apágala para dejar la canción instrumental" +
+                               (" (aproximado: separa con «Separar» para que salga limpia)" if aproximado else ""))
+        self.bt_musica.setToolTip(f"Música del plato {p.nombre}: apágala para dejar solo la voz (acapella)" +
+                                  (" (aproximado: separa con «Separar» para que salga limpia)" if aproximado else ""))
         for w in (self.bt_cue, self.bt_play, self.bt_sync, self.bt_bucle, self.bt_roll, self.bt_mitad,
-                  self.bt_doble, self.bt_atras4, self.bt_adelante4, *self.bt_hot, *self.bt_fx.values()):
+                  self.bt_doble, self.bt_atras4, self.bt_adelante4, *self.bt_hot, *self.bt_fx.values(),
+                  self.bt_voz, self.bt_musica, self.bt_ecosalida, self.bt_giro):
             w.setEnabled(cargado)
+        self.bt_separar.setEnabled(cargado and not p.separada and tarea is None and not p.stems_pendiente)
 
     def tiempo(self):
         p = self.plato
@@ -672,6 +738,78 @@ class PanelMesa(QFrame):
                 vu.poner(-120.0, -120.0)
 
 
+# ================================================================ sampler
+
+class PanelSampler(QFrame):
+    """Los 8 sonidos del sampler (de fábrica, hechos por síntesis, o archivos tuyos). Clic: suena. Clic derecho:
+    cambiar el sonido."""
+
+    def __init__(self, pagina):
+        super().__init__()
+        from ... import platos_sampler as PS
+        self.pagina = pagina
+        self.huecos = PS.Huecos(pagina.col)
+        self.setObjectName("tarjetaPlatos")
+        self.setAccessibleName("Sampler")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(12, 8, 12, 8)
+        h.setSpacing(6)
+        et = QLabel("SAMPLER")
+        et.setObjectName("pequeno")
+        h.addWidget(et)
+        self.pads = []
+        for i in range(PS.HUECOS):
+            b = _boton(self.huecos.nombre(i), "", nombre="pad", alto=30, id_midi=f"sampler{i + 1}")
+            b.setMinimumWidth(78)
+            b.clicked.connect(lambda _=False, i=i: pagina.sampler(i))
+            b.setContextMenuPolicy(Qt.CustomContextMenu)
+            b.customContextMenuRequested.connect(lambda _p, i=i: self.menu(i))
+            h.addWidget(b, 1)
+            self.pads.append(b)
+        self.k_vol = Perilla("Volumen del sampler", "", defecto=0.8, diametro=26, color=C["aviso"],
+                             id_midi="sampler_vol")
+        self.k_vol.setFixedSize(34, 32)
+        self.k_vol.poner(0.8)
+        self.k_vol.cambiado.connect(lambda v: setattr(self, "volumen", v))
+        self.volumen = 0.8
+        h.addWidget(self.k_vol)
+        self.refrescar()
+
+    def refrescar(self):
+        for i, b in enumerate(self.pads):
+            b.setText(self.huecos.nombre(i))
+            b.setToolTip(f"Sampler {i + 1}: «{self.huecos.nombre(i)}» (F{5 + i}). Clic derecho para cambiarlo")
+            b.setAccessibleName(f"Sampler {i + 1}: {self.huecos.nombre(i)}")
+
+    def menu(self, i):
+        from ... import platos_sampler as PS
+        m = QMenu(self)
+        sub = m.addMenu("Sonido de fábrica")
+        for clave, nombre in PS.SONIDOS.items():
+            a = sub.addAction(nombre)
+            a.triggered.connect(lambda _=False, c=clave: (self.huecos.poner_fabrica(i, c), self.refrescar()))
+        m.addAction("Un archivo tuyo…", lambda: self.elegir_archivo(i))
+        m.addSeparator()
+        m.addAction("Volver al de fábrica", lambda: (self.huecos.poner_fabrica(i, PS.DE_FABRICA[i]),
+                                                     self.refrescar()))
+        m.exec(self.pads[i].mapToGlobal(self.pads[i].rect().bottomLeft()))
+
+    def elegir_archivo(self, i):
+        from ... import platos_sampler as PS
+        from ...reproduccion import _ffmpeg_exe
+        ruta, _f = QFileDialog.getOpenFileName(self, f"Sonido para el sampler {i + 1}", os.path.expanduser("~"),
+                                               "Sonido (*.wav *.mp3 *.ogg *.flac *.m4a *.opus *.aac)")
+        if not ruta:
+            return
+        try:
+            nueva = PS.importar_archivo(ruta, i, _ffmpeg_exe())
+        except RuntimeError as e:
+            QMessageBox.warning(self, "Sampler", str(e))
+            return
+        self.huecos.poner_archivo(i, nueva, os.path.splitext(os.path.basename(ruta))[0][:24])
+        self.refrescar()
+
+
 # ================================================================ ayuda
 
 class Ayuda(QWidget):
@@ -701,7 +839,7 @@ class Ayuda(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor(6, 7, 10, 215))
         w = min(self.width() - 40, 900)
-        h = min(self.height() - 40, 390)
+        h = min(self.height() - 40, 430)
         caja = QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
         p.setPen(QPen(QColor(C["borde_claro"]), 1))
         p.setBrush(QColor(C["panel"]))
@@ -732,7 +870,7 @@ class Ayuda(QWidget):
                 p.setPen(QColor(C["texto2"]))
                 p.drawText(QRectF(x + ancho_t + 8, y - 2, col_w - ancho_t - 16, 24),
                            Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap, que)
-                y += 30
+                y += 32
         p.end()
 
 
@@ -770,6 +908,9 @@ class PaginaPlatos(QWidget):
         self.midi = None
         self.mapa = None
         self._aprendiendo = False
+        self.separando = {}              # plato -> fracción mientras se separa su voz
+        self.cabina = None
+        self.elegida_que_sigue = None    # la que eligió «¿Qué sigue?» (la cabina la enseña como «luego»)
         self._construir()
         self.t_cuadro = QTimer(self)
         self.t_cuadro.setInterval(16)
@@ -824,6 +965,22 @@ class PaginaPlatos(QWidget):
         self.bt_midi.setStyleSheet("QPushButton#pad{padding:0 12px;}")
         self.bt_midi.clicked.connect(self._menu_midi)
         cab.addWidget(self.bt_midi)
+        self.bt_sampler = _boton("Sampler", "Mostrar u ocultar los 8 sonidos del sampler (F5 … F12)",
+                                 conmutable=True, nombre="pad", alto=34)
+        self.bt_sampler.setStyleSheet("QPushButton#pad{padding:0 12px;}")
+        self.bt_sampler.toggled.connect(lambda si: self.panel_sampler.setVisible(si))
+        cab.addWidget(self.bt_sampler)
+        self.bt_que_sigue = _boton("¿Qué sigue?", "Elegir la próxima canción que mezcla bien con la que suena (Y)",
+                                   nombre="pad", alto=34, id_midi="que_sigue")
+        self.bt_que_sigue.setStyleSheet("QPushButton#pad{padding:0 12px;}")
+        self.bt_que_sigue.clicked.connect(self.que_sigue)
+        cab.addWidget(self.bt_que_sigue)
+        self.bt_cabina = _boton("Cabina", "Pantalla de cabina a pantalla completa para la tele o el proyector "
+                                "(en el segundo monitor si hay uno) · T", conmutable=True, nombre="pad", alto=34,
+                                id_midi="cabina")
+        self.bt_cabina.setStyleSheet("QPushButton#pad{padding:0 12px;}")
+        self.bt_cabina.clicked.connect(lambda si: self.abrir_cabina(si))
+        cab.addWidget(self.bt_cabina)
         ayuda = _boton("?", "Atajos de teclado (F1)", nombre="pad", alto=34, ancho=34)
         ayuda.clicked.connect(self.mostrar_ayuda)
         cab.addWidget(ayuda)
@@ -845,8 +1002,12 @@ class PaginaPlatos(QWidget):
         for n in ("A", "B"):
             o = OndaGrande(n, self.colores[n])
             o.plato = self.mesa.platos[n]
+            o.id_midi = f"{n}.jog"           # en «asignar controles», pinchar la onda elige la rueda del plato
             o.soltar.connect(lambda md, n=n: self.soltar(n, md))
             o.rueda.connect(lambda pasos, n=n: self.mesa.platos[n].jog(pasos))
+            o.rasgar_inicio.connect(lambda n=n: self.mesa.platos[n].rasgar_empezar())
+            o.rasgar_mover.connect(lambda s, n=n: self.mesa.platos[n].rasgar_mover(s))
+            o.rasgar_fin.connect(lambda n=n: self.mesa.platos[n].rasgar_soltar())
             r = Resumen(n, self.colores[n])
             r.plato = self.mesa.platos[n]
             r.ir.connect(lambda s, n=n: self.mesa.platos[n].ir_a(s))
@@ -857,6 +1018,9 @@ class PaginaPlatos(QWidget):
         vo.addWidget(self.ondas["B"], 1)
         vo.addWidget(self.resumenes["B"])
         raiz.addWidget(ondas, 1)
+        self.panel_sampler = PanelSampler(self)
+        self.panel_sampler.hide()
+        raiz.addWidget(self.panel_sampler)
 
         cuerpo = QHBoxLayout()
         cuerpo.setSpacing(10)
@@ -901,7 +1065,12 @@ class PaginaPlatos(QWidget):
         self.t_cuadro.stop()
         if self.mesa.grabadora.activa:
             self.alternar_grabacion(False)
+        if self.cabina is not None and self.cabina.isVisible():
+            self.cabina.cerrar()
+            self.cabina_cerrada()
+        self.mesa.mezclador.callar()
         for pl in self.mesa.platos.values():
+            pl.rasgar_soltar()
             pl.reproducir(False)
         pd = getattr(getattr(self.ctx, "ventana", None), "panel_der", None)
         if getattr(self, "_panel_der", False) and pd is not None:
@@ -918,6 +1087,8 @@ class PaginaPlatos(QWidget):
         try:
             if self.midi is not None:
                 self.midi.cerrar()
+            if self.cabina is not None:
+                self.cabina.cerrar()
             self.mesa.cerrar()
         except Exception:  # noqa: BLE001
             pass
@@ -1026,8 +1197,9 @@ class PaginaPlatos(QWidget):
             onda.progreso = None
             onda.poner_onda(datos_onda, PP.COLUMNAS_SEG)
             self.resumenes[n].poner_onda(datos_onda)
+            from ... import platos_separar as PSEP
             try:
-                pl.cargar(pista, wav, an, dur)
+                pl.cargar(pista, wav, an, dur, stems=PSEP.en_cache(pista["clave"]))
             except Exception as e:  # noqa: BLE001
                 self._fallo_carga(n, e)
                 return
@@ -1047,6 +1219,16 @@ class PaginaPlatos(QWidget):
         self._avisar(texto)
 
     def _progreso_carga(self, n, x, texto):
+        if n.startswith("sep"):                     # separando la voz de ese plato
+            n = n[3:]
+            if n in self.separando:
+                self.separando[n] = x
+                self.paneles[n].refrescar()
+                if texto:
+                    self.et_estado.setText(f"{texto} {int(x * 100)} %")
+                elif self.et_estado.text().startswith("Bajando"):
+                    self.et_estado.setText("")
+            return
         onda = self.ondas[n]
         if onda.progreso is not None:
             onda.progreso = x
@@ -1151,6 +1333,12 @@ class PaginaPlatos(QWidget):
                 v = self.mesa.cruce + (-0.1 if que == "cruce_a" else 0.1)
                 self.mesa.fijar_cruce(v)
                 self.panel_mesa.cruce.poner(self.mesa.cruce)
+            elif que == "cabina":
+                self.abrir_cabina(self.cabina is None or not self.cabina.isVisible())
+            elif que == "que_sigue":
+                self.que_sigue()
+            elif que.startswith("sampler"):
+                self.sampler(int(que[7:]) - 1)
             return
         pl = self.mesa.platos[n]
         if que == "cue":
@@ -1175,6 +1363,163 @@ class PaginaPlatos(QWidget):
             pl.bucle_mitad()
         elif que == "doble":
             pl.bucle_doble()
+        elif que == "ecosalida":
+            pl.eco_salida()
+        elif que == "giro":
+            pl.giro_atras()
+
+    # ------------------------------------------------------------ sampler, cabina, voz y ¿qué sigue?
+    def sampler(self, i):
+        """Dispara el sonido `i` del sampler por el mezclador propio (va al máster, encima de los dos platos)."""
+        ps = self.panel_sampler
+        if not 0 <= i < len(ps.pads):
+            return
+        try:
+            audio = ps.huecos.audio(i)
+        except Exception:  # noqa: BLE001
+            self._avisar("No se pudo preparar ese sonido del sampler.")
+            return
+        self.mesa.mezclador.tocar(audio, volumen=ps.volumen, ganancia=lambda: self.mesa.master,
+                                  etiqueta=f"sampler{i}")
+        b = ps.pads[i]
+        b.setDown(True)
+        QTimer.singleShot(140, lambda: b.setDown(False))
+
+    def abrir_cabina(self, si=True):
+        from .platos_cabina import Cabina
+        if si:
+            if self.cabina is None:
+                self.cabina = Cabina(self)
+            self.cabina.mostrar()
+            self.bt_cabina.setChecked(True)
+            if not self.cabina.otra_pantalla:
+                self._avisar("Cabina a pantalla completa (no hay otro monitor). Esc o doble clic para volver")
+            else:
+                self._avisar("Cabina abierta en el otro monitor")
+        else:
+            if self.cabina is not None:
+                self.cabina.cerrar()
+            self.cabina_cerrada()
+
+    def cabina_cerrada(self):
+        self.bt_cabina.setChecked(False)
+        self.activateWindow()
+        self.setFocus()
+
+    def candidatas_que_sigue(self, fuera=()):
+        """De dónde sugiere «¿Qué sigue?» en los Platos: la cola, tus me gusta y lo descargado (sin repetir y sin
+        las que ya están en los platos)."""
+        vistos, salida = set(fuera), []
+        r = getattr(self.ctx, "reproductor", None)
+        grupos = []
+        try:
+            if r is not None:
+                grupos.append(([r.actual] if r.actual else []) + list(r.proximas) + list(r.siguientes_de_contexto(60)))
+        except Exception:  # noqa: BLE001
+            pass
+        for leer in (lambda: self.col.lista_me_gusta(), lambda: self.col.descargadas(solo_audio=True)):
+            try:
+                grupos.append(list(leer()))
+            except Exception:  # noqa: BLE001
+                pass
+        for grupo in grupos:
+            for p in grupo:
+                if p and p.get("clave") and p["clave"] not in vistos:
+                    vistos.add(p["clave"])
+                    salida.append(p)
+        return salida[:400]
+
+    def que_sigue(self):
+        """Abre la hoja «¿Qué sigue?» (rueda armónica) con la canción que más se oye y carga la elegida en el
+        otro plato."""
+        try:
+            from ..que_sigue import HojaQueSigue
+        except ImportError:
+            self._avisar("«¿Qué sigue?» todavía no está disponible en esta versión.")
+            return
+        A, B = self.mesa.platos["A"], self.mesa.platos["B"]
+        ga, gb = self.mesa.ganancias()
+        cand = [p for p in (A, B) if p.cargado]
+        if not cand:
+            self._avisar("Carga primero una canción en un plato: «¿Qué sigue?» busca las que mezclan bien con ella.")
+            return
+        sonando = [p for p in cand if p.sonando]
+        actual = max(sonando or cand, key=lambda p: (ga if p is A else gb))
+        destino = self.mesa.otro(actual)
+        r = getattr(self.ctx, "reproductor", None)
+
+        def analisis_de(p):
+            # la que suena: el análisis con el que se cargó en el plato; las demás, el guardado de siempre
+            if (p or {}).get("clave") == actual.pista.get("clave") and actual.analisis:
+                return actual.analisis
+            return r._analisis_de(p) if r is not None else None
+        fuera = {pl.pista.get("clave") for pl in cand}
+        hoja = HojaQueSigue(self.ctx, dict(actual.pista), self.candidatas_que_sigue(fuera), self,
+                            texto_boton=f"Al plato {destino.nombre}", analisis_de=analisis_de)
+        hoja.exec()
+        elegida = hoja.elegida
+        if not elegida:
+            return
+        self.elegida_que_sigue = dict(elegida)
+        if destino.sonando and self._se_oye(destino.nombre):
+            self._avisar(f"Elegida «{elegida.get('titulo') or ''}»: cárgala cuando el plato {destino.nombre} "
+                         "termine (está sonando)")
+            return
+        self.cargar(destino.nombre, dict(elegida))
+
+    def separar(self, n):
+        """Separar la voz de la canción del plato con calidad (en segundo plano). La primera vez baja el
+        separador, después de preguntar."""
+        from ... import platos_separar as PSEP
+        from ...hilos import en_segundo_plano
+        pl = self.mesa.platos[n]
+        if not pl.cargado or n in self.separando:
+            return
+        if self.separando:
+            self._avisar("Ya se está separando la otra canción: espera a que termine.")
+            return
+        if not PSEP.listo():
+            mb = PSEP.falta_bajar()
+            r = QMessageBox.question(
+                self, "Separar la voz",
+                f"Para separar la voz con calidad, Caudal baja una vez un separador (unos {mb} MB) que trabaja "
+                "en tu PC, sin enviar tu música a ningún sitio.\n\nDespués, cada canción tarda más o menos la "
+                "mitad de lo que dura (una de 4 minutos, unos 2) y queda guardada. Mientras tanto puedes seguir "
+                "pinchando.\n\n¿Bajarlo ahora?")
+            if r != QMessageBox.Yes:
+                return
+        clave = pl.pista.get("clave") or ""
+        origen = pl.ruta_original
+        destino = PSEP.ruta_stems(clave)
+        segundos = pl.duracion
+        puente = self.puente
+        self.separando[n] = 0.0
+        self.paneles[n].refrescar()
+
+        def trabajo():
+            PSEP.preparar(lambda x, t: puente.progreso.emit("sep" + n, 0.2 * x, t))
+            return PSEP.separar(origen, destino, lambda x: puente.progreso.emit("sep" + n, 0.2 + 0.8 * x, ""))
+
+        def listo(res):
+            self.separando.pop(n, None)
+            if pl.ruta_original == origen and pl.cargado:
+                if pl.usar_stems(destino):
+                    self._avisar(f"Voz separada (tardó {formato_tiempo(res['tardo'])}): VOZ y MÚSICA ya suenan "
+                                 "limpias")
+                else:
+                    self._avisar("Voz separada: se usa en cuanto pares el plato")
+            self.paneles[n].refrescar()
+
+        def fallo(e):
+            self.separando.pop(n, None)
+            self.paneles[n].refrescar()
+            texto = str(e) if isinstance(e, RuntimeError) and str(e) else \
+                "No se pudo separar la voz de esta canción."
+            QMessageBox.warning(self, "Separar la voz", texto)
+
+        en_segundo_plano(trabajo, ok=listo, error=fallo, dueno=self)
+        self._avisar(f"Separando la voz (unos {formato_tiempo(PSEP.cuanto_tardara(segundos))})… puedes seguir "
+                     "pinchando")
 
     def mostrar_ayuda(self):
         self.ayuda.mostrar()
@@ -1344,10 +1689,14 @@ class PaginaPlatos(QWidget):
 
     # ------------------------------------------------------------ MIDI
     def tipos_midi(self):
-        tipos = {"cruce": "continuo", "master": "continuo"}
+        tipos = {"cruce": "continuo", "master": "continuo", "sampler_vol": "continuo",
+                 "cabina": "boton", "que_sigue": "boton"}
+        for i in range(8):
+            tipos[f"sampler{i + 1}"] = "boton"
         for n in ("A", "B"):
             for b in ("play", "cue", "sync", "bucle", "roll", *(c for c, _t in EFECTOS),
-                      *(f"hot{i + 1}" for i in range(8)), *(f"corte_{b_}" for b_, _t in BANDAS)):
+                      *(f"hot{i + 1}" for i in range(8)), *(f"corte_{b_}" for b_, _t in BANDAS),
+                      "ecosalida", "giro", "voz", "musica", "jog_toque", "mitad", "doble", "cargar"):
                 tipos[f"{n}.{b}"] = "boton"
             for c in ("pitch", "agudo", "medio", "bajo", "filtro", "fader", "mezcla"):
                 tipos[f"{n}.{c}"] = "continuo"
@@ -1367,13 +1716,119 @@ class PaginaPlatos(QWidget):
             a.setChecked(self.midi is not None and self.midi.abierta and self.midi.nombre == nombre)
             a.triggered.connect(lambda _=False, i=i: self.abrir_midi(i))
         menu.addSeparator()
+        abierto = self.midi is not None and self.midi.abierta
         ap = menu.addAction("Asignar controles…" if not self._aprendiendo else "Terminar de asignar")
-        ap.setEnabled(self.midi is not None and self.midi.abierta)
+        ap.setEnabled(abierto)
         ap.triggered.connect(lambda: self.modo_aprender(not self._aprendiendo))
+        for n in ("A", "B"):
+            a = menu.addAction(f"Asignar el toque de la rueda {n} (para el scratch)…")
+            a.setEnabled(abierto)
+            a.triggered.connect(lambda _=False, n=n: self.aprender_id(f"{n}.jog_toque"))
+        ver = menu.addAction("Ver lo asignado…")
+        ver.setEnabled(self.mapa is not None and bool(self.mapa.asignaciones))
+        ver.triggered.connect(self.ver_asignaciones)
+        # perfiles con nombre
+        perf = menu.addMenu("Perfiles")
+        guardar = perf.addAction("Guardar lo asignado como perfil…")
+        guardar.setEnabled(self.mapa is not None and bool(self.mapa.asignaciones))
+        guardar.triggered.connect(self.guardar_perfil_midi)
+        nombres = PMIDI.Perfiles(self.col).nombres_perfiles()
+        cargar = perf.addMenu("Usar un perfil")
+        cargar.setEnabled(bool(nombres) and abierto)
+        borrar = perf.addMenu("Borrar un perfil")
+        borrar.setEnabled(bool(nombres))
+        for nombre in nombres:
+            cargar.addAction(nombre).triggered.connect(lambda _=False, x=nombre: self.usar_perfil_midi(x))
+            borrar.addAction(nombre).triggered.connect(lambda _=False, x=nombre: self.borrar_perfil_midi(x))
+        perf.addSeparator()
+        exp = perf.addAction("Exportar a un archivo…")
+        exp.setEnabled(self.mapa is not None and bool(self.mapa.asignaciones))
+        exp.triggered.connect(self.exportar_perfil_midi)
+        imp = perf.addAction("Importar de un archivo…")
+        imp.setEnabled(abierto)
+        imp.triggered.connect(self.importar_perfil_midi)
         ol = menu.addAction("Olvidar las asignaciones de este controlador")
         ol.setEnabled(self.mapa is not None and bool(self.mapa.asignaciones))
         ol.triggered.connect(self._olvidar_midi)
         menu.exec(self.bt_midi.mapToGlobal(self.bt_midi.rect().bottomLeft()))
+
+    def _guardar_mapa_midi(self):
+        from ... import platos_midi as PMIDI
+        if self.mapa is not None:
+            PMIDI.GuardaMapas(self.col).guardar(self.midi.nombre if self.midi else "controlador", self.mapa)
+
+    def aprender_id(self, id_):
+        """Esperar el próximo gesto del controlador para un control sin botón en pantalla (el toque de la rueda)."""
+        if self.mapa is None:
+            return
+        if not self._aprendiendo:
+            self.modo_aprender(True)
+        self.mapa.aprender(id_)
+        self.aviso_midi.setText(f"Toca ahora el control del aparato para «{self._nombre_control(id_)}»…")
+
+    def ver_asignaciones(self):
+        filas = self.mapa.resumen(self._nombre_control) if self.mapa is not None else []
+        texto = "\n".join(f"{a}  ←  {b}" for a, b in filas) or "Nada asignado todavía."
+        QMessageBox.information(self, "Lo asignado al controlador", texto)
+
+    def guardar_perfil_midi(self):
+        from PySide6.QtWidgets import QInputDialog
+        from ... import platos_midi as PMIDI
+        if self.mapa is None:
+            return
+        sugerido = self.midi.nombre if self.midi is not None and self.midi.nombre else "Mi controlador"
+        nombre, ok = QInputDialog.getText(self, "Guardar perfil", "Nombre del perfil:", text=sugerido)
+        if not ok:
+            return
+        try:
+            nombre = PMIDI.Perfiles(self.col).guardar_perfil(nombre, self.mapa)
+        except ValueError as e:
+            QMessageBox.information(self, "Perfiles", str(e))
+            return
+        self._avisar(f"Perfil «{nombre}» guardado")
+
+    def usar_perfil_midi(self, nombre):
+        from ... import platos_midi as PMIDI
+        self.mapa = PMIDI.Perfiles(self.col).cargar_perfil(nombre, self.tipos_midi())
+        self._guardar_mapa_midi()
+        self._avisar(f"Usando el perfil «{nombre}» ({len(self.mapa.asignaciones)} controles)")
+
+    def borrar_perfil_midi(self, nombre):
+        from ... import platos_midi as PMIDI
+        if QMessageBox.question(self, "Perfiles", f"¿Borrar el perfil «{nombre}»?") == QMessageBox.Yes:
+            PMIDI.Perfiles(self.col).borrar_perfil(nombre)
+
+    def exportar_perfil_midi(self):
+        from ... import platos_midi as PMIDI
+        if self.mapa is None:
+            return
+        base = (self.midi.nombre if self.midi is not None and self.midi.nombre else "controlador")
+        ruta, _f = QFileDialog.getSaveFileName(self, "Exportar perfil",
+                                               os.path.join(os.path.expanduser("~"), f"Caudal MIDI - {base}.json"),
+                                               "Perfil de controlador (*.json)")
+        if ruta:
+            try:
+                PMIDI.Perfiles.exportar(base, self.mapa, ruta)
+            except OSError:
+                QMessageBox.warning(self, "Perfiles", "No se pudo guardar el archivo ahí. Prueba en otra carpeta.")
+                return
+            self._avisar("Perfil exportado")
+
+    def importar_perfil_midi(self):
+        from ... import platos_midi as PMIDI
+        ruta, _f = QFileDialog.getOpenFileName(self, "Importar perfil", os.path.expanduser("~"),
+                                               "Perfil de controlador (*.json)")
+        if not ruta:
+            return
+        try:
+            nombre, mapa = PMIDI.Perfiles.importar(ruta, self.tipos_midi())
+        except ValueError as e:
+            QMessageBox.warning(self, "Perfiles", str(e))
+            return
+        self.mapa = mapa
+        PMIDI.Perfiles(self.col).guardar_perfil(nombre, mapa)
+        self._guardar_mapa_midi()
+        self._avisar(f"Perfil «{nombre}» importado ({len(mapa.asignaciones)} controles)")
 
     def abrir_midi(self, indice):
         from ... import platos_midi as PMIDI
@@ -1426,12 +1881,17 @@ class PaginaPlatos(QWidget):
         nombres = {"cruce": "Crossfader", "master": "Máster", "play": "Play", "cue": "CUE", "sync": "SYNC",
                    "bucle": "Bucle", "roll": "Roll", "pitch": "Tempo", "agudo": "Agudos", "medio": "Medios",
                    "bajo": "Graves", "filtro": "Filtro", "fader": "Volumen", "mezcla": "Mezcla de efectos",
-                   "jog": "Rueda", **dict(EFECTOS)}
+                   "jog": "Rueda", "jog_toque": "Toque de la rueda", "ecosalida": "Eco de salida",
+                   "giro": "Giro hacia atrás", "voz": "Voz", "musica": "Música", "mitad": "Bucle a la mitad",
+                   "doble": "Bucle al doble", "cargar": "Cargar canción", "sampler_vol": "Volumen del sampler",
+                   "cabina": "Pantalla de cabina", "que_sigue": "¿Qué sigue?", **dict(EFECTOS)}
         if "." not in id_:
+            if id_.startswith("sampler") and id_[7:].isdigit():
+                return f"Sampler {id_[7:]}"
             return nombres.get(id_, id_)
         n, c = id_.split(".", 1)
         if c.startswith("hot"):
-            return f"Hot cue {c[3:]} del plato {n}"
+            return f"Pad {c[3:]} del plato {n}"
         if c.startswith("corte_"):
             return f"Cortar {dict(BANDAS)[c[6:]].lower()} del plato {n}"
         return f"{nombres.get(c, c)} del plato {n}"
@@ -1442,14 +1902,35 @@ class PaginaPlatos(QWidget):
         for accion in self.mapa.recibir(m):
             self.accion_midi(accion)
 
+    def _valor_actual_midi(self, id_):
+        """Valor 0..1 del control de pantalla (para las perillas sin fin, que suman a lo que hay)."""
+        m = self.mesa
+        if id_ == "cruce":
+            return m.cruce
+        if id_ == "master":
+            return m.master
+        if id_ == "sampler_vol":
+            return self.panel_sampler.volumen
+        n, c = id_.split(".", 1)
+        pl = m.platos[n]
+        return {"pitch": (pl.pitch + 1) / 2, "filtro": (pl.estado.filtro + 1) / 2, "fader": pl.fader,
+                "mezcla": pl.estado.mezcla_fx}.get(c, pl.estado.eq.get(c, 0.5))
+
     def accion_midi(self, accion):
-        from ... import platos_midi as PMIDI
         tipo, id_ = accion[0], accion[1]
         if tipo == "aprendido":
-            PMIDI.GuardaMapas(self.col).guardar(self.midi.nombre if self.midi else "controlador", self.mapa)
+            self._guardar_mapa_midi()
             self.aviso_midi.setText(f"«{self._nombre_control(id_)}» ← {self.mapa.texto_de(id_)}. "
                                     "Pincha otro control o pulsa MIDI → Terminar.")
             return
+        if tipo == "es_relativa":
+            self._guardar_mapa_midi()
+            self.aviso_midi.setText(f"«{self._nombre_control(id_)}» es una perilla sin fin: se moverá a pasitos. "
+                                    "Pincha otro control o pulsa MIDI → Terminar.")
+            return
+        if tipo == "incremento":                 # perilla sin fin sobre un control normal: se suma
+            accion = ("valor", id_, max(0.0, min(1.0, self._valor_actual_midi(id_) + accion[2])))
+            tipo = "valor"
         if id_ == "cruce" and tipo == "valor":
             self.mesa.fijar_cruce(accion[2])
             self.panel_mesa.cruce.poner(self.mesa.cruce)
@@ -1458,7 +1939,18 @@ class PaginaPlatos(QWidget):
             self.mesa.fijar_master(accion[2])
             self.panel_mesa.k_master.poner(self.mesa.master)
             return
+        if id_ == "sampler_vol" and tipo == "valor":
+            self.panel_sampler.volumen = float(accion[2])
+            self.panel_sampler.k_vol.poner(self.panel_sampler.volumen)
+            return
         if "." not in id_:
+            if tipo == "pulsar" and accion[2]:
+                if id_.startswith("sampler") and id_[7:].isdigit():
+                    self.sampler(int(id_[7:]) - 1)
+                elif id_ == "cabina":
+                    self.abrir_cabina(self.cabina is None or not self.cabina.isVisible())
+                elif id_ == "que_sigue":
+                    self.que_sigue()
             return
         n, c = id_.split(".", 1)
         pl = self.mesa.platos[n]
@@ -1468,6 +1960,8 @@ class PaginaPlatos(QWidget):
                 pl.cue_pulsar() if pulsado else pl.cue_soltar()
             elif c == "roll":
                 pl.roll(pulsado)
+            elif c == "jog_toque":
+                pl.jog_toque(pulsado)
             elif c in dict(EFECTOS):
                 self.fx(n, c, pulsado)
             elif not pulsado:
@@ -1478,6 +1972,20 @@ class PaginaPlatos(QWidget):
                 self.sync(n, not pl.sync)
             elif c == "bucle":
                 pl.bucle_activar()
+            elif c == "mitad":
+                pl.bucle_mitad()
+            elif c == "doble":
+                pl.bucle_doble()
+            elif c == "ecosalida":
+                pl.eco_salida()
+            elif c == "giro":
+                pl.giro_atras()
+            elif c == "voz":
+                pl.voz_musica(voz=not pl.estado.voz)
+            elif c == "musica":
+                pl.voz_musica(musica=not pl.estado.musica)
+            elif c == "cargar":
+                self.elegir_para(n)
             elif c.startswith("hot"):
                 pl.hot_cue(int(c[3:]) - 1)
             elif c.startswith("corte_"):
@@ -1496,7 +2004,7 @@ class PaginaPlatos(QWidget):
             elif c == "mezcla":
                 pl.fijar_mezcla_fx(v)
         elif tipo == "relativo" and c == "jog":
-            pl.jog(int(accion[2]))
+            pl.jog_mover(int(accion[2]))
 
 
 # ================================================================ compartir

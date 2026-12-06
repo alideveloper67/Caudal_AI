@@ -9,6 +9,8 @@ Solo hay fichas que se pueden cumplir: el catálogo no dice cuántas veces se oy
 radio, así que no existe una ficha de «poco conocidas».
 """
 
+import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 TIPOS = (("todo", "Todo"), ("populares", "Populares"), ("descubrir", "Descubrir"))
@@ -74,14 +76,48 @@ def _escuchadas(col):
     return claves
 
 
+_SOBRA = re.compile(r"[\(\[][^\)\]]*\b(official|oficial|video|v[ií]deo|audio|lyrics?|letra|visuali[sz]er|hd|4k|"
+                   r"remaster(ed)?)\b[^\)\]]*[\)\]]", re.I)
+
+
+def titulo_base(pista):
+    """El título sin tildes, mayúsculas ni «(Official Video)»: «Échame La Culpa» y «Echame la culpa
+    (Video Oficial)» son la misma canción aunque YouTube les dé dos video_id distintos."""
+    t = _SOBRA.sub(" ", str((pista or {}).get("titulo") or ""))
+    t = unicodedata.normalize("NFKD", t.lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^\w]+", " ", t).split())
+
+
+def sin_repetir(pistas, pista=None, ya=()):
+    """Quita la que suena (también sus otras subidas), las repetidas y las que ya están en `ya`."""
+    vistos_v = {p.get("video_id") for p in list(ya) + [pista or {}] if p.get("video_id")}
+    vistos_t = {titulo_base(p) for p in list(ya) + [pista or {}]} - {""}
+    salida = []
+    for p in pistas:
+        v, t = p.get("video_id"), titulo_base(p)
+        if not v or v in vistos_v or (t and t in vistos_t):
+            continue
+        vistos_v.add(v)
+        if t:
+            vistos_t.add(t)
+        salida.append(p)
+    return salida
+
+
 def candidatas(col, pista, tipo="todo"):
-    """{"pistas": [...]} como `recomendador.radio_inteligente`. Va en segundo plano (red y base)."""
+    """{"pistas": [...]} como `recomendador.radio_inteligente`. Va en segundo plano (red y base).
+    Nunca trae la canción que suena (ni otra subida suya) ni repetidas."""
+    datos = _candidatas(col, pista, tipo)
+    return {**datos, "pistas": sin_repetir(datos.get("pistas") or [], pista)}
+
+
+def _candidatas(col, pista, tipo):
     from . import catalogo, recomendador
     tipo = valido(tipo)
     if tipo == "populares":
         base = [p for p in catalogo.radio(pista.get("video_id"), limite=50).get("pistas") or []]
-        pistas = populares(catalogo, pista, base)
-        return {"pistas": [p for p in pistas if p.get("video_id") != pista.get("video_id")]}
+        return {"pistas": populares(catalogo, pista, base)}
     datos = recomendador.radio_inteligente(col, pista)
     if tipo == "descubrir":
         copiar = getattr(col, "copia_de_lectura", None)

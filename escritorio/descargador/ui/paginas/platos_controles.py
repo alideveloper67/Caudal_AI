@@ -15,10 +15,11 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from ..componentes import fuente
 from ..estilos import C
 
-# colores de la onda por bandas (como en los programas de DJ): graves rojo/naranja, medios verde, agudos azul-blanco
-COLOR_GRAVES = (255, 92, 46)
-COLOR_MEDIOS = (64, 214, 112)
-COLOR_AGUDOS = (196, 228, 255)
+# colores de la onda por bandas (como en los programas de DJ, y los mismos que el teléfono): graves rojos,
+# medios verdes, agudos azules
+COLOR_GRAVES = (236, 54, 64)
+COLOR_MEDIOS = (52, 211, 102)
+COLOR_AGUDOS = (66, 142, 255)
 COLORES_HOT = ("#FF5C5C", "#FF9F43", "#FFD43B", "#51CF66", "#22D3EE", "#4D7CFF", "#B07CFF", "#FF6BCB")
 TILE = 4096                       # columnas por imagen de la onda grande
 
@@ -422,6 +423,9 @@ class OndaGrande(QWidget):
 
     soltar = Signal(object)            # QMimeData soltado
     rueda = Signal(int)                # pasos de la rueda (jog)
+    rasgar_inicio = Signal()           # la mano (el ratón) toca el disco
+    rasgar_mover = Signal(float)       # segundos de canción que se movió (negativo = hacia atrás)
+    rasgar_fin = Signal()
 
     def __init__(self, nombre_plato, color, padre=None):
         super().__init__(padre)
@@ -433,11 +437,37 @@ class OndaGrande(QWidget):
         self.segundos = 8.0
         self.mensaje = ""
         self.progreso = None
+        self._x_mano = None
         self.setMinimumHeight(64)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setAcceptDrops(True)
         self.setAccessibleName(f"Onda del plato {nombre_plato}")
-        self.setToolTip("Rueda: empuja la canción (jog) · Ctrl + rueda: acercar o alejar · suelta aquí una canción")
+        self.setCursor(Qt.OpenHandCursor)
+        self.setToolTip("Arrastra la onda: scratch (hacia los lados, también hacia atrás) · Rueda: empuja la "
+                        "canción · Ctrl + rueda: acercar o alejar · suelta aquí una canción")
+
+    # scratch con el ratón: la onda es el disco; arrastrarla a la izquierda lo adelanta, a la derecha lo atrasa
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.plato is not None and self.plato.cargado:
+            self._x_mano = e.position().x()
+            self.setCursor(Qt.ClosedHandCursor)
+            self.rasgar_inicio.emit()
+            e.accept()
+
+    def mouseMoveEvent(self, e):
+        if self._x_mano is None:
+            return
+        x = e.position().x()
+        dx = x - self._x_mano
+        self._x_mano = x
+        if dx:
+            self.rasgar_mover.emit(-dx * self.segundos / max(1, self.width()))
+
+    def mouseReleaseEvent(self, e):
+        if self._x_mano is not None and e.button() == Qt.LeftButton:
+            self._x_mano = None
+            self.setCursor(Qt.OpenHandCursor)
+            self.rasgar_fin.emit()
 
     def poner_onda(self, onda, columnas_seg):
         self.tiras = imagenes_onda(onda) if onda is not None else []
@@ -551,7 +581,32 @@ class OndaGrande(QWidget):
         p.setPen(QColor(C["acento_texto"]) if self.color == C["acento"] else QColor("#FFFFFF"))
         p.setFont(fuente(11, QFont.Black))
         p.drawText(QRectF(6, 6, 20, 18), Qt.AlignCenter, self.nombre_plato)
+        # cuánto falta para la próxima frase (en compases): donde suelen entrar los cambios
+        faltan = compases_a_frase(rej, pos)
+        etiqueta = "SCRATCH" if getattr(pl, "rasgando", False) else \
+            (f"Frase en {faltan} {'compás' if faltan == 1 else 'compases'}" if faltan else "")
+        if etiqueta:
+            p.setFont(fuente(10, QFont.Bold))
+            ancho = p.fontMetrics().horizontalAdvance(etiqueta) + 14
+            caja = QRectF(w - ancho - 6, 6, ancho, 18)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(6, 7, 10, 170))
+            p.drawRoundedRect(caja, 4, 4)
+            p.setPen(QColor(C["aviso"]) if faltan == 1 or etiqueta == "SCRATCH" else QColor(C["texto2"]))
+            p.drawText(caja, Qt.AlignCenter, etiqueta)
         p.end()
+
+
+def compases_a_frase(rej, pos):
+    """Compases (redondeando hacia arriba) hasta la próxima frase, o 0 si no hay frases medidas."""
+    if not rej.frases or rej.bpm <= 0:
+        return 0
+    import bisect
+    i = bisect.bisect_right(rej.frases, pos + 0.05)
+    if i >= len(rej.frases):
+        return 0
+    pulsos = rej.indice(rej.frases[i]) - rej.indice(pos)
+    return max(1, int(math.ceil(pulsos / 4 - 1e-6)))
 
 
 class Resumen(QWidget):

@@ -25,11 +25,13 @@ import '../comunes.dart';
 import '../premium/dedicatoria_ui.dart' show controlDeReproductor, estiloDedicatoria;
 import '../premium/elegir_cancion.dart';
 import '../reproductor/paleta_portada.dart';
+import '../reproductor/traduccion_historia.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'compartir_letra.dart';
 import 'perfil_comun.dart';
 import 'perfil_social_ui.dart' show haceCuanto, animacionesActivas;
+import '../../nucleo/duracion_segura.dart';
 
 // ============================================================ el reproductor de la app
 
@@ -258,30 +260,104 @@ class _PintorAroHistorias extends CustomPainter {
   bool shouldRepaint(_PintorAroHistorias old) => old.giro != giro || old.grosor != grosor || old.sinVer != sinVer;
 }
 
-/// El botoncito «+» para crear una historia (sobre la foto propia).
-class BotonNuevaHistoria extends StatelessWidget {
-  const BotonNuevaHistoria({super.key, required this.alPulsar, this.lado = 24});
+/// El botoncito «+» para crear una historia (sobre la foto propia): degradado de los colores de las
+/// historias, un halo suave y, si todavía no hay ninguna, un latido lento que invita a tocarlo. El
+/// área táctil es mayor que el dibujo (48 px como mínimo) para que el dedo no falle.
+class BotonNuevaHistoria extends StatefulWidget {
+  const BotonNuevaHistoria({super.key, required this.alPulsar, this.lado = 24, this.latir = false});
   final VoidCallback alPulsar;
   final double lado;
 
+  /// Latir despacio (cuando aún no hay historias propias).
+  final bool latir;
+
   @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        label: 'Nueva historia',
-        child: GestureDetector(
-          onTap: alPulsar,
-          child: Container(
-            width: lado,
-            height: lado,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const LinearGradient(colors: [Color(0xFFFF7A45), Color(0xFFFF4FA3)]),
-              border: Border.all(color: C.fondo, width: 2.5),
+  State<BotonNuevaHistoria> createState() => _BotonNuevaHistoriaState();
+}
+
+class _BotonNuevaHistoriaState extends State<BotonNuevaHistoria> with SingleTickerProviderStateMixin {
+  late final AnimationController _latido = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
+  bool _apretado = false;
+
+  void _ajustar() {
+    if (widget.latir && animacionesActivas(context)) {
+      if (!_latido.isAnimating) _latido.repeat(reverse: true);
+    } else {
+      _latido
+        ..stop()
+        ..value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _ajustar();
+  }
+
+  @override
+  void didUpdateWidget(BotonNuevaHistoria old) {
+    super.didUpdateWidget(old);
+    _ajustar();
+  }
+
+  @override
+  void dispose() {
+    _latido.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lado = widget.lado;
+    return Semantics(
+      button: true,
+      label: 'Nueva historia',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _apretado = true),
+        onTapCancel: () => setState(() => _apretado = false),
+        onTapUp: (_) => setState(() => _apretado = false),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          widget.alPulsar();
+        },
+        child: SizedBox.square(
+          dimension: lado + 8,
+          child: Center(
+            child: AnimatedBuilder(
+              animation: _latido,
+              builder: (_, hijo) {
+                final v = Curves.easeInOut.transform(_latido.value);
+                return AnimatedScale(
+                  duration: Mov.rapido,
+                  scale: _apretado ? 0.86 : 1 + 0.07 * v,
+                  child: Container(
+                    width: lado,
+                    height: lado,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFFFFC857), Color(0xFFFF7A45), Color(0xFFFF4FA3), Color(0xFF7C5CFF)],
+                      ),
+                      border: Border.all(color: C.fondo, width: lado >= 28 ? 3 : 2.5),
+                      boxShadow: [
+                        BoxShadow(color: const Color(0xFFFF4FA3).withValues(alpha: 0.35 + 0.25 * v), blurRadius: 8 + 8 * v),
+                      ],
+                    ),
+                    child: hijo,
+                  ),
+                );
+              },
+              child: Icon(Icons.add_rounded, size: lado * 0.68, color: Colors.white),
             ),
-            child: Icon(Icons.add_rounded, size: lado * 0.7, color: Colors.white),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 // ============================================================ el aro en el perfil
@@ -363,9 +439,15 @@ class _HistoriasEnAvatarState extends State<HistoriasEnAvatar> {
       child: widget.child,
     );
     if (widget.propio && _api != null) {
-      foto = Stack(clipBehavior: Clip.none, children: [
-        foto,
-        Positioned(right: hay ? 4 : -2, bottom: hay ? 4 : -2, child: BotonNuevaHistoria(alPulsar: _crear, lado: 30)),
+      // el «+» queda DENTRO del Stack (con un margen alrededor de la foto): fuera de sus límites no
+      // le llegarían los toques
+      foto = Stack(children: [
+        Padding(padding: const EdgeInsets.all(6), child: foto),
+        Positioned(
+          right: hay ? 6 : 0,
+          bottom: hay ? 6 : 0,
+          child: BotonNuevaHistoria(alPulsar: _crear, lado: 34, latir: !hay),
+        ),
       ]);
     }
     return foto;
@@ -567,6 +649,7 @@ class _LetraViva extends StatelessWidget {
                     ])),
               ),
       ),
+      TraduccionVersoHistoria(letra: letra, indice: indice, k: k, animar: animar),
       SizedBox(height: 10 * k),
       AnimatedOpacity(
         duration: Mov.normal,
@@ -1453,7 +1536,7 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
   late final AnimationController _previa =
       AnimationController(vsync: this, duration: PaletaHistorias.largo);
 
-  int get duracion => (pista['duracion'] is num) ? (pista['duracion'] as num).toInt() : 0;
+  int get duracion => segundosDe(pista['duracion']);
 
   /// Hasta dónde puede empezar el fragmento.
   int get maxInicio {
@@ -1602,203 +1685,391 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
     final b = borrador;
     final colores = ColoresHistoria.de(estilo, _paleta);
     final ancho = MediaQuery.sizeOf(context).width;
-    final anchoPrevia = math.min(ancho * 0.56, 250.0);
+    final anchoPrevia = math.min(ancho * 0.62, 280.0);
+    final abajo = MediaQuery.paddingOf(context).bottom;
+    final tinte = colores.fondo.first;
     return Scaffold(
       backgroundColor: C.fondo,
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: C.fondo,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
         title: const Text('Nueva historia', style: TextStyle(fontWeight: FontWeight.w900)),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: FilledButton(
-              onPressed: publicando || widget.api == null ? null : publicar,
-              style: FilledButton.styleFrom(backgroundColor: C.acento, foregroundColor: C.acentoTexto, shape: const StadiumBorder()),
-              child: publicando
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Text('Compartir', style: TextStyle(fontWeight: FontWeight.w900)),
+      ),
+      body: Stack(children: [
+        // el fondo toma el color de la historia (cambia suave al elegir otros colores)
+        Positioned.fill(
+          child: AnimatedContainer(
+            duration: Mov.normal,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color.lerp(C.fondo, tinte, 0.55)!, Color.lerp(C.fondo, colores.acento, 0.12)!, C.fondo],
+                stops: const [0, 0.45, 0.9],
+              ),
             ),
           ),
-        ],
-      ),
-      body: ListView(padding: const EdgeInsets.fromLTRB(Esp.lado, 4, Esp.lado, 40), children: [
-        // vista previa en vivo (un toque la escucha)
-        Center(
-          child: Semantics(
-            label: 'Vista previa de tu historia',
-            button: true,
-            child: GestureDetector(
-              onTap: alternarEscuchar,
-              child: Container(
-                width: anchoPrevia,
-                height: anchoPrevia * 16 / 9,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(22),
-                  boxShadow: [BoxShadow(color: colores.acento.withValues(alpha: 0.3), blurRadius: 30, spreadRadius: 1)],
+        ),
+        ListView(
+          padding: EdgeInsets.fromLTRB(Esp.lado, MediaQuery.paddingOf(context).top + kToolbarHeight + 6, Esp.lado, 120 + abajo),
+          children: [
+            // vista previa en vivo (un toque la escucha)
+            Center(
+              child: Semantics(
+                label: 'Vista previa de tu historia',
+                button: true,
+                child: GestureDetector(
+                  onTap: alternarEscuchar,
+                  child: Container(
+                    width: anchoPrevia,
+                    height: anchoPrevia * 16 / 9,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(26),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                      boxShadow: [
+                        BoxShadow(color: colores.acento.withValues(alpha: 0.38), blurRadius: 40, spreadRadius: 2),
+                        BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 24, offset: const Offset(0, 12)),
+                      ],
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Stack(fit: StackFit.expand, children: [
+                      AnimatedBuilder(
+                        animation: _previa,
+                        builder: (_, _) => LienzoHistoria(
+                          historia: b,
+                          ms: (_previa.value * PaletaHistorias.largo.inMilliseconds).round(),
+                          paleta: _paleta,
+                          animar: widget.animar && animacionesActivas(context),
+                        ),
+                      ),
+                      Positioned(
+                        top: 10,
+                        left: 10,
+                        right: 10,
+                        child: AnimatedBuilder(
+                          animation: _previa,
+                          builder: (_, _) => BarrasProgreso(total: 1, actual: 0, avance: _previa.value),
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 12,
+                        child: Center(
+                          child: AnimatedContainer(
+                            duration: Mov.rapido,
+                            margin: const EdgeInsets.symmetric(horizontal: 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: escuchando ? 0.55 : 0.4),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(mainAxisSize: MainAxisSize.min, children: [
+                              Icon(escuchando ? Icons.volume_up_rounded : Icons.play_arrow_rounded, size: 17, color: Colors.white),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(escuchando ? 'Sonando' : 'Toca para oír',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800)),
+                              ),
+                            ]),
+                          ),
+                        ),
+                      ),
+                    ]),
+                  ),
                 ),
-                clipBehavior: Clip.antiAlias,
-                child: Stack(fit: StackFit.expand, children: [
-                  AnimatedBuilder(
-                    animation: _previa,
-                    builder: (_, _) => LienzoHistoria(
-                      historia: b,
-                      ms: (_previa.value * PaletaHistorias.largo.inMilliseconds).round(),
-                      paleta: _paleta,
-                      animar: widget.animar && animacionesActivas(context),
-                    ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            // la canción
+            Pulsable(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: _cambiarCancion,
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: C.superficie.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: colores.acento.withValues(alpha: 0.35)),
                   ),
-                  Positioned(
-                    top: 10,
-                    left: 10,
-                    right: 10,
-                    child: AnimatedBuilder(
-                      animation: _previa,
-                      builder: (_, _) => BarrasProgreso(total: 1, actual: 0, avance: _previa.value),
+                  child: Row(children: [
+                    Portada(url: cancion.miniatura, lado: 50, radio: 12),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(cancion.titulo, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
+                        Text(cancion.artista, maxLines: 1, overflow: TextOverflow.ellipsis, style: estiloSecundario),
+                      ]),
                     ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(color: colores.acento.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(12)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.swap_horiz_rounded, size: 16, color: colores.acento),
+                        const SizedBox(width: 4),
+                        Text('Cambiar', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: colores.acento)),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            // el tramo
+            _TarjetaCreador(
+              icono: Icons.content_cut_rounded,
+              titulo: 'El fragmento',
+              color: colores.acento,
+              extra: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: colores.acento.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10)),
+                child: Text('${_tiempo(inicio)} – ${_tiempo(inicio + PaletaHistorias.largo.inSeconds)}',
+                    style: TextStyle(fontWeight: FontWeight.w900, color: colores.acento, fontSize: 14)),
+              ),
+              children: [
+                const Text('Arrastra la ventana a la parte que más te guste. Las marcas son las líneas de la letra.',
+                    style: estiloDetalle),
+                const SizedBox(height: 10),
+                BarraTramo(
+                  duracion: duracion > 0 ? duracion : maxInicio + PaletaHistorias.largo.inSeconds,
+                  inicio: inicio,
+                  maxInicio: maxInicio,
+                  lineas: lineas,
+                  color: colores.acento,
+                  alCambiar: ponerInicio,
+                ),
+                const SizedBox(height: 8),
+                Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  _BotonPaso(texto: '−5 s', alPulsar: () => ponerInicio(inicio - 5)),
+                  _BotonPaso(texto: '−1 s', alPulsar: () => ponerInicio(inicio - 1)),
+                  const SizedBox(width: 6),
+                  FilledButton.tonalIcon(
+                    onPressed: alternarEscuchar,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: colores.acento.withValues(alpha: 0.2),
+                      foregroundColor: C.texto,
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: Icon(escuchando ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                    label: Text(escuchando ? 'Pausar' : 'Escuchar'),
                   ),
-                  Positioned(
-                    right: 10,
-                    bottom: 10,
-                    child: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), shape: BoxShape.circle),
-                      child: Icon(escuchando ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 18, color: Colors.white),
+                  const SizedBox(width: 6),
+                  _BotonPaso(texto: '+1 s', alPulsar: () => ponerInicio(inicio + 1)),
+                  _BotonPaso(texto: '+5 s', alPulsar: () => ponerInicio(inicio + 5)),
+                ]),
+                const SizedBox(height: 6),
+                Row(children: [
+                  Icon(
+                    buscandoLetra ? Icons.hourglass_top_rounded : (b.letra.isEmpty ? Icons.music_note_rounded : Icons.lyrics_rounded),
+                    size: 16,
+                    color: C.texto3,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      buscandoLetra
+                          ? 'Buscando la letra…'
+                          : (lineas.isEmpty
+                              ? 'Esta canción no tiene letra con tiempos: tu historia se verá con la carátula, tu texto y unas barras que bailan.'
+                              : (b.letra.isEmpty
+                                  ? 'En este tramo no se canta nada. Mueve la ventana si quieres que salga la letra.'
+                                  : 'En tu historia saldrán ${b.letra.length == 1 ? '1 línea' : '${b.letra.length} líneas'} de la letra, a su tiempo.')),
+                      style: estiloDetalle,
                     ),
                   ),
                 ]),
-              ),
+              ],
             ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        // la canción
-        Pulsable(
-          child: InkWell(
-            borderRadius: BorderRadius.circular(16),
-            onTap: _cambiarCancion,
-            child: Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: C.superficie, borderRadius: BorderRadius.circular(16), border: Border.all(color: C.borde)),
-              child: Row(children: [
-                Portada(url: cancion.miniatura, lado: 48, radio: 10),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(cancion.titulo, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
-                    Text(cancion.artista, maxLines: 1, overflow: TextOverflow.ellipsis, style: estiloSecundario),
+            const SizedBox(height: 14),
+            // texto y emoji
+            _TarjetaCreador(
+              icono: Icons.edit_rounded,
+              titulo: 'Tu texto',
+              color: colores.acento,
+              children: [
+                TextField(
+                  controller: texto,
+                  maxLength: PaletaHistorias.maxTexto,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    hintText: 'Escribe algo (si quieres)',
+                    filled: true,
+                    fillColor: C.superficie2,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text('Un emoji', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: C.texto2)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  _Ficha(
+                    elegida: emoji == null,
+                    alPulsar: () => setState(() => emoji = null),
+                    etiqueta: 'Sin emoji',
+                    child: const Icon(Icons.block_rounded, size: 18, color: C.texto2),
+                  ),
+                  for (final e in PaletaHistorias.emojis)
+                    _Ficha(
+                      elegida: emoji == e,
+                      alPulsar: () => setState(() => emoji = e),
+                      etiqueta: e,
+                      child: Text(e, style: const TextStyle(fontSize: 20)),
+                    ),
+                ]),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // estilo
+            _TarjetaCreador(
+              icono: Icons.palette_rounded,
+              titulo: 'Colores',
+              color: colores.acento,
+              children: [
+                SizedBox(
+                  height: 84,
+                  child: ListView(scrollDirection: Axis.horizontal, children: [
+                    for (final e in PaletaHistorias.estilos)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: _MuestraEstilo(
+                          estilo: e,
+                          paleta: _paleta,
+                          elegido: estilo == e,
+                          alPulsar: () => setState(() => estilo = e),
+                        ),
+                      ),
                   ]),
                 ),
-                const Tooltip(message: 'Cambiar la canción', child: Icon(Icons.swap_horiz_rounded, color: C.texto2)),
-              ]),
+              ],
             ),
-          ),
-        ),
-        const SizedBox(height: 20),
-        // el tramo
-        Row(children: [
-          const Expanded(child: Text('El fragmento', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900))),
-          Text('${_tiempo(inicio)} – ${_tiempo(inicio + PaletaHistorias.largo.inSeconds)}',
-              style: TextStyle(fontWeight: FontWeight.w900, color: C.acento, fontSize: 15)),
-        ]),
-        const SizedBox(height: 2),
-        const Text('Arrastra la ventana a la parte que más te guste. Las marcas son las líneas de la letra.',
-            style: estiloDetalle),
-        const SizedBox(height: 10),
-        BarraTramo(
-          duracion: duracion > 0 ? duracion : maxInicio + PaletaHistorias.largo.inSeconds,
-          inicio: inicio,
-          maxInicio: maxInicio,
-          lineas: lineas,
-          color: colores.acento,
-          alCambiar: ponerInicio,
-        ),
-        const SizedBox(height: 8),
-        Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          _BotonPaso(texto: '−5 s', alPulsar: () => ponerInicio(inicio - 5)),
-          _BotonPaso(texto: '−1 s', alPulsar: () => ponerInicio(inicio - 1)),
-          const SizedBox(width: 6),
-          FilledButton.tonalIcon(
-            onPressed: alternarEscuchar,
-            icon: Icon(escuchando ? Icons.pause_rounded : Icons.play_arrow_rounded),
-            label: Text(escuchando ? 'Pausar' : 'Escuchar'),
-          ),
-          const SizedBox(width: 6),
-          _BotonPaso(texto: '+1 s', alPulsar: () => ponerInicio(inicio + 1)),
-          _BotonPaso(texto: '+5 s', alPulsar: () => ponerInicio(inicio + 5)),
-        ]),
-        const SizedBox(height: 6),
-        Text(
-          buscandoLetra
-              ? 'Buscando la letra…'
-              : (lineas.isEmpty
-                  ? 'Esta canción no tiene letra con tiempos: tu historia se verá con la carátula, tu texto y unas barras que bailan.'
-                  : (b.letra.isEmpty
-                      ? 'En este tramo no se canta nada. Mueve la ventana si quieres que salga la letra.'
-                      : 'En tu historia saldrán ${b.letra.length == 1 ? '1 línea' : '${b.letra.length} líneas'} de la letra, a su tiempo.')),
-          style: estiloDetalle,
-        ),
-        const SizedBox(height: 22),
-        // texto
-        const Text('Tu texto', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 8),
-        TextField(
-          controller: texto,
-          maxLength: PaletaHistorias.maxTexto,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            hintText: 'Escribe algo (si quieres)',
-            filled: true,
-            fillColor: C.superficie,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-          ),
-        ),
-        const SizedBox(height: 10),
-        // emoji
-        const Text('Un emoji', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 8),
-        Wrap(spacing: 6, runSpacing: 6, children: [
-          _Ficha(
-            elegida: emoji == null,
-            alPulsar: () => setState(() => emoji = null),
-            etiqueta: 'Sin emoji',
-            child: const Icon(Icons.block_rounded, size: 18, color: C.texto2),
-          ),
-          for (final e in PaletaHistorias.emojis)
-            _Ficha(
-              elegida: emoji == e,
-              alPulsar: () => setState(() => emoji = e),
-              etiqueta: e,
-              child: Text(e, style: const TextStyle(fontSize: 20)),
-            ),
-        ]),
-        const SizedBox(height: 22),
-        // estilo
-        const Text('Colores', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 84,
-          child: ListView(scrollDirection: Axis.horizontal, children: [
-            for (final e in PaletaHistorias.estilos)
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: _MuestraEstilo(
-                  estilo: e,
-                  paleta: _paleta,
-                  elegido: estilo == e,
-                  alPulsar: () => setState(() => estilo = e),
-                ),
+            if (error != null)
+              Container(
+                margin: const EdgeInsets.only(top: 12),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: C.error.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
+                child: Row(children: [
+                  const Icon(Icons.error_outline_rounded, color: C.error, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(error!, style: const TextStyle(color: C.error, fontWeight: FontWeight.w700))),
+                ]),
               ),
-          ]),
+            const SizedBox(height: 16),
+            const Text('Dura 24 horas. La ven tus amigos y, si tu perfil es público, cualquiera con Caudal. '
+                'No se sube ningún video: cada teléfono la reproduce en vivo.', style: estiloDetalle, textAlign: TextAlign.center),
+          ],
         ),
-        if (error != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text(error!, style: const TextStyle(color: C.error, fontWeight: FontWeight.w700)),
+        // abajo, siempre a mano: el botón de compartir
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Container(
+            padding: EdgeInsets.fromLTRB(Esp.lado, 14, Esp.lado, 12 + abajo),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [C.fondo.withValues(alpha: 0), C.fondo.withValues(alpha: 0.95), C.fondo],
+                stops: const [0, 0.35, 1],
+              ),
+            ),
+            child: _BotonCompartirHistoria(
+              colores: colores,
+              publicando: publicando,
+              alPulsar: publicando || widget.api == null ? null : publicar,
+            ),
           ),
-        const SizedBox(height: 18),
-        const Text('Dura 24 horas. La ven tus amigos y, si tu perfil es público, cualquiera con Caudal. '
-            'No se sube ningún video: cada teléfono la reproduce en vivo.', style: estiloDetalle),
+        ),
       ]),
+    );
+  }
+}
+
+/// Una sección del creador: tarjeta translúcida con su icono y su título.
+class _TarjetaCreador extends StatelessWidget {
+  const _TarjetaCreador({required this.icono, required this.titulo, required this.color, required this.children, this.extra});
+  final IconData icono;
+  final String titulo;
+  final Color color;
+  final List<Widget> children;
+  final Widget? extra;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        decoration: BoxDecoration(
+          color: C.superficie.withValues(alpha: 0.82),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: C.borde),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(color: color.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(10)),
+              child: Icon(icono, size: 17, color: color),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Text(titulo, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900))),
+            ?extra,
+          ]),
+          const SizedBox(height: 10),
+          ...children,
+        ]),
+      );
+}
+
+/// El botón grande de compartir, con el degradado de la historia.
+class _BotonCompartirHistoria extends StatelessWidget {
+  const _BotonCompartirHistoria({required this.colores, required this.publicando, required this.alPulsar});
+  final ColoresHistoria colores;
+  final bool publicando;
+  final VoidCallback? alPulsar;
+
+  @override
+  Widget build(BuildContext context) {
+    final activo = alPulsar != null;
+    return Semantics(
+      button: true,
+      enabled: activo,
+      child: AnimatedOpacity(
+        duration: Mov.rapido,
+        opacity: activo || publicando ? 1 : 0.5,
+        child: Material(
+          color: Colors.transparent,
+          child: Ink(
+            height: 54,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(27),
+              gradient: const LinearGradient(colors: [Color(0xFFFF7A45), Color(0xFFFF4FA3), Color(0xFF7C5CFF)]),
+              boxShadow: [BoxShadow(color: const Color(0xFFFF4FA3).withValues(alpha: 0.4), blurRadius: 20, offset: const Offset(0, 6))],
+            ),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(27),
+              onTap: alPulsar,
+              child: Center(
+                child: publicando
+                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+                    : const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.send_rounded, color: Colors.white, size: 20),
+                        SizedBox(width: 10),
+                        Text('Compartir', style: TextStyle(color: Colors.white, fontSize: 16.5, fontWeight: FontWeight.w900)),
+                        SizedBox(width: 8),
+                        Text('· 24 h', style: TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w700)),
+                      ]),
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

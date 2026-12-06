@@ -455,14 +455,20 @@ class SonadorHistorias:
 
     def sonar(self, h):
         """Suena el fragmento de la historia `h`. False si aquí no se puede."""
-        if not self.abierto or h is None or not self.disponible():
+        if h is None:
+            return False
+        return self.sonar_pista(PS.pista_de_cancion(h["cancion"]), h["inicio"], h["largo"])
+
+    def sonar_pista(self, pista, inicio, largo=15, titulo="Historias"):
+        """Lo mismo con una canción cualquiera desde su segundo `inicio` (el modo «Descubrir» lo usa con sus
+        fragmentos de 15 s). False si aquí no se puede."""
+        if not self.abierto or not pista or not self.disponible():
             return False
         if self.tocamos and not self.es_nuestra() and self.actual is not None:
             return False              # la persona puso otra cosa: no se pisa
-        pista = PS.pista_de_cancion(h["cancion"])
         try:
-            self.r.probar_tramo(pista, h["inicio"], segundos=h["largo"] + 45,
-                                contexto={"tipo": "perfil", "id": "historia", "titulo": "Historias"}, aviso_fin="")
+            self.r.probar_tramo(pista, inicio, segundos=largo + 45,
+                                contexto={"tipo": "perfil", "id": "historia", "titulo": titulo}, aviso_fin="")
         except RuntimeError:
             return False
         self.tocamos = True

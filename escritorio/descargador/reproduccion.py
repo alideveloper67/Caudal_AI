@@ -1351,8 +1351,9 @@ class Reproductor(QObject):
             return
         self.proximas.extend(pistas)
         self.cola_cambio.emit()
-        self.aviso.emit("Añadido a la cola" if len(pistas) == 1
-                        else f"{len(pistas)} canciones añadidas a la cola")
+        if not self._avisar_si_ya_sono(pistas):
+            self.aviso.emit("Añadido a la cola" if len(pistas) == 1
+                            else f"{len(pistas)} canciones añadidas a la cola")
 
     def reproducir_despues(self, pistas):
         if isinstance(pistas, dict):
@@ -1365,7 +1366,26 @@ class Reproductor(QObject):
             return
         self.proximas[0:0] = pistas
         self.cola_cambio.emit()
-        self.aviso.emit("Sonará a continuación")
+        if not self._avisar_si_ya_sono(pistas):
+            self.aviso.emit("Sonará a continuación")
+
+    def sonadas(self):
+        """Lo que ya sonó en esta sesión de la cola (para la rotación y «¿Qué sigue?»)."""
+        return list(self.secuencia[:max(0, self.pos) + 1]) if self.secuencia else []
+
+    def _avisar_si_ya_sono(self, pistas):
+        """Rotación: avisa (sin impedirlo) si una canción que añades ya sonó en esta sesión."""
+        from . import set_dj
+        if len(pistas) != 1:
+            return False
+        sonadas = self.sonadas()
+        if self.actual is not None and self.actual not in sonadas:
+            sonadas.append(self.actual)
+        if set_dj.ya_sono(pistas[0], sonadas):
+            self.aviso.emit(f"«{pistas[0].get('titulo') or 'Esa canción'}» ya sonó en esta sesión: "
+                            "se añadió igualmente")
+            return True
+        return False
 
     def quitar_proxima(self, indice):
         if 0 <= indice < len(self.proximas):
@@ -1420,7 +1440,7 @@ class Reproductor(QObject):
                 return                       # entretanto se eligió otra ficha
             self._mix_pendiente = ""
             # si entretanto se puso otra cosa, la ficha queda elegida para cuando haga falta
-            if self.contexto is contexto and not self._renovar_automaticas(datos.get("pistas") or []):
+            if self.contexto is contexto and not self._renovar_automaticas(datos.get("pistas") or [], tipo):
                 self.tipo_mix = antes
             self.mix_cambio.emit()
 
@@ -1434,22 +1454,37 @@ class Reproductor(QObject):
         en_segundo_plano(mix_continuo.candidatas, self.coleccion, pista, tipo, ok=listo, error=fallo,
                          dueno=self)
 
-    def _renovar_automaticas(self, pistas):
+    def _es_automatica(self, p):
+        """¿La puso la app sola? Las de la radio (la de una canción suelta o una radio de YouTube Music)
+        también: nadie las eligió una a una, así que una ficha puede cambiarlas."""
+        return bool(p.get("_auto")) or (self.contexto or {}).get("tipo") == "radio"
+
+    def _renovar_automaticas(self, pistas, tipo="todo"):
+        """Cambia las que faltan y puso la app sola por `pistas`. Lo que elegiste tú (tu cola, el álbum o
+        la lista que suena) se queda delante. Avisa siempre de lo que pasó; False si no había nada nuevo.
+
+        Antes las radios de YouTube Music no contaban como automáticas: las nuevas iban detrás de 50
+        canciones y parecía que la ficha no hacía nada."""
+        from . import mix_continuo
         quedan = self.secuencia[:self.pos + 1] + [p for p in self.secuencia[self.pos + 1:]
-                                                  if not p.get("_auto")]
-        vistos = {p.get("video_id") for p in quedan} | {p.get("video_id") for p in self.proximas}
-        nuevas = []
-        for p in pistas:
-            v = p.get("video_id")
-            if v and v not in vistos:
-                vistos.add(v)
-                nuevas.append(dict(p, _auto=True))
+                                                  if not self._es_automatica(p)]
+        from . import set_dj
+        nuevas = [dict(p, _auto=True) for p in set_dj.espaciar_artistas(mix_continuo.sin_repetir(
+            pistas, self.actual, quedan + list(self.proximas)))]
+        nombre = dict(mix_continuo.TIPOS).get(tipo, "Todo")
         if not nuevas:
-            self.aviso.emit("No hay canciones de ese tipo para esta canción.")
+            self.aviso.emit(f"No hay canciones de «{nombre}» para esta canción: la cola sigue igual.")
             return False
         fuera = {id(p) for p in self.secuencia} - {id(p) for p in quedan}
         self.secuencia = quedan + nuevas
         self.original = [p for p in self.original if id(p) not in fuera] + nuevas
+        delante = len(self.proximas) + len(quedan) - self.pos - 1
+        que = {"populares": "canciones populares", "descubrir": "canciones por descubrir"}.get(
+            tipo, "canciones parecidas")
+        if delante > 0:
+            self.aviso.emit(f"{len(nuevas)} {que} sonarán después de las {delante} que elegiste tú")
+        else:
+            self.aviso.emit(f"Ahora siguen {len(nuevas)} {que}")
         self.cola_cambio.emit()
         return True
 
@@ -1654,6 +1689,13 @@ class Reproductor(QObject):
             candidatas = datos.get("pistas") or []
             if datos.get("gusto") is not None:
                 self._gusto = datos["gusto"]
+            try:
+                # rotación: ni otra subida de una que ya está en la cola ni el mismo artista seguido
+                from . import mix_continuo, set_dj
+                candidatas = set_dj.espaciar_artistas(mix_continuo.sin_repetir(candidatas, None, self.secuencia)
+                                                      if not soundcloud.es(pista) else candidatas)
+            except Exception:  # noqa: BLE001
+                pass
             for p in candidatas:
                 quien = p.get("video_id") or (soundcloud.es(p) and p.get("clave"))
                 if quien and quien not in vistos:
@@ -2559,6 +2601,8 @@ class Reproductor(QObject):
         paso = self.paso_actual()
         _disparo, dur_cfg, _g = self.config_fundido()
         tipo = paso["tipo"] if paso else "fundido"
+        if paso and paso.get("eco_largo") and tipo == "eco":
+            tipo = "eco_largo"          # plantilla «Eco largo» (set_dj.PLANTILLAS)
         curva = paso["curva"] if paso else "suave"
         tempo = bool(paso and paso["tempo"])
         if duracion:            # saltar un silencio sin fundido elegido: corto y sencillo

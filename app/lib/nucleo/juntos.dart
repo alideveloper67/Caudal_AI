@@ -7,6 +7,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'coleccion.dart';
 import 'nube.dart';
+import 'duracion_segura.dart';
 
 /// "Escuchar juntos": salas sin tablas sobre Supabase Realtime (Broadcast +
 /// Presence) por websocket, con el protocolo de Phoenix.
@@ -930,7 +931,7 @@ class SalaJuntos extends ChangeNotifier {
   }
 
   bool _cercaDelFinal(Json? p) {
-    final dur = ((p?['duracion'] as num?)?.toInt() ?? 0) * 1000;
+    final dur = segundosDe(p?['duracion']) * 1000;
     return dur > 0 && _posLocal >= dur - 4000;
   }
 

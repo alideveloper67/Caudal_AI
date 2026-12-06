@@ -544,11 +544,14 @@ class SonidoHistorias {
 
   /// Suena el fragmento de [h]. Devuelve true cuando de verdad suena (ya en su segundo de inicio);
   /// false si no se pudo (sin red, otra cosa sonando, se pasó a otra historia, en la tele).
-  Future<bool> sonar(Historia h) async {
+  Future<bool> sonar(Historia h) => sonarPista(h.pista, h.inicio);
+
+  /// Lo mismo con una canción cualquiera desde su segundo [inicio] (el modo «Descubrir» lo usa con sus
+  /// fragmentos de 15 s).
+  Future<bool> sonarPista(Json pista, int inicio) async {
     if (!_abierto || !_puede) return false;
     final gen = ++_gen;
     try {
-      final pista = h.pista;
       final mia = _clave(pista);
       _nuestras.add(mia);
       _tocamos = true;
@@ -563,8 +566,8 @@ class SonidoHistorias {
       }
       if (gen != _gen) return false;
       final dur = f.duracion();
-      if (dur == Duration.zero || h.inicio < dur.inSeconds - 5) {
-        await f.buscar(Duration(seconds: h.inicio));
+      if (dur == Duration.zero || inicio < dur.inSeconds - 5) {
+        await f.buscar(Duration(seconds: inicio));
       }
       return gen == _gen;
     } catch (_) {

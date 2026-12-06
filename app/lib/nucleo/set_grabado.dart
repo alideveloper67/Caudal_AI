@@ -36,6 +36,11 @@
 //   eq        {plato, graves, medios, agudos, filtro}   perillas −1..1; los dB salen de `EqPlato.db()`
 //   fx        {plato, nombre, activo}   anotación (corte, barrido, freno, repetir): el sonido ya va en los
 //                                       eventos de bajo nivel que produjo (volumen, eq, velocidad, bucle…)
+//   muestra   {sonido, g, voz}          (sin plato) suena un sonido del sampler (`sampler_dj.dart`):
+//                                       `sonido` = id de fábrica ('bocina', 'eeey', 'rebobinar', 'laser',
+//                                       'aplausos', 'sirena', 'bombazo', 'scratch') o 'propio:<archivo>';
+//                                       `g` = ganancia lineal; `voz` = qué motor del sampler sonó (0–2).
+//                                       Quien no lo entienda puede ignorarlo: el resto del set no cambia
 //   fin       {}                        fin de la grabación
 //
 // El render (planRender) hace, por plato, un archivo con cada «tramo» (de un evento al siguiente, con la
@@ -353,6 +358,16 @@ List<(double, double)> volumenesDe(SetGrabado s, String plato) => [
         if (e.plato == plato && e.tipo == 'volumen') (e.t, (e.num_('g') ?? 0).clamp(0.0, 4.0)),
     ];
 
+/// Lo más que se mezclan golpes del sampler en un archivo (cada uno es una rama del grafo de ffmpeg).
+const maxMuestrasRender = 300;
+
+/// Los golpes del sampler del set: [(t, sonido, g)], en orden.
+List<(double, String, double)> muestrasDe(SetGrabado s) => [
+      for (final e in s.eventos)
+        if (e.tipo == 'muestra' && '${e.datos['sonido'] ?? ''}'.isNotEmpty)
+          (e.t, '${e.datos['sonido']}', (e.num_('g') ?? 0.5).clamp(0.0, 2.0)),
+    ];
+
 /// El ecualizador del plato a lo largo del set: [(t, eq)].
 List<(double, EqPlato)> ecualizadoresDe(SetGrabado s, String plato) => [
       for (final e in s.eventos)
@@ -520,7 +535,8 @@ String filtroTempo(double v, bool tonoFijo) {
 
 /// El plan para renderizar [s]. [origenes]: id de pista → archivo o enlace que ffmpeg pueda leer; los
 /// enlaces (http) se copian antes a un archivo local en [carpeta] (los tramos los leen muchas veces).
-/// [carpeta] es temporal (todo lo intermedio va ahí) y [salida] el archivo final.
+/// [carpeta] es temporal (todo lo intermedio va ahí) y [salida] el archivo final. [muestras]: id de cada
+/// sonido del sampler → su WAV (los golpes de sonidos que no estén ahí no suenan en el archivo).
 PlanRender planRender(
   SetGrabado s, {
   required Map<int, String> origenes,
@@ -529,6 +545,7 @@ PlanRender planRender(
   FormatoSet formato = FormatoSet.m4a,
   int kbps = 192,
   String titulo = 'Set de Caudal',
+  Map<String, String> muestras = const {},
 }) {
   String ruta(String nombre) => '$carpeta/$nombre';
   final archivos = <String, String>{};
@@ -553,6 +570,7 @@ PlanRender planRender(
 
   // 2) cada plato: un archivo por tramo (con el silencio de antes), luego una lista para concatenarlos
   final entradas = <String>[];
+  var nEntradas = 0;
   final etiquetas = <String>[];
   final grafo = <String>[];
   for (final plato in const ['a', 'b']) {
@@ -628,7 +646,7 @@ PlanRender planRender(
     }
     final rutaOrdenes = ruta('ordenes_$plato.txt');
     archivos[rutaOrdenes] = comandos.toString();
-    final i = entradas.length ~/ 6;
+    final i = nEntradas++;
     entradas.addAll(['-f', 'concat', '-safe', '0', '-i', rutaLista]);
     final cadena = [
       if (tiempos.isNotEmpty) "asendcmd=f=${escaparEnFiltro(rutaOrdenes)}",
@@ -641,10 +659,40 @@ PlanRender planRender(
     etiquetas.add('[d$plato]');
   }
 
-  // 3) metadatos con capítulos y la mezcla final
+  // 3) el sampler: cada sonido usado entra una vez y se reparte (asplit) en un golpe por vez, cada uno
+  // retrasado a su momento exacto (en muestras) y con su volumen
+  final golpes = [for (final m in muestrasDe(s)) if (muestras.containsKey(m.$2) && m.$1 < s.duracion) m]
+      .take(maxMuestrasRender)
+      .toList();
+  if (golpes.isNotEmpty) {
+    final porSonido = <String, List<(double, double)>>{};
+    for (final (t, id, g) in golpes) {
+      (porSonido[id] ??= []).add((t, g));
+    }
+    final ramas = <String>[];
+    var r = 0;
+    for (final e in porSonido.entries) {
+      final k = nEntradas++;
+      entradas.addAll(['-i', muestras[e.key]!]);
+      final n = e.value.length;
+      final nombres = [for (var j = 0; j < n; j++) '[m${k}_$j]'];
+      grafo.add('[$k:a]aresample=$hzRender,aformat=sample_fmts=fltp:sample_rates=$hzRender:channel_layouts=stereo,'
+          '${n == 1 ? 'anull' : 'asplit=$n'}${nombres.join()}');
+      for (var j = 0; j < n; j++) {
+        final (t, g) = e.value[j];
+        final retraso = (t * hzRender).round();
+        grafo.add('${nombres[j]}${retraso > 0 ? 'adelay=delays=${retraso}S:all=1,' : ''}volume=${_n(g)}[s$r]');
+        ramas.add('[s$r]');
+        r++;
+      }
+    }
+    grafo.add(ramas.length == 1 ? '${ramas.single}anull[dm]' : '${ramas.join()}amix=inputs=${ramas.length}:normalize=0:duration=longest[dm]');
+    etiquetas.add('[dm]');
+  }
+
+  // 4) metadatos con capítulos y la mezcla final
   final rutaMeta = ruta('metadatos.txt');
   archivos[rutaMeta] = metadatosFfmpeg(s, titulo: titulo);
-  final nEntradas = entradas.length ~/ 6;
   final String fuente;
   if (etiquetas.isEmpty) {
     fuente = 'anullsrc=r=$hzRender:cl=stereo,atrim=end_sample=${max(1, total)}[o]';

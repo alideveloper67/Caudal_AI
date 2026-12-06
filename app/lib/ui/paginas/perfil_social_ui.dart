@@ -20,6 +20,7 @@ import '../servicios.dart';
 import '../tema.dart';
 import 'chat_musical_ui.dart' show InterruptorMostrarEscuchando;
 import 'perfil_comun.dart';
+import '../../nucleo/duracion_segura.dart';
 
 /// ¿Se pueden mover las cosas? (no con «reducir movimiento» del sistema)
 bool animacionesActivas(BuildContext context) => !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
@@ -1193,7 +1194,7 @@ class _HojaPresentacionState extends State<_HojaPresentacion> {
       setState(() => _error = 'Elige una canción del buscador: las de tu teléfono no suenan en otros teléfonos.');
       return;
     }
-    final dur = p['duracion'] is num ? (p['duracion'] as num).toInt() : 0;
+    final dur = segundosDe(p['duracion']);
     setState(() {
       _c = CancionFav.dePista(p);
       _error = null;

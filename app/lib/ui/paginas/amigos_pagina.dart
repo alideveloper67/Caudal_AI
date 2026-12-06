@@ -13,6 +13,8 @@ import 'mensajes_pagina.dart';
 import '../../nucleo/perfil_social.dart';
 import '../../nucleo/historias.dart' show HistoriasApi;
 import 'notas_fila.dart';
+import 'chat_musical_ui.dart' show EscuchandoAmigos, LineaEscuchando;
+import '../compatibilidad_ui.dart' show escucharConAmigo;
 import 'perfil_comun.dart';
 
 /// Lo que saben las pantallas de amigos: amigos, solicitudes recibidas,
@@ -266,6 +268,20 @@ class _AmigosVistaState extends State<AmigosVista> {
   bool _enviando = false;
 
   @override
+  void initState() {
+    super.initState();
+    // qué suenan mis amigos: la misma lista que el chat (como mucho una vez cada 45 s, sin temporizador)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) EscuchandoAmigos.i.refrescar(widget.controlador.social?.sesion);
+    });
+  }
+
+  Future<void> _recargar() {
+    EscuchandoAmigos.i.refrescar(widget.controlador.social?.sesion);
+    return widget.controlador.cargar();
+  }
+
+  @override
   void dispose() {
     _espera?.cancel();
     _campo.dispose();
@@ -408,7 +424,7 @@ class _AmigosVistaState extends State<AmigosVista> {
         final amigos = ctl.amigos;
         if (amigos == null) return const Center(child: CircularProgressIndicator());
         return RefreshIndicator(
-          onRefresh: ctl.cargar,
+          onRefresh: _recargar,
           child: ListView(
             padding: const EdgeInsets.only(bottom: 120),
             children: [
@@ -460,9 +476,27 @@ class _AmigosVistaState extends State<AmigosVista> {
                     contentPadding: const EdgeInsets.symmetric(horizontal: Esp.lado, vertical: 2),
                     leading: AvatarPerfil(nombre: c.visible, fotoUrl: c.fotoUrl, marco: c.marco, userId: c.id, radio: 24),
                     title: NombreEfecto(c.visible, efecto: c.efectoNombre, estilo: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text('@${c.usuario}', style: estiloSecundario),
+                    subtitle: ValueListenableBuilder(
+                      valueListenable: EscuchandoAmigos.i,
+                      builder: (_, _, _) {
+                        final e = EscuchandoAmigos.i.de(c.id);
+                        return e == null ? Text('@${c.usuario}', style: estiloSecundario) : LineaEscuchando(e: e);
+                      },
+                    ),
                     onTap: () => abrirPerfil(context, c.usuario),
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      ValueListenableBuilder(
+                        valueListenable: EscuchandoAmigos.i,
+                        builder: (context, _, _) {
+                          final e = EscuchandoAmigos.i.de(c.id);
+                          if (e == null) return const SizedBox.shrink();
+                          return IconButton(
+                            tooltip: e.sala != null ? 'Unirme a la sala de ${c.visible}' : 'Escuchar juntos con ${c.visible}',
+                            icon: Icon(Icons.headphones_rounded, color: C.acento),
+                            onPressed: () => escucharConAmigo(context, e),
+                          );
+                        },
+                      ),
                       IconButton(
                         tooltip: 'Escribir a ${c.visible}',
                         icon: Icon(Icons.chat_bubble_rounded, color: C.acento),

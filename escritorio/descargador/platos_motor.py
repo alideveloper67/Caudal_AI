@@ -29,6 +29,12 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from . import mpv_carga
 from . import platos_dsp as D
+from . import platos_mezclador as MZ
+from . import puntos_dj as PDJ
+
+PULSOS_GIRO = 2                # el giro hacia atrás dura 2 pulsos (en lo que se oye)
+DIVISION_ECO_SALIDA = 1.0      # el eco de salida repite cada pulso
+TOMA_ECO_SALIDA = 1            # pulsos que el eco «recoge» antes de que la canción se calle
 
 LATENCIA_BUFFER = 0.01
 UMBRAL_FASE = 0.004            # s: más que esto y se corrige
@@ -103,6 +109,7 @@ class Plato(QObject):
         self.mpv = None
         self._ordenes = None
         self.pista = None
+        self.analisis = {}
         self.ruta = ""
         self.duracion = 0.0
         self.rejilla = D.Rejilla()
@@ -146,6 +153,18 @@ class Plato(QObject):
         self._t_corr = QTimer(self)
         self._t_corr.setSingleShot(True)
         self._t_corr.timeout.connect(self._fin_correccion)
+        # lo que sale por el mezclador propio (scratch y giro) y el eco de salida
+        self.ruta_original = ""             # el WAV de 2 canales (la onda y el scratch sin separar salen de aquí)
+        self._stems_pendiente = None        # WAV separado listo, a la espera de que el plato pare
+        self._disco = None
+        self._rasgado = None                # Rasgado mientras la mano está en el disco
+        self._rasgado_sonaba = False
+        self.vinilo = True                  # la rueda del controlador rasga si se toca por arriba
+        self._toque_jog = False
+        self.eco_saliendo = False
+        self._gen_salida = 0
+        self.girando = False
+        self._gen_giro = 0
 
     # ------------------------------------------------------------ mpv
     def _abrir_mpv(self):
@@ -260,6 +279,8 @@ class Plato(QObject):
     def posicion(self, ahora=None):
         """Segundo de la canción que se oye ahora (estimado con las lecturas de mpv)."""
         ahora = time.monotonic() if ahora is None else ahora
+        if self._rasgado is not None:
+            return max(0.0, min(self._rasgado.segundos, self.duracion or self._rasgado.segundos))
         with self._cerrojo:
             if not self.sonando:
                 return self._pos_parado
@@ -287,10 +308,21 @@ class Plato(QObject):
         return self.rejilla.bpm * self.tasa_base if self.rejilla.bpm > 0 else 0.0
 
     # ------------------------------------------------------------ carga
-    def cargar(self, pista, ruta, analisis=None, duracion=0.0):
-        """Carga el WAV ya preparado de la canción (parado en su primer pulso, o en su cue guardado)."""
+    def cargar(self, pista, ruta, analisis=None, duracion=0.0, stems=None):
+        """Carga el WAV ya preparado de la canción (parado en su primer pulso, o en su cue guardado).
+        `stems`: el WAV de 4 canales con la voz y la música separadas (si ya se separó): suena igual con las dos
+        encendidas y deja apagar cada una con calidad."""
         self._abrir_mpv()
+        self._cancelar_extras()
+        if self._rasgado is not None:
+            self.mesa.mezclador.quitar(self._rasgado)
+            self._rasgado = None
+        self._cerrar_disco()
         self.pista = dict(pista or {})
+        self.analisis = dict(analisis or {})        # tono y tempo («¿Qué sigue?» lo usa para la que suena)
+        self.ruta_original = ruta
+        self._stems_pendiente = None
+        ruta = stems or ruta
         self.ruta = ruta
         self.duracion = float(duracion or (analisis or {}).get("duracion") or self.pista.get("duracion") or 0.0)
         self.rejilla = D.Rejilla(analisis, self.duracion)
@@ -304,9 +336,12 @@ class Plato(QObject):
         nuevo.ancla = self.rejilla.uno
         nuevo.eco = nuevo.reverb = nuevo.flanger = nuevo.compuerta = False
         nuevo.barrido = 0.0
+        nuevo.entrada = 1.0
+        nuevo.stems = bool(stems)
+        nuevo.voz = nuevo.musica = True
         self.estado = nuevo
         guardado = self.mesa.cues_guardados(self.pista)
-        self.hot = {int(k): float(v) for k, v in (guardado.get("hot") or {}).items()}
+        self.hot = self.mesa.puntos_guardados(self.pista)
         inicio = guardado.get("cue")
         if inicio is None:
             inicio = self.rejilla.pulsos[0] if self.rejilla.pulsos else 0.0
@@ -356,6 +391,8 @@ class Plato(QObject):
             self.cambio.emit()
             if not si:
                 return
+        if self.eco_saliendo or self.girando:   # tocar PLAY o pausa corta el eco de salida o el giro
+            self._cancelar_extras()
         if si == self.sonando:
             return
         pos = self.posicion()
@@ -385,6 +422,9 @@ class Plato(QObject):
         if si:
             self.cue.play()
         self._anotar_transporte()
+        if not si and self._stems_pendiente:
+            ruta, self._stems_pendiente = self._stems_pendiente, None
+            self._cambiar_archivo(ruta, True)
         self.cambio.emit()
 
     def _arrancar_armado(self, gen):
@@ -695,10 +735,279 @@ class Plato(QObject):
         self.estado.techo = techo
         self._aplicar()
 
+    # ------------------------------------------------------------ voz y música (acapella e instrumental)
+    def voz_musica(self, voz=None, musica=None):
+        """Enciende o apaga la voz y la música. Con la canción separada es de calidad; sin separar, rápido
+        (aproximado: ver `platos_dsp.ganancias_voz`)."""
+        if voz is not None:
+            self.estado.voz = bool(voz)
+        if musica is not None:
+            self.estado.musica = bool(musica)
+        if self._disco is not None:
+            self._disco.voz, self._disco.musica = self.estado.voz, self.estado.musica
+        self._aplicar()
+        self.cambio.emit()
+
+    @property
+    def separada(self):
+        return bool(self.estado.stems)
+
+    def usar_stems(self, ruta):
+        """El WAV separado ya está: se usa al momento si el plato está parado; si suena, al pararlo (cambiar de
+        archivo con la canción sonando dejaría un hueco de sonido). Devuelve si se usó ya."""
+        if not self.cargado or not ruta:
+            return False
+        if self.sonando or self._rasgado is not None:
+            self._stems_pendiente = ruta
+            return False
+        self._cambiar_archivo(ruta, True)
+        return True
+
+    @property
+    def stems_pendiente(self):
+        return bool(self._stems_pendiente)
+
+    def _cambiar_archivo(self, ruta, stems):
+        pos = self.posicion()
+        nuevo = self.estado.copia()
+        nuevo.stems = bool(stems)
+        self.estado = nuevo
+        af = D.cadena_af(nuevo)
+        self._enviado = nuevo.copia()
+        self.ruta = ruta
+        self._cerrar_disco()
+        bucle = self.bucle
+
+        def hacer(m):
+            m.pause = True
+            m.af = af
+            m.loadfile(ruta, "replace", start=f"{pos:.4f}")
+            if bucle:
+                m["ab-loop-a"] = f"{bucle[0]:.5f}"
+                m["ab-loop-b"] = f"{bucle[1]:.5f}"
+        self._orden(hacer)
+        self._reanclar(pos)
+        g = self.mesa.grabadora
+        g.anotar(self.nombre, "carga", self.datos_carga())
+        g.anotar(self.nombre, "estado", self.estado.copia())
+        self._anotar_transporte()
+        self.cambio.emit()
+
+    # ------------------------------------------------------------ a ritmo
+    def segundos_al_pulso(self, pos=None):
+        """Segundos (de lo que se oye) hasta el próximo pulso; 0 si no hay ritmo o no se cuantiza."""
+        if not self.cuantizar or not (self.rejilla.valida or self.rejilla.bpm > 0):
+            return 0.0
+        pos = self.posicion() if pos is None else pos
+        i = self.rejilla.indice(pos)
+        siguiente = math.ceil(i - 0.02)          # un toque justo después del golpe cuenta como en él
+        if siguiente < i:
+            return 0.0
+        return max(0.0, (self.rejilla.tiempo(siguiente) - pos) / max(0.2, self.tasa))
+
+    def _pulso_salida(self):
+        """Lo que dura un pulso en lo que se oye."""
+        return self.rejilla.periodo(self.posicion()) / max(0.2, self.tasa)
+
+    # ------------------------------------------------------------ eco de salida (echo out)
+    def eco_salida(self):
+        """Echo out: en el próximo pulso se enciende el eco (cada pulso), recoge un pulso más de canción, la
+        canción se calla y las repeticiones se apagan solas; al acabar, el plato se para. Otro toque lo cancela."""
+        if self.eco_saliendo:
+            self._cancelar_extras()
+            self.cambio.emit()
+            return
+        if not self.cargado or not self.sonando:
+            return
+        self._gen_salida += 1
+        gen = self._gen_salida
+        self.eco_saliendo = True
+        self._antes_salida = (self.estado.eco, self.estado.division_eco)
+        espera = self.segundos_al_pulso()
+        QTimer.singleShot(int(espera * 1000), self, lambda: self._salida_paso(gen, 1))
+        self.cambio.emit()
+
+    def _salida_paso(self, gen, paso):
+        if gen != self._gen_salida or not self.eco_saliendo:
+            return
+        pulso = self._pulso_salida()
+        if paso == 1:                      # en el pulso: eco encendido, la canción aún entra
+            self.estado.division_eco = DIVISION_ECO_SALIDA
+            self.estado.eco = True
+            self._aplicar()
+            QTimer.singleShot(int(TOMA_ECO_SALIDA * pulso * 1000), self, lambda: self._salida_paso(gen, 2))
+        elif paso == 2:                    # la canción se calla: solo quedan las repeticiones
+            self.estado.entrada = 0.0
+            self._aplicar()
+            cola = D.TAPS_ECO * DIVISION_ECO_SALIDA * pulso + 0.15
+            QTimer.singleShot(int(cola * 1000), self, lambda: self._salida_paso(gen, 3))
+        else:                              # todo sonó: se para y la mesa queda como estaba
+            self.eco_saliendo = False
+            self._gen_salida += 1
+            if self.sonando:
+                self.reproducir(False)
+            self._restaurar_salida()
+        self.cambio.emit()
+
+    def _restaurar_salida(self):
+        eco, div = getattr(self, "_antes_salida", (False, self.estado.division_eco))
+        self.estado.entrada = 1.0
+        self.estado.eco = eco
+        self.estado.division_eco = div
+        self._aplicar()
+
+    # ------------------------------------------------------------ giro hacia atrás (backspin)
+    def _abrir_disco(self):
+        if self._disco is None and self.ruta:
+            self._disco = MZ.Disco(self.ruta)
+            self._disco.voz, self._disco.musica = self.estado.voz, self.estado.musica
+        return self._disco
+
+    def _cerrar_disco(self):
+        if self._disco is not None:
+            self._disco.cerrar()
+            self._disco = None
+
+    def _ganancia_canal(self):
+        ga, gb = self.mesa.ganancias()
+        return ga if self.nombre == "A" else gb
+
+    def giro_atras(self, pulsos=PULSOS_GIRO):
+        """Backspin: en el próximo pulso la canción gira hacia atrás (de −3× a parada en `pulsos` pulsos) y el
+        plato queda parado donde terminó el giro. Sale por el mezclador propio (mpv no va hacia atrás)."""
+        if not self.cargado or not self.sonando or self.girando or self._rasgado is not None:
+            return
+        self._gen_giro += 1
+        gen = self._gen_giro
+        self.girando = True
+        espera = self.segundos_al_pulso()
+        QTimer.singleShot(max(0, int((espera - self.mesa.retardo * 0.5) * 1000)), self,
+                          lambda: self._girar(gen, pulsos))
+        self.cambio.emit()
+
+    def _girar(self, gen, pulsos):
+        if gen != self._gen_giro or not self.girando:
+            return
+        try:
+            disco = self._abrir_disco()
+        except (OSError, EOFError, ValueError):
+            self.girando = False
+            self.cambio.emit()
+            return
+        pos = self.posicion()
+        dur = max(0.25, pulsos * self._pulso_salida())
+        posiciones, env, final = MZ.trayectoria_giro(pos, dur)
+        self._fuente_giro = self.mesa.mezclador.agregar(
+            MZ.Recorrido(disco, posiciones, env, ganancia=self._ganancia_canal))
+        # mpv se para (tarda lo mismo en callarse que el mezclador en sonar: ~50 ms los dos)
+        self.sonando = False
+        self._reanclar(pos, ignorar=True)
+        self._orden(lambda m: setattr(m, "pause", True), "pausa")
+        self._anotar_transporte()
+        QTimer.singleShot(int(dur * 1000), self, lambda: self._fin_giro(gen, final))
+        self.cambio.emit()
+
+    def _fin_giro(self, gen, final):
+        if gen != self._gen_giro:
+            return
+        self.girando = False
+        self._fuente_giro = None
+        self.ir_a(final)
+        if self._stems_pendiente:
+            ruta, self._stems_pendiente = self._stems_pendiente, None
+            self._cambiar_archivo(ruta, True)
+        self.cambio.emit()
+
+    def _cancelar_extras(self):
+        """Corta el eco de salida y el giro a medias (al tocar PLAY, cargar otra canción...)."""
+        if self.eco_saliendo:
+            self.eco_saliendo = False
+            self._gen_salida += 1
+            self._restaurar_salida()
+        if self.girando:
+            self.girando = False
+            self._gen_giro += 1
+            f = getattr(self, "_fuente_giro", None)
+            if f is not None:
+                self.mesa.mezclador.quitar(f)
+            self._fuente_giro = None
+
+    # ------------------------------------------------------------ scratch (la mano en el disco)
+    @property
+    def rasgando(self):
+        return self._rasgado is not None
+
+    def rasgar_empezar(self):
+        """La mano toca el disco: mpv se para y el sonido sale del mezclador propio, siguiendo a la mano."""
+        if not self.cargado or self._rasgado is not None:
+            return False
+        self._cancelar_extras()
+        try:
+            disco = self._abrir_disco()
+        except (OSError, EOFError, ValueError):
+            return False
+        pos = self.posicion()
+        self._rasgado_sonaba = self.sonando
+        self._rasgado = self.mesa.mezclador.agregar(MZ.Rasgado(disco, pos, ganancia=self._ganancia_canal))
+        if self.sonando:
+            self.sonando = False
+            self._orden(lambda m: setattr(m, "pause", True), "pausa")
+            self._anotar_transporte()
+        with self._cerrojo:
+            self._pos_parado = pos
+        self.cambio.emit()
+        return True
+
+    def rasgar_mover(self, delta_segundos):
+        """La mano se mueve `delta_segundos` de canción (negativo = hacia atrás)."""
+        if self._rasgado is not None:
+            self._rasgado.mover(delta_segundos)
+
+    def rasgar_soltar(self):
+        """La mano suelta el disco: si sonaba, sigue desde donde quedó (el mezclador cubre el arranque de mpv)."""
+        r = self._rasgado
+        if r is None:
+            return
+        self._rasgado = None
+        pos = max(0.0, min(r.objetivo / r.disco.sr, self.duracion or r.objetivo / r.disco.sr))
+        if self._rasgado_sonaba:
+            retardo = self.mesa.retardo
+            r.soltar(self.tasa, retardo + 0.03)
+            destino = pos + retardo * self.tasa
+            self.ir_a(destino, anotar=False)
+            self.reproducir(True)
+            if self.sync and self.mesa.otro(self).sonando:
+                self._enganche_hasta = time.monotonic() + VENTANA_ENGANCHE   # vuelve a fase solo
+        else:
+            r.soltar(0.0, 0.01)
+            self.ir_a(pos)
+        if self._stems_pendiente and not self.sonando:
+            ruta, self._stems_pendiente = self._stems_pendiente, None
+            self._cambiar_archivo(ruta, True)
+        self.cambio.emit()
+
+    def jog_toque(self, pulsado):
+        """El sensor de arriba de la rueda (en los controladores que lo tienen): con «vinilo», tocarla rasga."""
+        self._toque_jog = bool(pulsado)
+        if self.vinilo and pulsado:
+            self.rasgar_empezar()
+        elif not pulsado:
+            self.rasgar_soltar()
+
+    def jog_mover(self, pasos):
+        """La rueda del controlador: si la mano está encima (vinilo), rasga; si no, empuja (como siempre)."""
+        if self._rasgado is not None:
+            self.rasgar_mover(pasos * MZ.SEG_POR_PASO_JOG)
+        else:
+            self.jog(pasos)
+
     # ------------------------------------------------------------ cierre
     def cerrar(self):
         self._t_barrido.stop()
         self._t_corr.stop()
+        self._cancelar_extras()
+        self._rasgado = None
+        self._cerrar_disco()
         if self._ordenes is None:
             return
         listo = threading.Event()
@@ -721,10 +1030,12 @@ class Plato(QObject):
 class Mesa(QObject):
     cambio = Signal()
 
-    def __init__(self, coleccion=None, opciones_mpv=None, padre=None):
+    def __init__(self, coleccion=None, opciones_mpv=None, padre=None, salida_mezclador=True):
         super().__init__(padre)
         self.col = coleccion
         self.grabadora = Grabadora()
+        # scratch, giro hacia atrás y sampler (lo que mpv no puede hacer): ver platos_mezclador
+        self.mezclador = MZ.Mezclador(self.grabadora, salida=salida_mezclador, padre=self)
         # opciones_mpv: None, un dict para los dos, o una función nombre -> dict (las pruebas capturan cada plato)
         self.platos = {n: Plato(n, self, opciones_mpv(n) if callable(opciones_mpv) else opciones_mpv, self)
                        for n in ("A", "B")}
@@ -787,6 +1098,12 @@ class Mesa(QObject):
         clave = str((pista or {}).get("clave") or "")
         return dict((self.col.estado("platos_cues", None) or {}).get(clave) or {})
 
+    def puntos_guardados(self, pista):
+        """Los 8 puntos rápidos de la canción ({índice: segundos}), compartidos con el teléfono (puntos_dj)."""
+        if self.col is None:
+            return {}
+        return PDJ.a_hot(PDJ.leer(self.col, (pista or {}).get("clave")))
+
     def guardar_cues(self, plato):
         if self.col is None or not plato.pista:
             return
@@ -795,10 +1112,13 @@ class Mesa(QObject):
             return
         todo = dict(self.col.estado("platos_cues", None) or {})
         todo.pop(clave, None)
-        todo[clave] = {"cue": round(plato.cue.punto, 4), "hot": {str(k): v for k, v in plato.hot.items()}}
+        todo[clave] = {"cue": round(plato.cue.punto, 4)}
         while len(todo) > 400:
             todo.pop(next(iter(todo)))
         self.col.guardar_estado("platos_cues", todo)
+        nuevos = PDJ.de_hot(plato.hot)
+        if nuevos != PDJ.leer(self.col, clave):
+            PDJ.guardar(self.col, clave, nuevos)
 
     # ------------------------------------------------------------ SYNC
     def maestro_de(self, plato):
@@ -933,3 +1253,4 @@ class Mesa(QObject):
         self.grabadora.parar()
         for p in self.platos.values():
             p.cerrar()
+        self.mezclador.cerrar()

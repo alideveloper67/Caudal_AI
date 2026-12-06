@@ -32,6 +32,7 @@ class VigiaLogros {
     this.alConseguir,
     this.tic = const Duration(seconds: 5),
     this.cadaNube = const Duration(minutes: 2),
+    this.cadaSocial = const Duration(minutes: 10),
     DateTime Function()? reloj,
   }) : _reloj = reloj ?? DateTime.now;
 
@@ -44,7 +45,13 @@ class VigiaLogros {
   final void Function(List<Logro> nuevos)? alConseguir;
   final Duration tic;
   final Duration cadaNube;
+
+  /// Cada cuánto se pregunta al servidor por los logros de la comunidad (va en el mismo latido de la nube:
+  /// no hay un temporizador más).
+  final Duration cadaSocial;
   final DateTime Function() _reloj;
+  DateTime? _ultimaSocial;
+  bool _pidiendoSocial = false;
 
   /// Una canción cuenta si sonó al menos esto.
   static const segundosParaContar = 20;
@@ -213,12 +220,45 @@ class VigiaLogros {
   }
 
   Future<void> sincronizar() async {
-    if (_sincronizando || _detenido || sesion == null || !logros.pendienteNube) return;
-    _sincronizando = true;
-    try {
-      if (await logros.sincronizar(sesion)) revisar();
-    } finally {
-      _sincronizando = false;
+    if (_detenido || sesion == null) return;
+    if (!_sincronizando && logros.pendienteNube) {
+      _sincronizando = true;
+      try {
+        if (await logros.sincronizar(sesion)) {
+          revisar();
+          _avisarSociales();
+        }
+      } finally {
+        _sincronizando = false;
+      }
     }
+    // después de subir lo del equipo: los de la comunidad (como mucho cada [cadaSocial])
+    await revisarSociales();
+  }
+
+  /// Los logros de la comunidad (amigos, historias vistas, días compartiendo...): los concede el servidor.
+  /// Como mucho una vez cada [cadaSocial], salvo con [forzar] (al abrir la página de logros).
+  Future<void> revisarSociales({bool forzar = false}) async {
+    final s = sesion;
+    if (s == null || _detenido || _pidiendoSocial) return;
+    final ahora = _reloj();
+    if (!forzar && _ultimaSocial != null && ahora.difference(_ultimaSocial!) < cadaSocial) return;
+    _pidiendoSocial = true;
+    _ultimaSocial = ahora;
+    try {
+      if (await logros.sincronizarSociales(s)) {
+        _avisarSociales();
+        revisar(); // «Vitrina llena» puede llegar con ellos
+      }
+    } finally {
+      _pidiendoSocial = false;
+    }
+  }
+
+  void _avisarSociales() {
+    final nuevos = logros.tomarSocialesNuevos();
+    if (nuevos.isEmpty || _detenido) return;
+    alConseguir?.call(nuevos);
+    pronto();
   }
 }

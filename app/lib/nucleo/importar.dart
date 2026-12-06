@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import 'catalogo.dart';
 import 'servicios_externos.dart';
+import 'duracion_segura.dart';
 
 /// Traer a Caudal listas de Spotify, Apple Music, YouTube Music y SoundCloud (lo
 /// mismo que hace listas.py en el escritorio).
@@ -416,7 +417,7 @@ class Importar {
         for (final c in (l is List ? l : const []).whereType<Map>())
           if ('${c['titulo'] ?? ''}'.trim().isNotEmpty)
             CancionExterna(titulo: '${c['titulo']}'.trim(), artista: '${c['artista'] ?? ''}'.trim(),
-                duracion: (c['duracion'] as num?)?.toInt() ?? 0)
+                duracion: segundosDe(c['duracion']))
       ];
 
   /// Tus «Canciones que te gustan» de Spotify (hace falta tu cuenta conectada).
@@ -826,7 +827,7 @@ class Importar {
     final canciones = [
       for (final p in pistas.whereType<Map>())
         CancionExterna(titulo: '${p['titulo'] ?? ''}', artista: '${p['artista'] ?? ''}',
-            duracion: (p['duracion'] as num?)?.toInt() ?? 0, pista: Map<String, dynamic>.from(p)),
+            duracion: segundosDe(p['duracion']), pista: Map<String, dynamic>.from(p)),
     ];
     if (canciones.isEmpty) throw const ErrorImportar('Esa lista de YouTube está vacía o es privada.');
     final titulo = '${d['titulo'] ?? ''}'.trim();
@@ -938,14 +939,14 @@ class Importar {
     if (pistas.isEmpty) return null;
     if (c.duracion <= 0) return pistas.first;
     pistas.sort((a, b) {
-      final da = ((a['duracion'] as num?) ?? 0).toInt();
-      final db = ((b['duracion'] as num?) ?? 0).toInt();
+      final da = segundosDe(a['duracion']);
+      final db = segundosDe(b['duracion']);
       return (da - c.duracion).abs().compareTo((db - c.duracion).abs());
     });
     // el primero de la busqueda, salvo que otro case mucho mejor en duracion
     final primero = r.firstWhere((x) => pistas.contains(x));
-    final dp = (((primero['duracion'] as num?) ?? 0).toInt() - c.duracion).abs();
-    final dm = (((pistas.first['duracion'] as num?) ?? 0).toInt() - c.duracion).abs();
+    final dp = (segundosDe(primero['duracion']) - c.duracion).abs();
+    final dm = (segundosDe(pistas.first['duracion']) - c.duracion).abs();
     return dp > 15 && dm + 10 < dp ? pistas.first : primero;
   }
 

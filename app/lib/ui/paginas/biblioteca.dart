@@ -144,6 +144,12 @@ class _BibliotecaPaginaState extends State<BibliotecaPagina> with AutomaticKeepA
       salida.addAll((await col.guardados('artista')).map((g) => {...g, 'subtitulo': 'Artista'}));
     }
     if (f == null) {
+      // escuchar y descubrir: canciones nuevas deslizando y tu ADN musical
+      salida.add({'tipo': 'cabecera', 'titulo': 'Para ti'});
+      salida.add({'tipo': 'herramienta', 'id': 'descubrir', 'titulo': 'Descubrir',
+        'subtitulo': 'Canciones nuevas en 15 segundos: desliza para quedártelas'});
+      salida.add({'tipo': 'herramienta', 'id': 'adn', 'titulo': 'Tu ADN musical',
+        'subtitulo': 'Tus géneros, tu energía y tus horas, para compartir'});
       // herramientas para ordenar tu música
       salida.add({'tipo': 'cabecera', 'titulo': 'Ordenar tu música'});
       salida.add({'tipo': 'herramienta', 'id': 'nueva_inteligente', 'titulo': 'Nueva lista inteligente',

@@ -250,19 +250,13 @@ class ColaReordenable(QWidget):
             filas += [("pista", "contexto", i, a, p) for i, (a, p) in enumerate(normales)]
         if autos:
             if filas:
-                filas.append(("titulo", "Y después, canciones parecidas", None))
+                que = {"populares": "Y después, canciones populares",
+                       "descubrir": "Y después, canciones por descubrir"}
+                filas.append(("titulo", que.get(getattr(r, "tipo_mix", "todo"), "Y después, canciones parecidas"),
+                              None))
             filas += [("pista", "auto", i, a, p) for i, (a, p) in enumerate(autos)]
         if self.limite:
-            cortadas, n = [], 0
-            for f in filas:
-                if f[0] == "pista":
-                    n += 1
-                    if n > self.limite:
-                        break
-                cortadas.append(f)
-            while cortadas and cortadas[-1][0] == "titulo":
-                cortadas.pop()
-            filas = cortadas
+            filas = self._recortar(filas)
         self.filas = filas
         self._y, y = [], 0
         for f in filas:
@@ -273,6 +267,29 @@ class ColaReordenable(QWidget):
         self._encima = -1
         self.setFixedHeight(max(1, y))
         self.update()
+
+    def _recortar(self, filas):
+        """Las `limite` primeras canciones. Si las automáticas quedarían fuera, las 2 últimas plazas son
+        para ellas: así se ve lo que cambia una ficha («Populares», «Descubrir») aunque delante haya
+        un álbum entero."""
+        def cortar(lista, tope):
+            salida, n = [], 0
+            for f in lista:
+                if f[0] == "pista":
+                    n += 1
+                    if n > tope:
+                        break
+                salida.append(f)
+            while salida and salida[-1][0] == "titulo":
+                salida.pop()
+            return salida
+
+        i_auto = next((i for i, f in enumerate(filas) if f[0] == "pista" and f[1] == "auto"), -1)
+        antes = sum(1 for f in filas[:max(0, i_auto)] if f[0] == "pista")
+        if i_auto < 0 or antes < self.limite or self.limite < 4:
+            return cortar(filas, self.limite)
+        cabeza = i_auto - 1 if filas[i_auto - 1][0] == "titulo" else i_auto
+        return cortar(filas[:cabeza], self.limite - 2) + cortar(filas[cabeza:], 2)
 
     def _alto(self, i):
         return ALTO_TITULO if self.filas[i][0] == "titulo" else ALTO_FILA
@@ -638,6 +655,14 @@ class Continuacion(QWidget):
                                            "energía). Lo que elegiste para «a continuación» no se mueve.")
                 self.bt_ordenar.clicked.connect(lambda _=False: self.dj.ordenar_cola())
                 cab.addWidget(self.bt_ordenar)
+                # el resto de herramientas de DJ de la cola, en un menú para no llenar la cabecera
+                self.bt_mas_dj = QPushButton("Más de DJ")
+                self.bt_mas_dj.setObjectName("enlace")
+                self.bt_mas_dj.setCursor(Qt.PointingHandCursor)
+                self.bt_mas_dj.setToolTip("¿Qué sigue?, energía de la cola, deshacer el orden, plantillas para el "
+                                          "próximo cambio y tus cambios guardados")
+                self.bt_mas_dj.clicked.connect(self._menu_dj)
+                cab.addWidget(self.bt_mas_dj)
             self.ch_dj = Chip("DJ en vivo")
             self.ch_dj.clicked.connect(lambda si: self.dj.fijar_en_vivo(si))
             cab.addWidget(self.ch_dj)
@@ -650,6 +675,26 @@ class Continuacion(QWidget):
         self.bt_todo.hide()
         cab.addWidget(self.bt_todo)
         v.addLayout(cab)
+        # «DJ en vivo»: cómo va la siguiente, siempre a la vista (antes solo en la ayuda flotante)
+        fila_dj = QHBoxLayout()
+        fila_dj.setContentsMargins(0, 0, 4, 0)
+        self.et_dj = QLabel("")
+        self.et_dj.setObjectName("secundario")
+        self.et_dj.setWordWrap(True)
+        self.et_dj.setContentsMargins(10, 0, 10, 2)
+        self.et_dj.hide()
+        fila_dj.addWidget(self.et_dj, 1)
+        # desde el DJ en vivo: elegir con la rueda armónica cuál entra después
+        self.bt_dj_sigue = QPushButton("¿Qué sigue?")
+        self.bt_dj_sigue.setObjectName("enlace")
+        self.bt_dj_sigue.setCursor(Qt.PointingHandCursor)
+        self.bt_dj_sigue.setToolTip("Elige con la rueda armónica la canción que mejor entra después")
+        self.bt_dj_sigue.clicked.connect(lambda _=False: self.que_sigue())
+        self.bt_dj_sigue.hide()
+        fila_dj.addWidget(self.bt_dj_sigue, 0, Qt.AlignTop)
+        v.addLayout(fila_dj)
+        if self.dj is not None:
+            self._pintar_dj()
         self.fichas = FilaDesplazable(6)
         self.fichas.h.setContentsMargins(10, 0, 0, 0)
         self.chips = {}
@@ -685,11 +730,69 @@ class Continuacion(QWidget):
     def _pintar_dj(self):
         si = self.dj.en_vivo
         self.ch_dj.setChecked(si)
+        et = getattr(self, "et_dj", None)
+        if et is not None:
+            estado = getattr(self.dj, "estado_siguiente", lambda: "")() if si else ""
+            et.setText(estado)
+            et.setVisible(bool(estado))
+            self.bt_dj_sigue.setVisible(bool(estado) and self.r.actual is not None)
         que = self.dj.descripcion()
         self.ch_dj.setToolTip(
             ("Encendido: cada canción entra en la siguiente a golpe, como en una sesión de DJ."
              + (f"\nAhora: {que}" if que else "")) if si else
             "Enlaza cada canción con la siguiente a golpe y al mismo tempo, como un DJ")
+
+    # ------------------------------------------------------------ herramientas de DJ
+    def _menu_dj(self):
+        from .. import set_dj
+        m = QMenu(self)
+        m.addAction("¿Qué sigue? (rueda armónica)…", self.que_sigue)
+        m.addAction("Energía de la cola…", self.energia)
+        deshacer = m.addAction("Deshacer «Ordenar como DJ»", self.dj.deshacer_orden)
+        deshacer.setEnabled(self.dj.puede_deshacer_orden())
+        sub = m.addMenu("Plantilla para el próximo cambio")
+        actual = (self.dj.plantilla_siguiente or {}).get("clave")
+        for clave, nombre, ayuda, _d, _solo_pc in set_dj.PLANTILLAS:
+            a = sub.addAction(nombre, lambda k=clave: self._plantilla(k))
+            a.setCheckable(True)
+            a.setChecked(clave == actual)
+            a.setToolTip(ayuda)
+        sub.setToolTipsVisible(True)
+        sub.addSeparator()
+        sub.addAction("Sin plantilla (la elige el DJ)", lambda: self._plantilla(None))
+        sub.setEnabled(self.r._mirar_siguiente() is not None)
+        m.addAction("Tus cambios guardados…", self._grabadas)
+        m.exec(self.bt_mas_dj.mapToGlobal(QPoint(0, self.bt_mas_dj.height())))
+
+    def que_sigue(self):
+        from .que_sigue import abrir_que_sigue, poner_a_continuacion
+        elegida = abrir_que_sigue(self.ctx, self, self.r.actual)
+        if elegida is not None:
+            poner_a_continuacion(self.r, elegida)
+
+    def energia(self):
+        from .energia_set import abrir_energia, mover_en_cola
+        from .que_sigue import candidatas_de_la_cola
+        r = self.r
+        if r.actual is None:
+            self.ctx.aviso.emit("Pon algo a sonar para ver la energía de la cola")
+            return
+        pistas = [r.actual] + candidatas_de_la_cola(r)
+
+        def aplicar(sug, lista):
+            mover_en_cola(r, sug["pista"], lista[sug["despues_de"]])
+            return [r.actual] + candidatas_de_la_cola(r)
+        abrir_energia(self.ctx, self, pistas, r._analisis_de, aplicar, titulo="Energía de la cola")
+
+    def _plantilla(self, clave):
+        try:
+            self.dj.fijar_plantilla(clave)
+        except ValueError:
+            pass
+
+    def _grabadas(self):
+        from .cambios_grabados import abrir_grabadas
+        abrir_grabadas(self.ctx, self)
 
     def _elegir(self, clave):
         elegir = getattr(self.r, "elegir_mix", None)

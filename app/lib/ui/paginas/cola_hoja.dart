@@ -7,6 +7,8 @@ import '../../nucleo/coleccion.dart';
 import '../../reproduccion/cola_ops.dart';
 import '../comunes.dart';
 import '../dj_en_vivo_boton.dart';
+import '../energia_set_hoja.dart';
+import '../que_sigue_hoja.dart';
 import '../plataforma.dart';
 import '../servicios.dart';
 import '../tema.dart';
@@ -46,6 +48,34 @@ class HojaCola extends StatelessWidget {
 class ColaLista extends StatelessWidget {
   const ColaLista({super.key, this.scroll});
   final ScrollController? scroll;
+
+  /// «¿Qué sigue?» desde la cola: la elegida suena a continuación (si ya estaba en la cola, se mueve).
+  static Future<void> queSigue(BuildContext context) async {
+    final r = Caudal.of(context).reproductor;
+    final actual = r.actual;
+    if (actual == null) return;
+    final p = await abrirQueSigue(context, actual: actual);
+    if (p != null) r.tocarDespues(p);
+  }
+
+  /// La energía de lo que suena y lo que viene (hasta 40), con ideas para levantarla.
+  static Future<void> energia(BuildContext context) {
+    final s = Caudal.of(context);
+    final r = s.reproductor;
+    final pistas = [?r.actual, ...r.proximas, ...r.siguientesDeContexto].take(40).toList();
+    return abrirEnergia(
+      context,
+      pistas: pistas,
+      analisisDe: r.djVivo.ritmo,
+      titulo: 'Energía de la cola',
+      alAplicar: (sug, lista) {
+        final despues = sug.despuesDe >= 0 && sug.despuesDe < lista.length ? lista[sug.despuesDe] : null;
+        r.moverDetrasDe(sug.pista, despues);
+        s.avisar('«${sug.pista['titulo'] ?? 'Esa canción'}» movida para levantar la energía');
+        return [?r.actual, ...r.proximas, ...r.siguientesDeContexto].take(40).toList();
+      },
+    );
+  }
 
   Widget _movible({
     required Key key,
@@ -169,6 +199,13 @@ class ColaLista extends StatelessWidget {
                 return FilaPista(pista: siguientes[i], alPulsar: () => r.saltarA(r.pos + 1 + i), seleccionable: false);
               }),
             ],
+            // las herramientas del DJ: qué entra mejor después (rueda armónica) y la energía de la cola; al final,
+            // como el interruptor, para no mover la cola
+            if (r.actual != null && (r.proximas.isNotEmpty || siguientes.isNotEmpty))
+              SliverToBoxAdapter(child: HerramientasCola(
+                alQueSigue: () => ColaLista.queSigue(context),
+                alEnergia: () => ColaLista.energia(context),
+              )),
             // «DJ en vivo»: toda la cola suena como un set (dj_en_vivo_boton.dart); al final, para no mover la cola
             const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(8, 14, 8, 0), child: DjEnVivoCola())),
             // por encima del indicador de inicio del iPhone
@@ -210,5 +247,33 @@ class _PedirNombreState extends State<_PedirNombre> {
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
           FilledButton(onPressed: () => Navigator.pop(context, _c.text), child: const Text('Guardar')),
         ],
+      );
+}
+
+/// Los dos botones del DJ bajo lo que suena (sin servicios: se prueban tal cual).
+class HerramientasCola extends StatelessWidget {
+  const HerramientasCola({super.key, required this.alQueSigue, required this.alEnergia});
+  final VoidCallback alQueSigue;
+  final VoidCallback alEnergia;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
+        child: Wrap(spacing: 8, runSpacing: 4, children: [
+          ActionChip(
+            key: const ValueKey('cola-que-sigue'),
+            avatar: const Icon(Icons.donut_large_rounded, size: 18),
+            label: const Text('¿Qué sigue?'),
+            tooltip: 'Qué canción de la cola encaja mejor después, por tono y tempo',
+            onPressed: alQueSigue,
+          ),
+          ActionChip(
+            key: const ValueKey('cola-energia'),
+            avatar: const Icon(Icons.show_chart_rounded, size: 18),
+            label: const Text('Energía de la cola'),
+            tooltip: 'Dónde se estanca o cae la energía y qué canción la levantaría',
+            onPressed: alEnergia,
+          ),
+        ]),
       );
 }

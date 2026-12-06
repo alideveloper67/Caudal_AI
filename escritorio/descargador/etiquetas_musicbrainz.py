@@ -35,9 +35,13 @@ _ultima = [0.0]
 def _esperar_turno(intervalo=1.05):
     """Una petición por segundo para todo Caudal (lo que pide MusicBrainz)."""
     with _cerrojo:
-        falta = _ultima[0] + intervalo - time.monotonic()
-        if falta > 0:
-            time.sleep(falta)
+        # En Windows time.monotonic() avanza a saltos de ~15 ms: tras un sleep exacto puede leer
+        # algo menos del intervalo. Se espera hasta que el reloj lo marque de verdad.
+        while True:
+            falta = _ultima[0] + intervalo - time.monotonic()
+            if falta <= 0:
+                break
+            time.sleep(max(falta, 0.005))
         _ultima[0] = time.monotonic()
 
 

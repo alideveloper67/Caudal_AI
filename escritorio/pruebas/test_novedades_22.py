@@ -184,10 +184,10 @@ def test_chat_envia_aunque_el_carril_normal_este_lleno(app):
     assert [m["texto"] for m in s.msgs] == ["hola"]
 
     # lo que suena: sin nada, avisa; con una canción, la manda
-    QTest.mouseClick(p.bt_suena, Qt.LeftButton)
+    p.bt_suena.menu().actions()[0].trigger()   # 🎵 abre un menú: «Enviar la canción que suena»
     assert "no suena nada" in ctx.avisos[-1]
     ctx.reproductor.actual = {"tipo": "pista", "video_id": "abc12345678", "titulo": "X", "artista": "Y"}
-    QTest.mouseClick(p.bt_suena, Qt.LeftButton)
+    p.bt_suena.menu().actions()[0].trigger()   # 🎵 abre un menú: «Enviar la canción que suena»
     esperar(app, lambda: len(s.msgs) == 2, "la canción enviada", 3)
     assert s.msgs[1]["pista"]["video_id"] == "abc12345678"
 

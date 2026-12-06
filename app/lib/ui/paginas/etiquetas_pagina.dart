@@ -9,13 +9,14 @@ import '../comunes.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'inicio.dart' show espacioInferior;
+import '../../nucleo/duracion_segura.dart';
 
 /// Busca en MusicBrainz para una canción: (propuestas, carátula de la mejor).
 typedef BuscarEtiquetas = Future<(List<Json>, Uint8List?)> Function(Json pista);
 
 Future<(List<Json>, Uint8List?)> _buscarReal(Json p) async {
   final props = await buscarEnMusicBrainz('${p['titulo'] ?? ''}', '${p['artista'] ?? ''}',
-      (p['duracion'] as num?) ?? 0);
+      segundosDeDouble(p['duracion']));
   if (props.isEmpty) return (props, null);
   return (props, await bajarPortada(props.first));
 }

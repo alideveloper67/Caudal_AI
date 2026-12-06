@@ -43,6 +43,15 @@ const int tiemposPorCompas = 4;
 /// Compases de una mezcla larga, normal y corta.
 const int compasesLargos = 16, compasesMezcla = 8, compasesCortos = 4;
 
+/// Si la siguiente es así de más tranquila (energía 0 a 1), la que suena se cierra con filtro en 8 compases:
+/// la bajada no suena a golpe (un cambio de graves la delata). Igual que `CAIDA_ENERGIA` de la PC.
+const double caidaEnergiaDj = 0.35;
+
+/// Un salto de energía así (hacia arriba o abajo) no deja mezclar 16 compases: como mucho 8.
+const double saltoEnergiaDj = 0.35;
+
+double _energiaDj(AnalisisRitmo a) => a.energia.clamp(0.0, 1.0);
+
 /// Etiqueta de la cadena de filtros del DJ (la orden es `af-command dj g <dB> equalizer@djg1`).
 const String etiquetaDj = 'dj';
 
@@ -425,7 +434,9 @@ TipoTransicion estiloTransicion(AnalisisRitmo? sale, AnalisisRitmo? entra,
   if (!mezclable) return TipoTransicion.corte;
   if (!puedeFiltrar) return TipoTransicion.fundido;
   final tono = armonia.compatibilidadTono(sale.camelot, sale.tonoConf, entra.camelot, entra.tonoConf);
-  return tono.relacion == 'choca' && tono.peso > 0.3 ? TipoTransicion.filtro : TipoTransicion.graves;
+  if (tono.relacion == 'choca' && tono.peso > 0.3) return TipoTransicion.filtro;
+  if (_energiaDj(sale) - _energiaDj(entra) > caidaEnergiaDj) return TipoTransicion.filtro;
+  return TipoTransicion.graves;
 }
 
 int _potenciaDe2(double compases) {
@@ -444,6 +455,7 @@ int _potenciaDe2(double compases) {
 ///   cargar la otra). Nunca se planea antes.
 /// * [puedeEstirar], [puedeFiltrar]: lo que tiene el motor de este teléfono.
 /// * [tipo], [segundos], [salida], [entrada]: lo que pidió la persona en la mesa del Mezclador (si no, se elige).
+/// * [compasesPlantilla]: los compases exactos que pide una plantilla («Filtro lento»: 16); manda sobre [segundos].
 /// * [fundidoBase]: lo que dura el fundido cuando no hay análisis.
 PlanTransicion planificarTransicion({
   required AnalisisRitmo? sale,
@@ -457,6 +469,7 @@ PlanTransicion planificarTransicion({
   double? segundos,
   double? salida,
   double? entrada,
+  int? compasesPlantilla,
   double fundidoBase = 8,
 }) {
   final rs = RejillaDj.de(sale), re = RejillaDj.de(entra);
@@ -498,14 +511,20 @@ PlanTransicion planificarTransicion({
   }
 
   final barS = rs.periodoEn(finS - 10) * tiemposPorCompas;
+  final cae = _energiaDj(s) - _energiaDj(e) > caidaEnergiaDj;
+  final salto = (_energiaDj(e) - _energiaDj(s)).abs() > saltoEnergiaDj;
   // compases del cambio
   int compases;
   if (estilo == TipoTransicion.corte) {
     compases = 0;
+  } else if (compasesPlantilla != null && compasesPlantilla > 0) {
+    compases = _potenciaDe2(compasesPlantilla.toDouble());
   } else if (segundos != null) {
     compases = _potenciaDe2(segundos / barS);
   } else if (estilo == TipoTransicion.filtro) {
-    compases = compasesCortos;
+    // la bajada de energía se cierra despacio; el choque de tonos, rápido (se pisan menos)
+    final tono = armonia.compatibilidadTono(s.camelot, s.tonoConf, e.camelot, e.tonoConf);
+    compases = cae && !(tono.relacion == 'choca' && tono.peso > 0.3) ? compasesMezcla : compasesCortos;
   } else if (!filtros) {
     compases = compasesCortos; // sin cambio de graves, cuanto más corto menos se pisan los graves
   } else {
@@ -513,6 +532,7 @@ PlanTransicion planificarTransicion({
     compases = tono.relacion == 'misma' || tono.relacion == 'relativa' || tono.relacion == 'adyacente'
         ? compasesLargos
         : compasesMezcla;
+    if (salto) compases = min(compases, compasesMezcla);
   }
 
   // el ancla: un uno de la que sale (inicio de frase si se puede) con sitio para el cambio antes del final
@@ -583,7 +603,12 @@ PlanTransicion planificarTransicion({
   final bpmTxt = '${s.bpm.round()} → ${e.bpm.round()} BPM';
   final motivo = switch (estilo) {
     TipoTransicion.graves => 'Mezcla de $compases compases con cambio de graves, al compás$nombreTono; $bpmTxt.',
-    TipoTransicion.filtro => 'Tonos que chocan$nombreTono: barrido de filtro de $compases compases; $bpmTxt.',
+    TipoTransicion.filtro => tipo == null && cae && auto == TipoTransicion.filtro &&
+            armonia.compatibilidadTono(s.camelot, s.tonoConf, e.camelot, e.tonoConf).relacion != 'choca'
+        ? 'La siguiente es más tranquila: la que suena se cierra con filtro en $compases compases; $bpmTxt.'
+        : tipo == TipoTransicion.filtro
+            ? 'Barrido de filtro de $compases compases$nombreTono; $bpmTxt.'
+            : 'Tonos que chocan$nombreTono: barrido de filtro de $compases compases; $bpmTxt.',
     TipoTransicion.corte => dif > maxEstiramiento
         ? 'Tempos muy distintos ($bpmTxt): corte limpio en el uno.'
         : 'Corte limpio en el uno; $bpmTxt.',

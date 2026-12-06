@@ -7,11 +7,16 @@ import '../../nucleo/analizador_ritmo.dart';
 import '../../nucleo/coleccion.dart';
 import '../../nucleo/mezcla_dj.dart';
 import '../../nucleo/ritmo.dart';
+import '../../nucleo/set_dj.dart';
+import '../cambios_guardados_hoja.dart';
 import '../comunes.dart';
+import '../energia_set_hoja.dart';
+import '../que_sigue_hoja.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'mashup_aviso.dart';
 import 'platos_pagina.dart';
+import '../../nucleo/duracion_segura.dart';
 
 /// La mesa del Mezclador: se arma un set con canciones de la cola, de Tus me
 /// gusta o de tus listas, se ordena (a mano o «como un DJ»), y por cada paso se
@@ -267,7 +272,7 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
       final origen = await _origenDe(p);
       AnalisisRitmo? r;
       if (origen != null) {
-        r = await a.analizar('${p['clave']}', origen, duracion: ((p['duracion'] as num?) ?? 0).toDouble());
+        r = await a.analizar('${p['clave']}', origen, duracion: segundosDeDouble(p['duracion']));
       }
       if (r == null || !r.valido) fallos++;
       if (!mounted) return;
@@ -303,22 +308,46 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
     if (conRitmo < 2) {
       return s.avisar('Hace falta conocer el ritmo de al menos dos canciones para ordenarlas.');
     }
+    final antes = List.of(_items);
+    final nuevo = ordenarComoDj(_pasos, _ritmo, separarArtistas: true);
+    final porPaso = Map<PasoMezcla, _Item>.identity()..addAll({for (final i in _items) i.paso: i});
+    final despues = [for (final p in nuevo) porPaso[p]!];
+    final resumen = resumenOrden([for (final i in antes) i.paso.pista], [for (final i in despues) i.paso.pista],
+        _ritmoDePista).texto;
+    if ([for (final i in antes) i.id].join(',') == [for (final i in despues) i.id].join(',')) {
+      return s.avisar('El set ya estaba en el mejor orden: $resumen');
+    }
     setState(() {
-      final nuevo = ordenarComoDj(_pasos, _ritmo);
-      final porPaso = {for (final i in _items) i.paso: i};
       _items
         ..clear()
-        ..addAll([for (final p in nuevo) porPaso[p]!]);
+        ..addAll(despues);
       _abierto = null;
     });
-    s.avisar('Set ordenado por tempo, tono y energía');
+    s.avisar('Set ordenado por tempo, tono y energía: $resumen', deshacer: () => _volverA(antes));
+  }
+
+  AnalisisRitmo? _ritmoDePista(Json p) => _ritmo['${p['clave']}'];
+
+  /// «Deshacer» de ordenar o mezclar: la mesa vuelve a estar como antes (orden y cambios).
+  void _volverA(List<_Item> antes) {
+    if (!mounted) return;
+    setState(() {
+      _items
+        ..clear()
+        ..addAll(antes);
+      _abierto = null;
+    });
+    Caudal.leer(context).avisar('Orden deshecho: el set vuelve a estar como antes');
   }
 
   Future<void> _mezclarAuto(PerfilMezcla perfil) async {
     await _analizarTodo();
     if (!mounted) return;
     final s = Caudal.leer(context);
+    final antes = [for (final i in _items) _Item(i.id, i.paso)];
     final nuevos = mezclaAutomatica([for (final i in _items) i.paso.pista], perfil, _ritmo);
+    final resumen = resumenOrden([for (final i in antes) i.paso.pista], [for (final p in nuevos) p.pista],
+        _ritmoDePista).texto;
     setState(() {
       _items
         ..clear()
@@ -326,9 +355,12 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
       _abierto = null;
     });
     final sin = _items.where((i) => _ritmoDe(i.paso)?.valido != true).length;
-    s.avisar(sin == 0
-        ? 'Mezcla «${perfil.nombre}» lista'
-        : 'Mezcla «${perfil.nombre}» lista; en $sin ${sin == 1 ? 'canción' : 'canciones'} sin ritmo se mezcla por duración');
+    s.avisar(
+        sin == 0
+            ? 'Mezcla «${perfil.nombre}» lista: $resumen'
+            : 'Mezcla «${perfil.nombre}» lista: $resumen; en $sin ${sin == 1 ? 'canción' : 'canciones'} sin ritmo '
+                'se mezcla por duración',
+        deshacer: antes.length >= 2 ? () => _volverA(antes) : null);
   }
 
   Future<void> _elegirPerfil() async {
@@ -364,6 +396,109 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
       ),
     );
     if (p != null) await _mezclarAuto(p);
+  }
+
+  /// Aplica una plantilla («Subida de fiesta», «Corte seco»…) a un cambio. En la mesa un cambio dura como mucho
+  /// 16 s: el «Filtro lento» de 16 compases se queda en eso aquí (en el DJ en vivo dura los compases enteros).
+  Future<void> _plantilla(_Item it) async {
+    final c = await elegirPlantillaDj(context, conNinguna: false);
+    final pl = plantillaDj(c);
+    if (pl == null || !mounted) return;
+    setState(() => it.paso = pasoDePlantilla(pl, it.paso, ritmo: _ritmoDe(it.paso)));
+    final largo = segundosDePlantilla(pl, _ritmoDe(it.paso));
+    Caudal.leer(context).avisar(largo > fundidoMax + 0.5
+        ? 'Cambio «${pl.nombre}»: en la mesa dura como mucho ${fundidoMax.round()} s'
+        : 'Cambio «${pl.nombre}»');
+  }
+
+  /// Guarda el cambio (con el ecualizador de la que entra) para que el DJ en vivo lo repita en parejas parecidas.
+  Future<void> _guardarCambio(_Item it) async {
+    final i = _indiceDe(it.id);
+    if (i < 0 || i + 1 >= _items.length) return;
+    final s = Caudal.leer(context);
+    final sig = _items[i + 1].paso;
+    try {
+      await CambiosGrabados.guardar(s.coleccion, _ritmoDe(it.paso), _ritmoDe(sig), it.paso,
+          nombre: '«${it.paso.pista['titulo'] ?? 'Esta'}» → «${sig.pista['titulo'] ?? 'la siguiente'}»',
+          eqEntra: sig.eq);
+    } on FormatException catch (e) {
+      return s.avisar('${e.message}: toca «Detectar el ritmo de todas» primero.');
+    }
+    await s.reproductor.olvidarGrabadasDj();
+    s.avisar('Cambio guardado: con «DJ en vivo», las parejas parecidas entrarán así');
+  }
+
+  /// Las que se pueden sugerir para el set: la cola y Tus me gusta (sin las que ya están en la mesa).
+  Future<List<Json>> _candidatas() async {
+    final s = Caudal.leer(context);
+    final r = s.reproductor;
+    final ya = {for (final i in _items) '${i.paso.pista['clave']}'};
+    List<Json> gusta;
+    try {
+      gusta = (await s.coleccion.listaMeGusta()).take(150).toList();
+    } catch (_) {
+      gusta = const [];
+    }
+    final salida = <Json>[];
+    for (final p in [?r.actual, ...r.proximas, ...r.siguientesDeContexto, ...gusta]) {
+      final c = '${p['clave'] ?? ''}';
+      if (c.isNotEmpty && ya.add(c)) salida.add(p);
+    }
+    return salida;
+  }
+
+  AnalisisRitmo? _ritmoDeCualquiera(Json p) =>
+      _ritmoDePista(p) ?? _analizador?.de('${p['clave']}') ?? Caudal.leer(context).reproductor.djVivo.ritmo(p);
+
+  Future<void> _queSigue() async {
+    if (_items.isEmpty) return;
+    final candidatas = await _candidatas();
+    if (!mounted) return;
+    final ultima = _items.last.paso.pista;
+    final elegida = await showModalBottomSheet<Json>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.8,
+        maxChildSize: 0.95,
+        builder: (ctx, scroll) => QueSigueContenido(
+          actual: ultima,
+          analisisActual: _ritmoDeCualquiera(ultima),
+          sugerencias: queSigue(ultima, _ritmoDeCualquiera(ultima), candidatas, _ritmoDeCualquiera),
+          textoBoton: 'Añadir al set',
+          scroll: scroll,
+          alElegir: (p) => Navigator.pop(ctx, p),
+        ),
+      ),
+    );
+    if (elegida == null || !mounted) return;
+    setState(() => _poner([elegida]));
+    Caudal.leer(context).avisar('«${elegida['titulo'] ?? 'Esa canción'}» añadida al final del set');
+  }
+
+  Future<void> _energia() async {
+    final extras = (await _candidatas()).take(60).toList();
+    if (!mounted) return;
+    await abrirEnergia(
+      context,
+      pistas: [for (final i in _items) i.paso.pista],
+      analisisDe: _ritmoDeCualquiera,
+      extras: extras,
+      alAplicar: (sug, pistas) {
+        // la misma cuenta que la hoja (moverDetras) y la mesa se rehace con esos mismos pasos
+        final nueva = moverDetras(pistas, sug.pista, sug.despuesDe);
+        final porPista = Map<Json, _Item>.identity()..addAll({for (final i in _items) i.paso.pista: i});
+        setState(() {
+          _items
+            ..clear()
+            ..addAll([for (final p in nueva) porPista[p] ?? _Item(_siguienteId++, PasoMezcla(pista: p))]);
+          _abierto = null;
+        });
+        return nueva;
+      },
+    );
   }
 
   Future<void> _editarTempo(_Item it) async {
@@ -522,6 +657,9 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
             onSelected: (v) {
               if (v == 'ordenar') _ordenar();
               if (v == 'analizar') _analizarTodo();
+              if (v == 'que_sigue') _queSigue();
+              if (v == 'energia') _energia();
+              if (v == 'guardados') abrirCambiosGuardados(context);
             },
             itemBuilder: (_) => [
               PopupMenuItem(
@@ -535,6 +673,23 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
                 enabled: !_analizando,
                 child: const _ItemMenu(Icons.graphic_eq_rounded, 'Detectar el ritmo de todas',
                     'Lo hace solo; tarda unos segundos por canción'),
+              ),
+              PopupMenuItem(
+                value: 'que_sigue',
+                enabled: n >= 1,
+                child: const _ItemMenu(Icons.donut_large_rounded, '¿Qué sigue?',
+                    'Qué canción encaja detrás de la última, por tono y tempo'),
+              ),
+              PopupMenuItem(
+                value: 'energia',
+                enabled: n >= 2,
+                child: const _ItemMenu(Icons.show_chart_rounded, 'Energía del set',
+                    'Dónde se estanca o cae, y qué la levantaría'),
+              ),
+              const PopupMenuItem(
+                value: 'guardados',
+                child: _ItemMenu(Icons.bookmark_outline_rounded, 'Tus cambios guardados',
+                    'Los que el DJ en vivo repite en parejas parecidas'),
               ),
             ],
           ),
@@ -610,6 +765,8 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
                 alEstilo: (perfil) => _estilo(it, perfil),
                 alProbar: () => _probar(it),
                 alIgualar: () => _igualarTodos(it.paso),
+                alPlantilla: () => _plantilla(it),
+                alGuardar: () => _guardarCambio(it),
               )
             else
               const SizedBox(height: Esp.s),
@@ -933,6 +1090,8 @@ class _Cambio extends StatefulWidget {
     required this.alEstilo,
     required this.alProbar,
     required this.alIgualar,
+    this.alPlantilla,
+    this.alGuardar,
   });
   final PasoMezcla paso;
   final PasoMezcla siguiente;
@@ -947,6 +1106,8 @@ class _Cambio extends StatefulWidget {
   final ValueChanged<PerfilMezcla> alEstilo;
   final VoidCallback alProbar;
   final VoidCallback alIgualar;
+  final VoidCallback? alPlantilla;
+  final VoidCallback? alGuardar;
 
   @override
   State<_Cambio> createState() => _CambioState();
@@ -1120,6 +1281,25 @@ class _CambioState extends State<_Cambio> {
             label: const Text('Probar este cambio'),
           ),
           TextButton(onPressed: widget.alIgualar, child: const Text('Usar este estilo en todos')),
+        ]),
+        Wrap(spacing: Esp.s, runSpacing: 4, children: [
+          if (widget.alPlantilla != null)
+            OutlinedButton.icon(
+              key: const ValueKey('cambio-plantilla'),
+              onPressed: widget.alPlantilla,
+              icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+              label: const Text('Plantilla'),
+            ),
+          if (widget.alGuardar != null)
+            Tooltip(
+              message: 'El DJ en vivo lo repetirá cuando dos canciones se parezcan a estas (tempo, tono y energía)',
+              child: OutlinedButton.icon(
+                key: const ValueKey('cambio-guardar'),
+                onPressed: widget.alGuardar,
+                icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                label: const Text('Guardar este cambio'),
+              ),
+            ),
         ]),
         const SizedBox(height: 4),
         InkWell(

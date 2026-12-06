@@ -1,7 +1,14 @@
-// «Platos»: el DJ a mano en el teléfono. Dos platos con onda por bandas, BPM y tono (Camelot), CUE y
-// puntos rápidos, bucles por pulsos, pitch con tono fijo, SYNC, empujar arrastrando la onda, ecualizador
-// de 3 bandas y filtro, volumen de canal, crossfader con curvas, efectos (corte, barrido, freno, repetir)
-// y grabar el set para pasarlo a un archivo con capítulos (y compartirlo o subirlo a la Comunidad).
+// «Platos»: el DJ a mano en el teléfono. Dos platos con onda a color por bandas (graves rojos, medios
+// verdes, agudos azules) con compases y frases, BPM y tono (Camelot), CUE y 8 pads de puntos rápidos por
+// canción (con color, sincronizados con la PC: «puntos_dj»), bucles por pulsos, pitch con tono fijo,
+// SYNC, empujar arrastrando la onda o girando la rueda, ecualizador de 3 bandas y filtro, volumen de
+// canal, crossfader con curvas, efectos (corte, barrido, freno, repetir), sampler con sonidos propios,
+// modo práctica con puntaje, «¿Qué sigue?» y grabar el set para pasarlo a un archivo con capítulos (y
+// compartirlo, subirlo a la Comunidad o sacar 15 s como historia).
+//
+// Piezas en archivos aparte (partes de esta misma biblioteca): platos_rueda.dart (ruedas jog),
+// platos_sampler.dart (sampler), platos_practica.dart (modo práctica), platos_set_historia.dart (el set a
+// historia) y platos_pads.dart (editar los pads).
 //
 // En vertical: plato A arriba, la mesa de mezcla en medio y el plato B abajo. En horizontal: los dos
 // platos a los lados y la mesa en medio. Todo lo que se toca mide al menos 44 dp.
@@ -13,6 +20,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -25,16 +35,31 @@ import '../../nucleo/coleccion.dart';
 import '../../nucleo/onda_plato.dart';
 import '../../nucleo/platos.dart';
 import '../../nucleo/platos_control.dart';
+import '../../nucleo/practica_dj.dart';
+import '../../nucleo/puntos_dj.dart';
+import '../../nucleo/que_suena.dart' show Grabador;
+import '../../nucleo/que_suena_grabador.dart';
 import '../../nucleo/render_set.dart';
 import '../../nucleo/ritmo.dart';
+import '../../nucleo/sampler_dj.dart';
 import '../../nucleo/set_grabado.dart';
+import '../../nucleo/set_historia.dart';
 import '../../reproduccion/motor_eleccion.dart';
 import '../../reproduccion/motor_plato.dart';
 import '../../reproduccion/reproductor.dart' show EstadoRepro;
 import '../comunes.dart';
+import '../que_sigue_hoja.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import 'historias_ui.dart' show CrearHistoriaPagina, CrearHistoriaPaginaState, historiasApiDe;
 import 'subir_musica_pagina.dart';
+import '../../nucleo/duracion_segura.dart';
+
+part 'platos_pads.dart';
+part 'platos_practica.dart';
+part 'platos_rueda.dart';
+part 'platos_sampler.dart';
+part 'platos_set_historia.dart';
 
 /// Cómo se saca la onda de detalle de un archivo (se cambia en las pruebas).
 typedef CargarOndaPlato = Future<OndaPlato?> Function(String origen);
@@ -42,11 +67,13 @@ typedef CargarOndaPlato = Future<OndaPlato?> Function(String origen);
 /// De dónde suena una pista (archivo o enlace), o null si no se puede (se cambia en las pruebas).
 typedef OrigenDePista = Future<String?> Function(Json pista);
 
-const _colorGraves = Color(0xFFFF5A36);
-const _colorMedios = Color(0xFF35D07F);
-const _colorAgudos = Color(0xFFBFE3FF);
+// la onda: graves rojos, medios verdes y agudos azules (como los equipos de DJ de tres bandas)
+const _colorGraves = Color(0xFFFF3B4E);
+const _colorMedios = Color(0xFF34E07C);
+const _colorAgudos = Color(0xFF4AA8FF);
 const _colorCue = Color(0xFFFFB020);
-const _coloresCues = [Color(0xFFFF4D6D), Color(0xFF35D07F), Color(0xFF4DA3FF), Color(0xFFFFB020)];
+
+Color _colorPad(Plato p, int i) => Color(p.colorCue(i));
 
 Color _colorPlato(String id) => id == 'a' ? C.acento : const Color(0xFFB69CFF);
 
@@ -60,6 +87,9 @@ class PlatosPagina extends StatefulWidget {
     this.soloWeb = false,
     this.vigilar = true,
     this.reloj,
+    this.carpetaSampler,
+    this.sintetizar,
+    this.grabador,
   });
 
   final CrearMotorPlato? crearMotor;
@@ -75,6 +105,15 @@ class PlatosPagina extends StatefulWidget {
 
   /// Reloj de la mesa (segundos que solo avanzan); las pruebas ponen uno a mano.
   final double Function()? reloj;
+
+  /// Dónde se guardan los sonidos del sampler (las pruebas ponen una carpeta temporal).
+  final Future<Directory> Function()? carpetaSampler;
+
+  /// Cómo se sintetizan los sonidos de fábrica (por defecto en otro hilo; las pruebas, al momento).
+  final Future<List<Float32List>> Function()? sintetizar;
+
+  /// El micrófono para grabar sonidos propios (las pruebas ponen uno de mentira).
+  final Grabador Function()? grabador;
 
   static Future<void> abrir(BuildContext context) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PlatosPagina()));
@@ -94,6 +133,12 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
   final Map<String, int> _pestana = {'a': 0, 'b': 0};
   final Map<String, double> _zoom = {'a': 6, 'b': 6};
   Map<String, Object?> _cuesGuardados = {};
+  PuntosDj? _puntos;
+
+  /// Lo que enseña el centro de la mesa: 0 mezcla (ecualizador y faders), 1 ruedas, 2 sampler.
+  int _modoMesa = 0;
+  final _sampler = _EstadoSampler();
+  _EstadoPractica? _practica;
 
   bool get _web => kIsWeb || widget.soloWeb;
   bool get _sinMpv => widget.crearMotor == null && EleccionMotor.actual == MotorSonido.android;
@@ -114,6 +159,8 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
     final a = _analizador = AnalizadorRitmo(s.coleccion);
     unawaited(a.cargar().catchError((_) {}));
     unawaited(_leerCues());
+    final puntos = _puntos = PuntosDj(s.coleccion);
+    unawaited(puntos.cargar().catchError((_) {}));
     // los platos suenan solos: lo que sonaba en el reproductor se pausa
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
@@ -125,6 +172,8 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
   @override
   void dispose() {
     _relojGrabar?.cancel();
+    _practica?.cerrar();
+    _sampler.cerrar();
     unawaited(_avisos?.cancel());
     _mesa?.removeListener(_alMesa);
     _mesa?.dispose();
@@ -152,21 +201,25 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
     } catch (_) {}
   }
 
-  void _guardarCues(String clave, double cue, List<double?> cues) {
+  void _guardarCues(String clave, double cue, List<double?> cues, List<int?> colores) {
     if (clave.isEmpty || !mounted) return;
-    _cuesGuardados[clave] = {'cue': cue, 'cues': cues};
+    // los pads viajan con la cuenta («puntos_dj»); el CUE principal se queda en el teléfono
+    unawaited(_puntos?.guardar(clave, PuntosCancion(puntos: cues, colores: colores)).catchError((_) {}));
+    _cuesGuardados[clave] = {'cue': cue};
     while (_cuesGuardados.length > 400) {
       _cuesGuardados.remove(_cuesGuardados.keys.first);
     }
     unawaited(Caudal.leer(context).coleccion.guardarEstado('platos_cues', _cuesGuardados).catchError((_) {}));
   }
 
-  (double?, List<double?>?) _cuesDe(String clave) {
+  /// El CUE guardado de la canción y sus pads («puntos_dj», con lo último que llegó de la PC).
+  Future<(double?, PuntosCancion)> _cuesDe(String clave) async {
     final d = _cuesGuardados[clave];
-    if (d is! Map) return (null, null);
-    final c = d['cue'] is num ? (d['cue'] as num).toDouble() : null;
-    final l = d['cues'] is List ? [for (final x in d['cues'] as List) x is num ? x.toDouble() : null] : null;
-    return (c, l);
+    final c = d is Map && d['cue'] is num ? (d['cue'] as num).toDouble() : null;
+    final puntos = _puntos;
+    if (puntos == null) return (c, PuntosCancion());
+    await puntos.cargar().catchError((_) {});
+    return (c, puntos.de(clave));
   }
 
   // ------------------------------------------------------------ cargar una canción
@@ -193,7 +246,6 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
   Future<void> _cargarEn(String id) async {
     final mesa = _mesa!;
     final p = mesa.plato(id);
-    final s = Caudal.leer(context);
     if (p.sonando && mesa.ganancia(p) > 0.05) {
       final si = await confirmar(context, 'El plato ${id.toUpperCase()} está sonando',
           'Se oye en la mezcla. Si cargas otra canción, esta se corta.', si: 'Cargar otra');
@@ -207,22 +259,31 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
       builder: (_) => _HojaElegirPlato(plato: id, buscar: widget.buscar),
     );
     if (pista == null || !mounted) return;
+    await _cargarPista(id, pista);
+  }
+
+  /// Carga [pista] en el plato [id] (con su CUE, sus pads, su onda y su ritmo). false si no se pudo.
+  Future<bool> _cargarPista(String id, Json pista) async {
+    final mesa = _mesa!;
+    final s = Caudal.leer(context);
     final origen = await _origen(pista);
-    if (!mounted) return;
+    if (!mounted) return false;
     if (origen == null) {
       s.avisar('No se puede abrir «${pista['titulo'] ?? 'esa canción'}»: no está en el teléfono y no hay conexión.');
-      return;
+      return false;
     }
     final clave = '${pista['clave'] ?? ''}';
     final ritmo = _analizador?.de(clave);
-    final (cue, cues) = _cuesDe(clave);
+    final (cue, puntos) = await _cuesDe(clave);
+    if (!mounted) return false;
     setState(() => _onda[id] = null);
-    final ok = await mesa.cargar(id, pista, origen, ritmo: ritmo, cue: cue, cues: cues);
-    if (!ok || !mounted) return;
+    final ok = await mesa.cargar(id, pista, origen, ritmo: ritmo, cue: cue, cues: puntos.puntos, colores: puntos.colores);
+    if (!ok || !mounted) return false;
     unawaited((widget.cargarOnda ?? ondaPlatoDe)(origen).then((o) {
       if (mounted && mesa.plato(id).clave == clave) setState(() => _onda[id] = o);
     }).catchError((_) {}));
     if (ritmo == null || ritmo.necesitaAnalisis) unawaited(_analizar(id, clave, origen, pista));
+    return true;
   }
 
   Future<void> _analizar(String id, String clave, String origen, Json pista) async {
@@ -231,7 +292,7 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
     setState(() => _analizando[id] = true);
     AnalisisRitmo? r;
     try {
-      r = await a.analizar(clave, origen, duracion: ((pista['duracion'] as num?) ?? 0).toDouble());
+      r = await a.analizar(clave, origen, duracion: segundosDeDouble(pista['duracion']));
     } catch (_) {}
     if (!mounted) return;
     setState(() => _analizando[id] = false);
@@ -272,7 +333,328 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
       useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: C.panel,
-      builder: (_) => _HojaSet(set: set, origenDe: _origen),
+      builder: (_) => _HojaSet(set: set, origenDe: _origen, muestras: _sampler.archivos),
+    );
+  }
+
+  // ------------------------------------------------------------ ¿Qué sigue?
+
+  /// El plato que más se oye ahora (o el que tenga canción).
+  Plato? get _platoPrincipal {
+    final mesa = _mesa!;
+    final sonando = [for (final p in mesa.platos) if (p.cargado && p.sonando) p]
+      ..sort((x, y) => mesa.ganancia(y).compareTo(mesa.ganancia(x)));
+    if (sonando.isNotEmpty) return sonando.first;
+    for (final p in mesa.platos) {
+      if (p.cargado) return p;
+    }
+    return null;
+  }
+
+  /// Abre «¿Qué sigue?» con la canción que más se oye y carga la elegida en el otro plato.
+  Future<void> _queSigue() async {
+    final mesa = _mesa!;
+    final p = _platoPrincipal;
+    final s = Caudal.leer(context);
+    if (p == null) {
+      s.avisar('Carga una canción en un plato y te digo qué mezcla bien después.');
+      return;
+    }
+    final candidatas = <Json>[];
+    try {
+      final vistas = <String>{p.clave};
+      final r = s.reproductor;
+      for (final x in [...r.proximas, ...r.siguientesDeContexto, ...await s.coleccion.listaMeGusta()]) {
+        final c = '${x['clave'] ?? ''}';
+        if (c.isNotEmpty && vistas.add(c)) candidatas.add(x);
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    final actual = <String, dynamic>{...?p.pista};
+    final r = p.ritmo;
+    if (r != null && r.valido) {
+      actual.putIfAbsent('bpm', () => r.bpm);
+      if (r.camelotFiable.isNotEmpty) actual.putIfAbsent('camelot', () => r.camelotFiable);
+    }
+    final destino = mesa.otro(p);
+    final elegida = await abrirQueSigue(context, actual: actual, candidatas: candidatas,
+        textoBoton: 'Cargar en el plato ${destino.id.toUpperCase()}');
+    if (elegida == null || !mounted) return;
+    if (destino.sonando && mesa.ganancia(destino) > 0.05) {
+      final si = await confirmar(context, 'El plato ${destino.id.toUpperCase()} está sonando',
+          'Se oye en la mezcla. Si cargas «${elegida['titulo'] ?? 'la canción'}», la de ahora se corta.', si: 'Cargar');
+      if (!si || !mounted) return;
+    }
+    await _cargarPista(destino.id, elegida);
+  }
+
+  // ------------------------------------------------------------ pads
+
+  void _editarPads(String id) => showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        backgroundColor: C.panel,
+        builder: (_) => _HojaPads(mesa: _mesa!, plato: id),
+      );
+
+  // ------------------------------------------------------------ sampler
+
+  static Future<Directory> _carpetaSonidos() async {
+    final d = Directory('${(await getApplicationDocumentsDirectory()).path}/Platos/Sonidos');
+    await d.create(recursive: true);
+    return d;
+  }
+
+  /// Prepara el sampler la primera vez que se abre (o de nuevo tras cambiar un sonido): sintetiza los
+  /// de fábrica, lee los propios, escribe el banco y lo abre en sus motores (aparte de los platos).
+  Future<void> _prepararSampler({bool forzar = false}) async {
+    final e = _sampler;
+    if (e.preparando || (e.motor != null && !forzar)) return;
+    setState(() {
+      e.preparando = true;
+      e.fallo = null;
+    });
+    final s = Caudal.leer(context);
+    try {
+      final conf = await s.coleccion.estado(_EstadoSampler.claveAjustes);
+      e.leerAjustes(conf);
+      final fabrica = await (widget.sintetizar ?? _sintetizarFabrica)();
+      final dir = await (widget.carpetaSampler ?? _carpetaSonidos)();
+      final pads = <SonidoPad>[];
+      final archivos = <String, String>{};
+      for (var i = 0; i < padsSampler; i++) {
+        final propio = e.propios[i];
+        SonidoPad? pad;
+        if (propio != null) {
+          try {
+            final w = leerWav(await File(propio.$2).readAsBytes());
+            if (w != null && w.$1.isNotEmpty) {
+              pad = SonidoPad(id: 'propio:${propio.$2.split(RegExp(r'[\\/]')).last}', nombre: propio.$1,
+                  audio: w.$2 == hzSampler ? w.$1 : (limpiarPropio(w.$1, w.$2) ?? w.$1), archivo: propio.$2);
+            }
+          } catch (_) {}
+          if (pad == null) e.propios[i] = null; // el archivo ya no está: vuelve el de fábrica
+        }
+        if (pad == null) {
+          final f = sonidosFabrica[i];
+          final ruta = '${dir.path}/fabrica_${f.id}_v1.wav';
+          final archivo = File(ruta);
+          if (!await archivo.exists()) await archivo.writeAsBytes(wavMono16(fabrica[i]), flush: true);
+          pad = SonidoPad(id: f.id, nombre: f.nombre, audio: fabrica[i]);
+          archivos[f.id] = ruta;
+        } else {
+          archivos[pad.id] = pad.archivo!;
+        }
+        pads.add(pad);
+      }
+      final banco = BancoSampler.de([for (final p in pads) p.audio]);
+      final ruta = '${dir.path}/banco_${DateTime.now().microsecondsSinceEpoch}.wav';
+      await File(ruta).writeAsBytes(banco.wav, flush: true);
+      // los bancos viejos sobran
+      try {
+        for (final f in dir.listSync()) {
+          final n = f.path.split(RegExp(r'[\\/]')).last;
+          if (n.startsWith('banco_') && f.path != ruta) f.deleteSync();
+        }
+      } catch (_) {}
+      final motor = e.motor ??= SamplerPlatos(
+        crearMotor: widget.crearMotor ?? crearMotorPlatoMpv,
+        alSonar: (id, g, voz) => _mesa?.anotarMuestra(id, g, voz: voz),
+        esperaPulso: () => _mesa?.hastaElPulso(),
+      );
+      motor
+        ..alCompas = e.alCompas
+        ..volumen = e.volumen;
+      await motor.preparar(pads, ruta, banco);
+      e
+        ..pads = pads
+        ..archivos = archivos;
+    } catch (_) {
+      e.fallo = 'No se pudieron preparar los sonidos del sampler. Inténtalo otra vez.';
+    }
+    if (!mounted) return;
+    setState(() => e.preparando = false);
+  }
+
+  void _tocarSampler(int i) {
+    final e = _sampler;
+    final espera = e.motor?.tocar(i);
+    if (espera == null) {
+      if (e.fallo == null) unawaited(_prepararSampler());
+      return;
+    }
+    HapticFeedback.lightImpact();
+    e.destello(i, espera, () {
+      if (mounted) setState(() {});
+    });
+    setState(() {});
+  }
+
+  void _alternarCompasSampler() {
+    final e = _sampler;
+    setState(() {
+      e.alCompas = !e.alCompas;
+      e.motor?.alCompas = e.alCompas;
+    });
+    if (e.alCompas && _mesa?.platoQueMarca == null) {
+      Caudal.leer(context).avisar('«Al compás» espera al siguiente golpe del plato que suena; ahora no suena nada con ritmo, así que sale al momento.');
+    }
+    _guardarAjustesSampler();
+  }
+
+  void _volumenSampler(double v) {
+    final e = _sampler;
+    setState(() => e.volumen = v.clamp(0.0, 1.0));
+    unawaited(e.motor?.ponerVolumen(e.volumen));
+    _guardarAjustesSampler();
+  }
+
+  void _guardarAjustesSampler() =>
+      unawaited(Caudal.leer(context).coleccion.guardarEstado(_EstadoSampler.claveAjustes, _sampler.ajustes()).catchError((_) {}));
+
+  /// Cambiar el sonido de un pad: grabarlo, elegir un archivo o volver al de fábrica.
+  Future<void> _editarSonido(int i) async {
+    final e = _sampler;
+    final cambio = await showModalBottomSheet<_CambioSonido>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: C.panel,
+      builder: (_) => _HojaSonido(
+        pad: i,
+        actual: i < e.pads.length ? e.pads[i] : null,
+        propio: e.propios[i] != null,
+        grabador: widget.grabador ?? GrabadorMicrofono.new,
+        alProbar: () => _tocarSampler(i),
+      ),
+    );
+    if (cambio == null || !mounted) return;
+    if (cambio.audio == null) {
+      final viejo = e.propios[i];
+      e.propios[i] = null;
+      if (viejo != null && !e.propios.any((p) => p?.$2 == viejo.$2)) {
+        try {
+          await File(viejo.$2).delete();
+        } catch (_) {}
+      }
+    } else {
+      try {
+        final dir = await (widget.carpetaSampler ?? _carpetaSonidos)();
+        final ruta = '${dir.path}/propio_${DateTime.now().millisecondsSinceEpoch}.wav';
+        await File(ruta).writeAsBytes(wavMono16(cambio.audio!), flush: true);
+        e.propios[i] = (cambio.nombre, ruta);
+      } catch (_) {
+        if (mounted) Caudal.leer(context).avisar('No se pudo guardar el sonido: revisa que haya espacio libre.');
+        return;
+      }
+    }
+    _guardarAjustesSampler();
+    await _prepararSampler(forzar: true);
+  }
+
+  // ------------------------------------------------------------ práctica
+
+  Future<void> _empezarPractica() async {
+    final mesa = _mesa!;
+    final s = Caudal.leer(context);
+    final pistas = <Json>[];
+    try {
+      final r = s.reproductor;
+      pistas.addAll([if (r.actual != null) r.actual!, ...r.proximas, ...r.siguientesDeContexto]);
+      pistas.addAll(await s.coleccion.listaMeGusta());
+    } catch (_) {}
+    if (!mounted) return;
+    final an = _analizador;
+    var par = an == null ? null : elegirParPractica(pistas, an.de);
+    var sinAnalizar = false;
+    if (par == null) {
+      final unicas = <String, Json>{for (final p in pistas) if ('${p['clave'] ?? ''}'.isNotEmpty) '${p['clave']}': p}.values.toList()
+        ..shuffle();
+      if (unicas.length < 2) {
+        s.avisar('Para practicar hacen falta canciones: dale me gusta a unas cuantas o ponlas en la cola.');
+        return;
+      }
+      par = (unicas[0], unicas[1]);
+      sinAnalizar = true;
+    }
+    final viejo = _practica;
+    viejo?.cerrar();
+    for (final p in mesa.platos) {
+      if (p.sonando) await mesa.alternarPlay(p.id);
+    }
+    final record = RecordPractica.deJson(await s.coleccion.estado(RecordPractica.clave).catchError((_) => null));
+    if (!mounted) return;
+    final e = _EstadoPractica(par.$1, par.$2, record);
+    setState(() => _practica = e);
+    mesa.ponerPractica(true);
+    await mesa.ponerCruce(0);
+    await mesa.ponerVolumen('a', 1);
+    await mesa.ponerVolumen('b', 1);
+    final okA = await _cargarPista('a', par.$1);
+    final okB = okA && await _cargarPista('b', par.$2);
+    if (!mounted || !identical(_practica, e)) return;
+    if (!okA || !okB) {
+      _terminarPractica(silencio: true);
+      return;
+    }
+    await mesa.ponerPitch('a', 0);
+    await mesa.ponerPitch('b', 0);
+    s.avisar(sinAnalizar
+        ? 'Aún no sé el tempo de estas dos: las analizo ahora. Luego pon a sonar A y mete B a oído, sin SYNC.'
+        : 'Pon a sonar A, mete B a oído y cuádralas sin SYNC: iguala el tempo y empuja con la rueda o la onda.');
+    e.reloj = Timer.periodic(Duration(milliseconds: (pasoPractica * 1000).round()), (_) => unawaited(_medirPractica()));
+  }
+
+  Future<void> _medirPractica() async {
+    final e = _practica, mesa = _mesa;
+    if (e == null || mesa == null || e.midiendo) return;
+    e.midiendo = true;
+    try {
+      final m = await mesa.medirMezcla();
+      if (!mounted || !identical(_practica, e)) return;
+      final seOyen = mesa.ganancia(mesa.a) > 0.05 && mesa.ganancia(mesa.b) > 0.05;
+      if (m != null && seOyen) {
+        e.puntuacion.anotar(m.$1, m.$2);
+        e
+          ..faseMs = m.$1
+          ..tempo = m.$2
+          ..mezclando = true;
+      } else {
+        e.mezclando = false;
+      }
+      setState(() {});
+      if (e.puntuacion.terminada) _terminarPractica();
+    } finally {
+      e.midiendo = false;
+    }
+  }
+
+  void _terminarPractica({bool silencio = false}) {
+    final e = _practica;
+    if (e == null) return;
+    e.cerrar();
+    setState(() => _practica = null);
+    _mesa?.ponerPractica(false);
+    if (silencio) return;
+    final s = Caudal.leer(context);
+    if (!e.puntuacion.cuenta) {
+      s.avisar('Hacen falta al menos ${minimoPractica.round()} s con las dos sonando y oyéndose para calificar. ¡Inténtalo otra vez!');
+      return;
+    }
+    final puntos = e.puntuacion.puntos;
+    final nuevo = e.record.con(puntos, DateTime.now());
+    unawaited(s.coleccion.guardarEstado(RecordPractica.clave, nuevo.aJson()).catchError((_) {}));
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: C.panel,
+      builder: (_) => _HojaResultadoPractica(
+        puntuacion: e.puntuacion,
+        recordAntes: e.record.puntos,
+        alOtraVez: _empezarPractica,
+      ),
     );
   }
 
@@ -305,15 +687,48 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
         backgroundColor: C.fondo,
         title: const Text('Platos'),
         actions: [
+          IconButton(
+            tooltip: '¿Qué sigue?',
+            icon: const Icon(Icons.explore_rounded),
+            onPressed: _queSigue,
+          ),
           _BotonGrabar(grabando: mesa.grabando, segundos: mesa.segundosGrabados, alPulsar: _alternarGrabar),
-          IconButton(tooltip: 'Cómo se usa', icon: const Icon(Icons.help_outline_rounded), onPressed: _ayuda),
+          PopupMenuButton<String>(
+            tooltip: 'Más',
+            icon: const Icon(Icons.more_vert_rounded),
+            color: C.panel,
+            onSelected: (v) => v == 'practica' ? _empezarPractica() : _ayuda(),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'practica',
+                child: Row(children: [
+                  const Icon(Icons.school_rounded, color: C.texto2),
+                  const SizedBox(width: 12),
+                  Text(_practica == null ? 'Modo práctica' : 'Otra pareja para practicar'),
+                ]),
+              ),
+              const PopupMenuItem(
+                value: 'ayuda',
+                child: Row(children: [
+                  Icon(Icons.help_outline_rounded, color: C.texto2),
+                  SizedBox(width: 12),
+                  Text('Cómo se usa'),
+                ]),
+              ),
+            ],
+          ),
         ],
       ),
       body: SafeArea(
-        child: LayoutBuilder(builder: (context, c) {
-          final horizontal = c.maxWidth > c.maxHeight && c.maxWidth >= 600;
-          return horizontal ? _horizontal(mesa, c) : _vertical(mesa, c);
-        }),
+        child: Column(children: [
+          if (_practica != null) _BarraPractica(estado: _practica!, alTerminar: _terminarPractica),
+          Expanded(
+            child: LayoutBuilder(builder: (context, c) {
+              final horizontal = c.maxWidth > c.maxHeight && c.maxWidth >= 600;
+              return horizontal ? _horizontal(mesa, c) : _vertical(mesa, c);
+            }),
+          ),
+        ]),
       ),
     );
   }
@@ -335,6 +750,20 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
         alCargar: () => _cargarEn(id),
         alPestana: (i) => setState(() => _pestana[id] = i),
         alZoom: () => setState(() => _zoom[id] = switch (_zoom[id]!) { 6.0 => 12.0, 12.0 => 3.0, _ => 6.0 }),
+        alEditarPads: () => _editarPads(id),
+      );
+
+  Widget _centro(MesaPlatos mesa, {required bool horizontal}) => _Mezcla(
+        mesa: mesa,
+        modo: _modoMesa,
+        horizontal: horizontal,
+        alModo: (m) {
+          setState(() => _modoMesa = m);
+          if (m == 2) unawaited(_prepararSampler());
+        },
+        ruedas: _Ruedas(mesa: mesa, cuadro: _cuadro, horizontal: horizontal),
+        sampler: _PanelSampler(estado: _sampler, alTocar: _tocarSampler, alEditar: _editarSonido,
+            alCompas: _alternarCompasSampler, alVolumen: _volumenSampler, alReintentar: _prepararSampler),
       );
 
   Widget _vertical(MesaPlatos mesa, BoxConstraints c) => SingleChildScrollView(
@@ -342,7 +771,7 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
         child: Column(children: [
           _panel(mesa, 'a', compacto: true),
           const SizedBox(height: 6),
-          _Mezcla(mesa: mesa),
+          _centro(mesa, horizontal: false),
           const SizedBox(height: 6),
           _panel(mesa, 'b', compacto: true),
         ]),
@@ -353,7 +782,11 @@ class _PlatosPaginaState extends State<PlatosPagina> with SingleTickerProviderSt
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(child: _panel(mesa, 'a', compacto: false)),
           const SizedBox(width: 6),
-          SizedBox(width: 252, child: Center(child: SingleChildScrollView(child: _Mezcla(mesa: mesa)))),
+          // la mesa del centro cede ancho en teléfonos angostos para que los 8 pads midan 44 dp
+          SizedBox(
+            width: (c.maxWidth - 28 - 2 * 256).clamp(200.0, 252.0),
+            child: Center(child: SingleChildScrollView(child: _centro(mesa, horizontal: true))),
+          ),
           const SizedBox(width: 6),
           Expanded(child: _panel(mesa, 'b', compacto: false)),
         ]),
@@ -420,6 +853,7 @@ class _PanelPlato extends StatelessWidget {
     required this.alCargar,
     required this.alPestana,
     required this.alZoom,
+    required this.alEditarPads,
   });
 
   final MesaPlatos mesa;
@@ -433,6 +867,7 @@ class _PanelPlato extends StatelessWidget {
   final VoidCallback alCargar;
   final ValueChanged<int> alPestana;
   final VoidCallback alZoom;
+  final VoidCallback alEditarPads;
 
   @override
   Widget build(BuildContext context) {
@@ -440,7 +875,10 @@ class _PanelPlato extends StatelessWidget {
     final ondaZoom = _OndaZoom(mesa: mesa, plato: plato, onda: onda, zoom: zoom, cuadro: cuadro, alZoom: alZoom);
     final transporte = _Transporte(mesa: mesa, plato: plato);
     final pestanas = _Pestanas(plato: plato.id, actual: pestana, alElegir: alPestana);
-    final contenido = SizedBox(height: 50, child: _ContenidoPestana(mesa: mesa, plato: plato, pestana: pestana));
+    // los 8 pads van en dos filas
+    final contenido = SizedBox(
+        height: pestana == 2 ? 92 : 50,
+        child: _ContenidoPestana(mesa: mesa, plato: plato, pestana: pestana, alEditarPads: alEditarPads));
     return Material(
       color: C.superficie,
       shape: RoundedRectangleBorder(
@@ -453,8 +891,11 @@ class _PanelPlato extends StatelessWidget {
           _Cabecera(mesa: mesa, plato: plato, analizando: analizando, alCargar: alCargar),
           const SizedBox(height: 4),
           if (compacto) SizedBox(height: 52, child: ondaZoom) else Expanded(child: ondaZoom),
-          const SizedBox(height: 3),
-          SizedBox(height: 14, child: _OndaGeneral(mesa: mesa, plato: plato, onda: onda, cuadro: cuadro)),
+          // en horizontal, con los pads abiertos, la onda entera se esconde para dejarle sitio a la de detalle
+          if (compacto || pestana != 2) ...[
+            const SizedBox(height: 3),
+            SizedBox(height: 14, child: _OndaGeneral(mesa: mesa, plato: plato, onda: onda, cuadro: cuadro)),
+          ],
           const SizedBox(height: 4),
           if (compacto)
             SizedBox(height: 48, child: Row(children: [Expanded(child: transporte), const SizedBox(width: 4), pestanas]))
@@ -643,6 +1084,15 @@ class _OndaZoomState extends State<_OndaZoom> {
   }
 }
 
+/// Un texto pequeño pintado en un lienzo.
+void _texto(Canvas c, String t, Offset o, Color color, double tamano) {
+  final tp = TextPainter(
+    text: TextSpan(text: t, style: TextStyle(color: color, fontSize: tamano, fontWeight: FontWeight.w800, height: 1)),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  tp.paint(c, o);
+}
+
 class _PintorOndaZoom extends CustomPainter {
   _PintorOndaZoom(this.mesa, this.plato, this.onda, this.zoom, Listenable cuadro, this.tocando) : super(repaint: cuadro);
   final MesaPlatos mesa;
@@ -670,38 +1120,47 @@ class _PintorOndaZoom extends CustomPainter {
     if (bu != null) {
       c.drawRect(Rect.fromLTRB(x(bu.$1), 0, x(bu.$2), s.height), Paint()..color = color.withValues(alpha: 0.16));
     }
-    // pulsos, compases y frases
+    // pulsos, compases (con su número cada 4) y frases (banda de color arriba)
     final r = plato.rejilla;
     if (r.valida) {
-      final fino = Paint()..color = Colors.white.withValues(alpha: 0.10)..strokeWidth = 1;
-      final compas = Paint()..color = Colors.white.withValues(alpha: 0.32)..strokeWidth = 1.5;
+      final fino = Paint()..color = Colors.white.withValues(alpha: 0.09)..strokeWidth = 1;
+      final compas = Paint()..color = Colors.white.withValues(alpha: 0.30)..strokeWidth = 1.5;
       for (final (i, t) in r.pulsosEntre(desde, desde + zoom)) {
         final xx = x(t);
-        c.drawLine(Offset(xx, 0), Offset(xx, s.height), r.esInicioDeCompas(i) ? compas : fino);
+        final inicio = r.esInicioDeCompas(i);
+        c.drawLine(Offset(xx, inicio ? 0 : s.height * 0.2), Offset(xx, inicio ? s.height : s.height * 0.8), inicio ? compas : fino);
+        final n = (i - r.pulsoUno) ~/ 4 + 1;
+        if (inicio && zoom <= 6.5 && n > 0 && n % 4 == 1) {
+          _texto(c, '$n', Offset(xx + 2, 1), Colors.white.withValues(alpha: 0.55), 8.5);
+        }
       }
       final frase = Paint()..color = color;
       for (final f in r.frases) {
-        if (f < desde || f > desde + zoom) continue;
+        if (f < desde - zoom || f > desde + zoom) continue;
         final xx = x(f);
-        c.drawPath(Path()..moveTo(xx - 5, 0)..lineTo(xx + 5, 0)..lineTo(xx, 7)..close(), frase);
+        c.drawRect(Rect.fromLTWH(xx, 0, 2, s.height), Paint()..color = color.withValues(alpha: 0.55));
+        c.drawPath(Path()..moveTo(xx - 5, 0)..lineTo(xx + 7, 0)..lineTo(xx + 1, 8)..close(), frase);
       }
     }
-    // la onda por bandas: graves debajo, luego medios y agudos encima
+    // la onda por bandas: graves (rojo) debajo, medios (verde) y agudos (azul) encima; lo que ya sonó,
+    // más apagado
     final o = onda;
     if (o != null && o.columnas > 0) {
       const paso = 2.0;
-      final pg = Paint()..color = _colorGraves.withValues(alpha: 0.9);
-      final pm = Paint()..color = _colorMedios.withValues(alpha: 0.85);
-      final pa = Paint()..color = _colorAgudos.withValues(alpha: 0.9);
       final h = medio - 2;
+      final xAguja = s.width / 2;
+      Paint p(Color k, double alfa) => Paint()..color = k.withValues(alpha: alfa);
+      final pg = p(_colorGraves, 0.92), pm = p(_colorMedios, 0.88), pa = p(_colorAgudos, 0.95);
+      final pgp = p(_colorGraves, 0.5), pmp = p(_colorMedios, 0.45), pap = p(_colorAgudos, 0.5);
       for (var px = 0.0; px < s.width; px += paso) {
         final t0 = desde + px / s.width * zoom, t1 = desde + (px + paso) / s.width * zoom;
         if (t1 < 0 || t0 > o.duracion) continue;
         final (g, m, a) = o.entre(t0, t1);
-        final rg = Rect.fromLTRB(px, medio - g * h, px + paso - 0.5, medio + g * h);
-        c.drawRect(rg, pg);
-        c.drawRect(Rect.fromLTRB(px, medio - m * h * 0.8, px + paso - 0.5, medio + m * h * 0.8), pm);
-        c.drawRect(Rect.fromLTRB(px, medio - a * h * 0.55, px + paso - 0.5, medio + a * h * 0.55), pa);
+        final paso2 = px + paso - 0.5;
+        final ya = px < xAguja;
+        c.drawRect(Rect.fromLTRB(px, medio - g * h, paso2, medio + g * h), ya ? pgp : pg);
+        c.drawRect(Rect.fromLTRB(px, medio - m * h * 0.78, paso2, medio + m * h * 0.78), ya ? pmp : pm);
+        c.drawRect(Rect.fromLTRB(px, medio - a * h * 0.5, paso2, medio + a * h * 0.5), ya ? pap : pa);
       }
     } else {
       final l = Paint()..color = C.texto3..strokeWidth = 1;
@@ -713,7 +1172,7 @@ class _PintorOndaZoom extends CustomPainter {
     if (plato.duracion > 0 && x(plato.duracion) < s.width) {
       c.drawRect(Rect.fromLTRB(x(plato.duracion), 0, s.width, s.height), borde);
     }
-    // CUE y puntos rápidos
+    // CUE y puntos rápidos (con su número)
     final cx = x(plato.cue);
     c.drawPath(Path()..moveTo(cx - 6, s.height)..lineTo(cx + 6, s.height)..lineTo(cx, s.height - 8)..close(),
         Paint()..color = _colorCue);
@@ -721,11 +1180,18 @@ class _PintorOndaZoom extends CustomPainter {
       final q = plato.cues[i];
       if (q == null) continue;
       final qx = x(q);
-      c.drawRect(Rect.fromLTWH(qx, s.height - 14, 3, 14), Paint()..color = _coloresCues[i]);
+      if (qx < -12 || qx > s.width) continue;
+      final k = _colorPad(plato, i);
+      c.drawRect(Rect.fromLTWH(qx, 0, 1.5, s.height), Paint()..color = k.withValues(alpha: 0.7));
+      c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(qx, s.height - 12, 11, 12), const Radius.circular(2)), Paint()..color = k);
+      _texto(c, '${i + 1}', Offset(qx + 2.5, s.height - 11.5), Colors.black, 9);
     }
-    // la aguja
-    c.drawRect(Rect.fromLTWH(s.width / 2 - 1, 0, 2, s.height),
-        Paint()..color = tocando ? color : Colors.white);
+    // el cabezal: una línea con dos puntas
+    final aguja = tocando ? color : Colors.white;
+    final xa = s.width / 2;
+    c.drawRect(Rect.fromLTWH(xa - 1, 0, 2, s.height), Paint()..color = aguja);
+    c.drawPath(Path()..moveTo(xa - 5, 0)..lineTo(xa + 5, 0)..lineTo(xa, 5)..close(), Paint()..color = aguja);
+    c.drawPath(Path()..moveTo(xa - 5, s.height)..lineTo(xa + 5, s.height)..lineTo(xa, s.height - 5)..close(), Paint()..color = aguja);
   }
 
   @override
@@ -790,9 +1256,15 @@ class _PintorOndaGeneral extends CustomPainter {
       c.drawRect(Rect.fromLTRB(bu.$1 / dur * s.width, 0, max(bu.$1 / dur * s.width + 2, bu.$2 / dur * s.width), s.height),
           Paint()..color = _colorPlato(plato.id).withValues(alpha: 0.35));
     }
+    final r = plato.rejilla;
+    if (r.valida) {
+      for (final f in r.frases) {
+        if (f > 0 && f < dur) c.drawRect(Rect.fromLTWH(f / dur * s.width, 0, 1, 3), Paint()..color = Colors.white.withValues(alpha: 0.5));
+      }
+    }
     for (var i = 0; i < cuantosCues; i++) {
       final q = plato.cues[i];
-      if (q != null) c.drawRect(Rect.fromLTWH(q / dur * s.width, 0, 2, s.height), Paint()..color = _coloresCues[i]);
+      if (q != null) c.drawRect(Rect.fromLTWH(q / dur * s.width, 0, 2, s.height), Paint()..color = _colorPad(plato, i));
     }
     c.drawRect(Rect.fromLTWH(plato.cue / dur * s.width - 1, 0, 2, s.height), Paint()..color = _colorCue);
     c.drawRect(Rect.fromLTWH(xPos - 1, 0, 2, s.height), Paint()..color = Colors.white);
@@ -909,10 +1381,11 @@ class _Pestanas extends StatelessWidget {
 }
 
 class _ContenidoPestana extends StatelessWidget {
-  const _ContenidoPestana({required this.mesa, required this.plato, required this.pestana});
+  const _ContenidoPestana({required this.mesa, required this.plato, required this.pestana, required this.alEditarPads});
   final MesaPlatos mesa;
   final Plato plato;
   final int pestana;
+  final VoidCallback alEditarPads;
 
   @override
   Widget build(BuildContext context) {
@@ -1010,31 +1483,53 @@ class _ContenidoPestana extends StatelessWidget {
           ),
         ]);
       case 2:
-        return Row(children: [
-          for (var i = 0; i < cuantosCues; i++) ...[
-            if (i > 0) const SizedBox(width: 4),
-            Expanded(
-              child: _Pad(
-                etiqueta: '${i + 1}',
-                semantica: plato.cues[i] == null
-                    ? 'Guardar el punto rápido ${i + 1} aquí'
-                    : 'Ir al punto rápido ${i + 1}. Mantén pulsado para borrarlo',
-                activo: plato.cues[i] != null,
-                color: _coloresCues[i],
-                habilitado: plato.cargado,
-                alTocar: () {
-                  HapticFeedback.lightImpact();
-                  return mesa.tocarCue(id, i);
-                },
-                alMantener: plato.cues[i] == null
-                    ? null
-                    : () {
-                        HapticFeedback.heavyImpact();
-                        mesa.borrarCue(id, i);
-                      },
+        Widget fila(int desde) => Expanded(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (var i = desde; i < desde + 4; i++) ...[
+                  if (i > desde) const SizedBox(width: 4),
+                  Expanded(child: _PadPunto(mesa: mesa, plato: plato, i: i)),
+                ],
+              ]),
+            );
+        final q = plato.sync || plato.cuantizar;
+        return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: Column(children: [fila(0), const SizedBox(height: 4), fila(4)])),
+          const SizedBox(width: 4),
+          SizedBox(
+            width: 48,
+            child: Column(children: [
+              Expanded(
+                child: _Pad(
+                  etiqueta: 'Q',
+                  semantica: plato.sync
+                      ? 'Saltos al pulso: siempre encendido con SYNC'
+                      : 'Saltos al pulso ${plato.cuantizar ? 'encendido' : 'apagado'}: al saltar a un pad la mezcla no se descuadra',
+                  activo: q,
+                  color: color,
+                  alTocar: () {
+                    if (plato.sync) {
+                      Caudal.leer(context).avisar('Con SYNC los saltos siempre caen al pulso.');
+                      return;
+                    }
+                    HapticFeedback.selectionClick();
+                    mesa.alternarCuantizar(id);
+                  },
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 4),
+              Expanded(
+                child: _Pad(
+                  etiqueta: 'Editar',
+                  semantica: 'Editar los pads del plato ${id.toUpperCase()}: colores, mover y borrar',
+                  activo: false,
+                  color: color,
+                  habilitado: plato.cargado,
+                  alTocar: alEditarPads,
+                  child: const Icon(Icons.tune_rounded, size: 20, color: C.texto2),
+                ),
+              ),
+            ]),
+          ),
         ]);
       default:
         return Row(children: [
@@ -1124,7 +1619,6 @@ class _Pad extends StatelessWidget {
     required this.activo,
     required this.color,
     required this.alTocar,
-    this.alMantener,
     this.child,
     this.habilitado = true,
     this.ancho,
@@ -1135,7 +1629,6 @@ class _Pad extends StatelessWidget {
   final bool activo;
   final Color color;
   final FutureOr<void> Function() alTocar;
-  final VoidCallback? alMantener;
   final Widget? child;
   final bool habilitado;
   final double? ancho;
@@ -1151,7 +1644,6 @@ class _Pad extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: habilitado ? () => alTocar() : null,
-        onLongPress: habilitado ? alMantener : null,
         child: _Caja(
           activo: activo,
           color: color,
@@ -1196,9 +1688,63 @@ class _Caja extends StatelessWidget {
 
 // ================================================================== la mesa de mezcla
 
+/// El centro de la mesa: arriba lo que se elija (la mezcla con ecualizador y faders, las dos ruedas o el
+/// sampler) y abajo, siempre, el crossfader.
 class _Mezcla extends StatelessWidget {
-  const _Mezcla({required this.mesa});
+  const _Mezcla({
+    required this.mesa,
+    required this.modo,
+    required this.horizontal,
+    required this.alModo,
+    required this.ruedas,
+    required this.sampler,
+  });
   final MesaPlatos mesa;
+  final int modo;
+  final bool horizontal;
+  final ValueChanged<int> alModo;
+  final Widget ruedas;
+  final Widget sampler;
+
+  static const _modos = [
+    (Icons.tune_rounded, 'Mezcla'),
+    (Icons.album_rounded, 'Ruedas'),
+    (Icons.grid_view_rounded, 'Sampler'),
+  ];
+
+  Widget _selector(Axis eje) {
+    final botones = [
+      for (final (i, (icono, nombre)) in _modos.indexed)
+        Tooltip(
+          message: nombre,
+          child: Semantics(
+            button: true,
+            selected: i == modo,
+            label: nombre,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                alModo(i);
+              },
+              child: AnimatedContainer(
+                duration: Mov.rapido,
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: i == modo ? C.acento.withValues(alpha: 0.16) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icono, size: 21, color: i == modo ? C.acento : C.texto3),
+              ),
+            ),
+          ),
+        ),
+    ];
+    return eje == Axis.vertical
+        ? Column(mainAxisSize: MainAxisSize.min, children: botones)
+        : Row(mainAxisAlignment: MainAxisAlignment.center, children: botones);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1223,26 +1769,42 @@ class _Mezcla extends StatelessWidget {
       return Row(mainAxisSize: MainAxisSize.min, children: espejo ? [perillas, const SizedBox(width: 4), fader] : [fader, const SizedBox(width: 4), perillas]);
     }
 
+    final perillas = Column(mainAxisSize: MainAxisSize.min, children: [
+      if (mesa.a.sinEq || mesa.b.sinEq)
+        const Padding(
+          padding: EdgeInsets.only(bottom: 4),
+          child: Text('Este teléfono no aceptó el ecualizador: las perillas no cambian el sonido.',
+              textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: C.texto2)),
+        ),
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          lado(mesa.a, espejo: false),
+          const SizedBox(width: 10),
+          lado(mesa.b, espejo: true),
+        ]),
+      ),
+    ]);
+    final contenido = switch (modo) { 1 => ruedas, 2 => sampler, _ => perillas };
     return Material(
       color: C.panel,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: C.borde)),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (mesa.a.sinEq || mesa.b.sinEq)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 4),
-              child: Text('Este teléfono no aceptó el ecualizador: las perillas no cambian el sonido.',
-                  textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: C.texto2)),
+          if (horizontal) ...[
+            _selector(Axis.horizontal),
+            const SizedBox(height: 4),
+            contenido,
+          ] else
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 132),
+              child: Row(children: [
+                _selector(Axis.vertical),
+                const SizedBox(width: 4),
+                Expanded(child: Center(child: contenido)),
+              ]),
             ),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              lado(mesa.a, espejo: false),
-              const SizedBox(width: 10),
-              lado(mesa.b, espejo: true),
-            ]),
-          ),
           const SizedBox(height: 2),
           SizedBox(
             height: 44,
@@ -1655,9 +2217,12 @@ class _HojaElegirPlatoState extends State<_HojaElegirPlato> {
 // ================================================================== el set grabado
 
 class _HojaSet extends StatefulWidget {
-  const _HojaSet({required this.set, required this.origenDe});
+  const _HojaSet({required this.set, required this.origenDe, this.muestras = const {}});
   final SetGrabado set;
   final OrigenDePista origenDe;
+
+  /// Los WAV de los sonidos del sampler (id → archivo) para mezclar sus golpes en el archivo.
+  final Map<String, String> muestras;
 
   @override
   State<_HojaSet> createState() => _HojaSetState();
@@ -1720,7 +2285,7 @@ class _HojaSetState extends State<_HojaSet> {
       // la línea de tiempo junto al audio: se puede volver a renderizar (o abrir en la PC)
       await File('${carpeta.path}/$_nombreBase.set_grabado.json').writeAsString(widget.set.aTexto());
       final plan = planRender(widget.set, origenes: origenes, carpeta: tmp.path, salida: salida, formato: formato,
-          kbps: kbps, titulo: _nombreBase);
+          kbps: kbps, titulo: _nombreBase, muestras: widget.muestras);
       await r.ejecutar(plan, avance: (f, fase) {
         if (mounted) {
           setState(() {
@@ -1831,7 +2396,20 @@ class _HojaSetState extends State<_HojaSet> {
                   ),
               ]),
             ),
-            const SizedBox(height: 12),
+            if (muestrasDe(widget.set).length > maxMuestrasRender)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('Tocaste el sampler ${muestrasDe(widget.set).length} veces: en el archivo entran las primeras $maxMuestrasRender.',
+                    style: estiloDetalle),
+              ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: trabajando ? null : () => abrirSetAHistoria(context, widget.set),
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46), shape: const StadiumBorder()),
+              icon: const Icon(Icons.auto_stories_rounded),
+              label: const Text('Sacar 15 s como historia'),
+            ),
+            const SizedBox(height: 10),
             if (trabajando) ...[
               Text(_fase, maxLines: 1, overflow: TextOverflow.ellipsis, style: estiloSecundario),
               const SizedBox(height: 6),
@@ -1905,10 +2483,15 @@ class _HojaAyuda extends StatelessWidget {
       (Icons.flag_rounded, 'CUE', 'En pausa, CUE guarda el punto de entrada (en el pulso más cercano). Mantenlo sobre el CUE para oír desde ahí; suéltalo y vuelve. Sonando, vuelve al CUE y se para.'),
       (Icons.sync_rounded, 'SYNC', 'Iguala el tempo con el otro plato y entra en su pulso. Mientras está encendido, Caudal corrige solo los desfases. Mover el tempo a mano lo apaga.'),
       (Icons.swipe_rounded, 'Empujar', 'Sonando, arrastra la onda para adelantar o frenar un poco (como tocar el borde del plato). En pausa, la mueve. Dos toques cambian el zoom.'),
+      (Icons.album_rounded, 'Ruedas', 'En el centro de la mesa, «Ruedas» enseña una rueda por plato. Sonando, gírala para empujar el tempo un momento; en pausa, para moverte por la canción. El scratch de verdad (que la canción suene hacia atrás bajo el dedo) no se puede: el motor del teléfono no reproduce al revés y cada cambio de velocidad tarda en oírse. Está en Caudal para PC.'),
+      (Icons.grid_view_rounded, 'Pads', 'En la pestaña de puntos hay 8 pads por canción, cada uno con su color. Toca uno vacío para guardarlo aquí y uno lleno para saltar. Mantén uno lleno para borrarlo y uno vacío para reponer el que borraste. Con «Q» (o con SYNC) el salto cae en el pulso. «Editar» cambia colores y mueve pads. Se guardan con tu cuenta y aparecen también en la PC.'),
       (Icons.all_inclusive_rounded, 'Bucles', 'De 1 a 16 pulsos, empezando en el pulso más cercano. ½ y ×2 cambian el largo sin cortar.'),
       (Icons.auto_awesome_rounded, 'Efectos', 'Mantén un efecto para usarlo un momento, o tócalo una vez para dejarlo puesto. Corte: abre y cierra el sonido cada ¼ de pulso. Barrido: el filtro baja solo. Freno: se para como un tocadiscos. Repetir: repite el último ½ pulso y al soltar sigue donde iría. El eco y el giro hacia atrás necesitan filtros que el teléfono no tiene: están en Caudal para PC.'),
       (Icons.tune_rounded, 'Mezcla', 'Arrastra las perillas arriba o abajo (dos toques las centran). El filtro: a la izquierda quita agudos, a la derecha quita graves. El crossfader tiene tres curvas: Suave, Mezcla y Corte.'),
-      (Icons.fiber_manual_record_rounded, 'Grabar', 'Graba lo que haces y al terminar Caudal lo vuelve a tocar en un archivo (M4A o MP3) con capítulos y la lista de temas, para compartirlo o subirlo a la Comunidad.'),
+      (Icons.surround_sound_rounded, 'Sampler', 'En el centro de la mesa, «Sampler»: 8 sonidos cortos (bocina, ¡eeey!, rebobinar, láser, aplausos, sirena, bombazo y scratch) creados por Caudal, sin derechos de autor. Con «Al compás» esperan al siguiente golpe de lo que suena. Mantén un pad para grabar tu propio sonido o elegir un archivo.'),
+      (Icons.explore_rounded, '¿Qué sigue?', 'Te propone canciones que mezclan bien con la que más se oye (por tempo y tono) y carga la que elijas en el otro plato.'),
+      (Icons.school_rounded, 'Modo práctica', 'En «Más», Caudal te propone dos canciones de tempo parecido. Cuádralas a oído, sin SYNC, y te califica cuánto se separan los golpes y los tempos mientras suenan juntas. Guarda tu récord.'),
+      (Icons.fiber_manual_record_rounded, 'Grabar', 'Graba lo que haces y al terminar Caudal lo vuelve a tocar en un archivo (M4A o MP3) con capítulos, la lista de temas y lo que tocaste en el sampler, para compartirlo o subirlo a la Comunidad. También puedes sacar 15 s como historia.'),
     ];
     return SafeArea(
       child: ConstrainedBox(

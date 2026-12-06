@@ -45,8 +45,9 @@ abstract class MotorPlato {
 
 typedef CrearMotorPlato = MotorPlato Function();
 
-/// Lo que pide la mesa a la pantalla al cambiar los puntos CUE de una canción (para guardarlos).
-typedef GuardarCues = void Function(String clave, double cue, List<double?> cues);
+/// Lo que pide la mesa a la pantalla al cambiar los puntos de una canción (para guardarlos): el CUE,
+/// los 8 pads (formato «puntos_dj») y el color de cada pad (null = el de siempre).
+typedef GuardarCues = void Function(String clave, double cue, List<double?> cues, List<int?> colores);
 
 /// Un plato: la canción cargada y todo su estado.
 class Plato {
@@ -75,6 +76,18 @@ class Plato {
 
   double cue = 0;
   final List<double?> cues = List.filled(cuantosCues, null);
+
+  /// El color elegido para cada pad (ARGB), o null para el de siempre ([coloresPuntos]).
+  final List<int?> coloresCues = List.filled(cuantosCues, null);
+
+  /// El último punto que se borró de cada pad (para reponerlo con una pulsación larga).
+  final List<double?> borrados = List.filled(cuantosCues, null);
+
+  /// «Q»: los saltos a los pads caen en el mismo punto del pulso (con SYNC siempre).
+  bool cuantizar = true;
+
+  /// El color con que se pinta el pad [i].
+  int colorCue(int i) => coloresCues[i] ?? coloresPuntos[i % coloresPuntos.length];
 
   (double, double)? bucle;
   int pulsosBucle = 4;
@@ -151,6 +164,23 @@ class MesaPlatos extends ChangeNotifier {
 
   double cruce = 0;
   CurvaCruce curva = CurvaCruce.suave;
+
+  /// Modo práctica: se mezcla a oído, así que SYNC queda apagado.
+  bool practica = false;
+
+  void ponerPractica(bool v) {
+    practica = v;
+    if (v) {
+      for (final p in platos) {
+        if (p.sync) {
+          p.sync = false;
+          p.ajusteDeriva = 1;
+          unawaited(_aplicarVelocidad(p));
+        }
+      }
+    }
+    _notificar();
+  }
 
   GrabadorSet? _grabador;
   bool get grabando => _grabador != null;
@@ -267,7 +297,7 @@ class MesaPlatos extends ChangeNotifier {
   /// Carga [pista] en el plato [id] desde [origen] (archivo o enlace). [ritmo]: el análisis si ya está;
   /// [cue]/[cues]: los puntos guardados de esa canción.
   Future<bool> cargar(String id, Json pista, String origen,
-      {AnalisisRitmo? ritmo, double? cue, List<double?>? cues}) async {
+      {AnalisisRitmo? ritmo, double? cue, List<double?>? cues, List<int?>? colores}) async {
     final p = plato(id);
     if (p.sonando) await _pausarMotor(p);
     p
@@ -284,6 +314,8 @@ class MesaPlatos extends ChangeNotifier {
       ..corteCerrado = false;
     for (var i = 0; i < cuantosCues; i++) {
       p.cues[i] = cues != null && i < cues.length ? cues[i] : null;
+      p.coloresCues[i] = colores != null && i < colores.length ? colores[i] : null;
+      p.borrados[i] = null;
     }
     _ponerRitmo(p, ritmo);
     p.cue = cue ?? _cueInicial(p);
@@ -586,36 +618,67 @@ class MesaPlatos extends ChangeNotifier {
     _notificar();
   }
 
-  void _guardarCues(Plato p) => guardarCues?.call(p.clave, p.cue, List.of(p.cues));
+  void _guardarCues(Plato p) => guardarCues?.call(p.clave, p.cue, List.of(p.cues), List.of(p.coloresCues));
 
-  /// Punto rápido [i]: vacío lo guarda aquí (al pulso); lleno salta a él (sonando, conservando la fase
-  /// del pulso para no descuadrar la mezcla).
+  double _aqui(Plato p) {
+    final pos = posicion(p);
+    return max(0.0, p.rejilla.valida ? p.rejilla.cuantizar(pos) : pos);
+  }
+
+  /// Punto rápido [i]: vacío lo guarda aquí (al pulso); lleno salta a él. Con SYNC o «Q», mientras
+  /// suena cae en el mismo punto del pulso ([destinoPunto]) para no descuadrar la mezcla.
   Future<void> tocarCue(String id, int i) async {
     final p = plato(id);
     if (!p.cargado || i < 0 || i >= cuantosCues) return;
     final c = p.cues[i];
-    final pos = posicion(p);
     if (c == null) {
-      p.cues[i] = max(0.0, p.rejilla.valida ? p.rejilla.cuantizar(pos) : pos);
+      p.cues[i] = _aqui(p);
+      p.borrados[i] = null;
       _guardarCues(p);
       _notificar();
       return;
     }
-    var destino = c;
-    if (p.sonando && p.rejilla.valida) {
-      final fase = p.rejilla.pulsoEn(pos);
-      destino = p.rejilla.tiempoDePulso(p.rejilla.pulsoEn(c).roundToDouble() + (fase - fase.floorToDouble()));
-    }
+    final destino = destinoPunto(p.rejilla, pos: posicion(p), punto: c, cuantizado: p.sync || p.cuantizar, sonando: p.sonando);
     if (p.bucle != null) await _quitarBucle(p);
     await _ir(p, destino);
     _notificar();
   }
 
+  /// Borra el pad [i] (se recuerda para poder reponerlo).
   void borrarCue(String id, int i) {
     final p = plato(id);
     if (i < 0 || i >= cuantosCues || p.cues[i] == null) return;
+    p.borrados[i] = p.cues[i];
     p.cues[i] = null;
     _guardarCues(p);
+    _notificar();
+  }
+
+  /// Repone el pad [i]: el que se borró si estaba vacío y hay uno; si no, lo mueve a donde va la
+  /// canción ahora (al pulso).
+  void reponerCue(String id, int i) {
+    final p = plato(id);
+    if (!p.cargado || i < 0 || i >= cuantosCues) return;
+    final viejo = p.borrados[i];
+    p.cues[i] = p.cues[i] == null && viejo != null ? viejo : _aqui(p);
+    p.borrados[i] = null;
+    _guardarCues(p);
+    _notificar();
+  }
+
+  /// Cambia el color del pad [i] (null = el de siempre).
+  void pintarCue(String id, int i, int? color) {
+    final p = plato(id);
+    if (i < 0 || i >= cuantosCues) return;
+    p.coloresCues[i] = color == coloresPuntos[i % coloresPuntos.length] ? null : color;
+    _guardarCues(p);
+    _notificar();
+  }
+
+  /// Enciende o apaga «Q» (saltos cuantizados) en el plato.
+  void alternarCuantizar(String id) {
+    final p = plato(id);
+    p.cuantizar = !p.cuantizar;
     _notificar();
   }
 
@@ -661,6 +724,7 @@ class MesaPlatos extends ChangeNotifier {
       await _aplicarVelocidad(p);
       return;
     }
+    if (practica) return _avisar('En el modo práctica se mezcla a oído: SYNC está apagado hasta que termines.');
     final o = otro(p);
     if (!p.cargado || !o.cargado) return _avisar('Carga una canción en los dos platos para usar SYNC.');
     if (!p.rejilla.valida || !o.rejilla.valida) {
@@ -953,6 +1017,46 @@ class MesaPlatos extends ChangeNotifier {
         }
       }
     }
+  }
+
+  // ------------------------------------------------------------ el pulso para otros (sampler, práctica)
+
+  /// El plato que marca el pulso ahora: el que suena con ritmo y más se oye (null si ninguno).
+  Plato? get platoQueMarca {
+    Plato? mejor;
+    for (final p in platos) {
+      if (!p.sonando || !p.rejilla.valida) continue;
+      if (mejor == null || _ganancia(p) > _ganancia(mejor)) mejor = p;
+    }
+    return mejor;
+  }
+
+  /// Segundos que faltan para el siguiente pulso (o fracción de pulso) del plato que marca; null si
+  /// no suena nada con ritmo. 0 = ahora mismo.
+  double? hastaElPulso({double fraccion = 1}) {
+    final p = platoQueMarca;
+    if (p == null) return null;
+    return hastaSiguientePulso(p.rejilla, posicion(p), p.velocidad, fraccion: fraccion);
+  }
+
+  /// Anota en la grabación que sonó un sonido del sampler ([sonido], ganancia lineal [g], [voz]).
+  void anotarMuestra(String sonido, double g, {int voz = 0}) =>
+      _grabador?.anotar('muestra', datos: {'sonido': sonido, 'g': g, 'voz': voz});
+
+  /// Qué tan cuadrados van los dos platos ahora, con la posición exacta de cada motor: (error de fase
+  /// en ms de lo que se oye, error de tempo en fracción: 0,01 = 1 %). Null si no suenan los dos con
+  /// ritmo o los tempos no se pueden comparar.
+  Future<(double, double)?> medirMezcla() async {
+    if (!a.sonando || !b.sonando || !a.rejilla.valida || !b.rejilla.valida) return null;
+    final pa = await a.motor?.posicion() ?? posicion(a);
+    final pb = await b.motor?.posicion() ?? posicion(b);
+    if (_cerrado) return null;
+    final ta = a.rejilla.bpmEn(pa) * a.velocidad, tb = b.rejilla.bpmEn(pb) * b.velocidad;
+    if (ta <= 0 || tb <= 0) return null;
+    final m = multiploSync(ta, b.rejilla.bpmEn(pb));
+    final d = desfasePulsos(a.rejilla.pulsoEn(pa), b.rejilla.pulsoEn(pb), m);
+    final err = errorFaseMs(d, a.rejilla.periodoEn(pa), a.velocidad);
+    return (err, tb * m / ta - 1);
   }
 
   /// Para pruebas: un paso del reloj de efectos y del vigía de fase.

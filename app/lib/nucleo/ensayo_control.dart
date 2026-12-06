@@ -14,6 +14,7 @@ import 'coleccion.dart' show Json;
 import 'ensayo.dart';
 import 'ritmo.dart';
 import 'streams.dart' show Fuente;
+import 'duracion_segura.dart';
 
 /// Un golpe del metrónomo o de la cuenta previa ([primero]: el 1 del compás, más agudo).
 typedef TicEnsayo = void Function(bool primero);
@@ -112,7 +113,7 @@ class ControlEnsayo extends ChangeNotifier {
     bucle
       ..limpiar()
       ..duracion = r.duracion.value.inMilliseconds / 1000;
-    if (bucle.duracion <= 0) bucle.duracion = ((pista?['duracion'] as num?) ?? 0).toDouble();
+    if (bucle.duracion <= 0) bucle.duracion = segundosDeDouble(pista?['duracion']);
     _ultima = null;
   }
 
