@@ -13,7 +13,16 @@
 <style>
   .fuente { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0 4px; }
   .fuente code { padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.08); word-break: break-all; font-size: 15px; }
-  ol li { margin-bottom: 10px; line-height: 1.5; }
+  ol li, ul li { margin-bottom: 10px; line-height: 1.5; }
+  .donde { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+           padding: 3px 9px; border-radius: 999px; background: rgba(34,211,238,.14); color: #67E8F9; margin-left: 8px;
+           vertical-align: middle; }
+  .botones { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0 6px; }
+  .caja { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 14px;
+          padding: 14px 18px; margin: 16px 0; }
+  .caja p { margin: 0 0 8px; } .caja p:last-child { margin-bottom: 0; }
+  details { margin-top: 18px; }
+  details ol { margin-top: 14px; }
 </style>
 </head>
 <body>
@@ -28,37 +37,112 @@
 <main class="contenedor">
   <div class="documento">
     <h1>Caudal en el iPhone</h1>
-    <p>Caudal no está en el App Store: se instala gratis con <strong>AltStore</strong> y tu Apple ID de siempre.
-      Necesitas un iPhone con <strong>iOS 16 o superior</strong> (iPhone 8 en adelante) y, la primera vez, una computadora.</p>
+    <p>Caudal no está en el App Store: se instala <strong>gratis</strong> con <strong>SideStore</strong> y una Apple ID.
+      Funciona desde cualquier país. Después de instalarla, <strong>el propio iPhone la mantiene al día</strong>,
+      sin computadora.</p>
 
-    <h2>1. Instala AltStore (una sola vez)</h2>
+    <div class="caja">
+      <p><strong>Lo que necesitas</strong></p>
+      <ul>
+        <li>Un iPhone con <strong>iOS 16 o superior</strong> (iPhone 8 en adelante) y con código de desbloqueo.</li>
+        <li><strong>Wifi</strong> (con datos móviles no se puede instalar ni renovar).</li>
+        <li>Una <strong>Apple ID</strong>. Puede ser otra distinta a la de tu iPhone (ver el consejo de abajo).</li>
+        <li>Una computadora <strong>solo la primera vez</strong>, unos 15 minutos: Windows 10/11 de 64 bits, Mac o Linux.
+          Puede ser prestada.</li>
+      </ul>
+    </div>
+
+    <h2>1. Prepara el iPhone <span class="donde">iPhone</span></h2>
     <ol>
-      <li>En tu computadora instala <strong>iTunes</strong> e <strong>iCloud</strong> desde la web de Apple
-        (en Windows, no los de la Microsoft Store) y luego <strong>AltServer</strong> desde
-        <a href="https://altstore.io">altstore.io</a>.</li>
-      <li>Conecta el iPhone con el cable y toca <strong>Confiar</strong>.</li>
-      <li>En AltServer elige <strong>Install AltStore</strong>, tu iPhone y tu Apple ID.</li>
-      <li>En el iPhone: <strong>Ajustes › General › VPN y gestión de dispositivos</strong> › tu Apple ID › <strong>Confiar</strong>.
-        Y en <strong>Ajustes › Privacidad y seguridad › Modo de desarrollador</strong>, actívalo.</li>
+      <li>Instala <a href="https://apps.apple.com/app/localdevvpn/id6755608044"><strong>LocalDevVPN</strong></a>
+        desde el App Store (es gratis).</li>
+      <li>Ábrela y toca <strong>Connect</strong>. Si pregunta por las configuraciones VPN, toca <strong>Permitir</strong>
+        y pon tu código.
+        <br><span class="nota">Esta VPN no saca tus datos a internet: solo conecta el iPhone consigo mismo para que SideStore
+        pueda instalar y renovar apps.</span></li>
     </ol>
 
-    <h2>2. Añade la fuente de Caudal</h2>
-    <p>En AltStore abre <strong>Sources</strong> (Fuentes), toca <strong>+</strong> y pega:</p>
+    <h2>2. Instala SideStore <span class="donde">Computadora</span></h2>
+    <ol>
+      <li><strong>En Windows:</strong> instala <a href="https://www.apple.com/itunes/download/win64">iTunes desde la web de Apple</a>
+        (si da problemas, prueba la versión de la Microsoft Store). En Mac y Linux no hace falta.</li>
+      <li>Descarga e instala <a href="https://iloader.app"><strong>iloader</strong></a>
+        (<a href="https://github.com/nab138/iloader/releases/latest/download/iloader-windows-x64.msi">Windows</a> ·
+        <a href="https://github.com/nab138/iloader/releases/latest/download/iloader-darwin-universal.dmg">Mac</a>).</li>
+      <li>Conecta el iPhone con el cable. En el iPhone toca <strong>Confiar</strong> y pon tu código.</li>
+      <li>Abre iloader, entra con tu <strong>Apple ID</strong> (respeta mayúsculas y minúsculas), elige tu iPhone y pulsa
+        <strong>Install SideStore (Stable)</strong>.</li>
+    </ol>
+
+    <h2>3. Activa SideStore <span class="donde">iPhone</span></h2>
+    <ol>
+      <li><strong>Ajustes › General › VPN y gestión de dispositivos</strong> › en «App de desarrollador» toca tu Apple ID ›
+        <strong>Confiar</strong> (en iOS 18 o superior sale <strong>Permitir y reiniciar</strong>).</li>
+      <li><strong>Ajustes › Privacidad y seguridad</strong> › al final, activa <strong>Modo de desarrollador</strong>.
+        El iPhone se reinicia; al volver, confirma que lo quieres activar.</li>
+      <li>Abre <strong>LocalDevVPN</strong> y toca <strong>Connect</strong>.</li>
+      <li>Abre <strong>SideStore</strong> y entra con <strong>la misma Apple ID</strong> que usaste en iloader.</li>
+      <li>Ve a <strong>My Apps</strong> y toca el contador <strong>7 DAYS</strong> junto a SideStore. Si pregunta por el
+        certificado, toca <strong>Yes</strong> o <strong>Refresh Now</strong>. SideStore se cierra un momento y vuelve:
+        ya está.</li>
+    </ol>
+    <p class="nota">Desde aquí ya puedes desconectar el cable y devolver la computadora.</p>
+
+    <h2>4. Instala Caudal <span class="donde">iPhone</span></h2>
+    <p>Con <strong>LocalDevVPN conectada</strong>, abre esta página en el iPhone y toca:</p>
+    <div class="botones">
+      <a class="boton" href="sidestore://source?url=https://caudal-musica.netlify.app/altstore.json">Añadir Caudal a SideStore</a>
+    </div>
+    <p>O añade la fuente a mano: en SideStore abre <strong>Sources</strong>, toca <strong>+</strong> y pega:</p>
     <div class="fuente">
       <code id="fuente">https://caudal-musica.netlify.app/altstore.json</code>
-      <button class="boton" type="button" id="copiar">Copiar</button>
+      <button class="boton secundario" type="button" id="copiar">Copiar</button>
     </div>
-    <p>Entra en la fuente <strong>Caudal</strong> y toca <strong>Instalar</strong>. Cuando salga una versión nueva,
-      AltStore te avisa y la pones con un toque (<strong>My Apps › Update</strong>).</p>
+    <p>Entra en la fuente <strong>Caudal</strong> y toca <strong>Instalar</strong> (o <strong>Free</strong>).
+      Cuando salga una versión nueva, SideStore te avisa y la pones con un toque.</p>
 
-    <h2>3. Cada 7 días</h2>
-    <p>Con una Apple ID gratis, Apple da permiso por 7 días. Si tu computadora tiene AltServer abierto y está en la misma
-      wifi que el iPhone, AltStore lo renueva solo. Si no, abre AltStore › <strong>My Apps › Refresh All</strong>.
-      Tus cosas no se pierden.</p>
+    <h2>5. Para que no caduque</h2>
+    <p>Con una Apple ID gratis, Apple da permiso por <strong>7 días</strong>. SideStore lo renueva solo en segundo plano
+      cuando estás en <strong>wifi</strong> con <strong>LocalDevVPN conectada</strong>. Si alguna vez ves pocos días, abre
+      LocalDevVPN › <strong>Connect</strong>, luego SideStore › <strong>My Apps</strong> y toca el contador de días.
+      Tus canciones y listas no se pierden.</p>
+
+    <div class="caja">
+      <p><strong>Consejos</strong></p>
+      <ul>
+        <li><strong>¿Usas una computadora prestada o de un cibercafé?</strong> Crea una Apple ID nueva y gratis solo para
+          esto: así no escribes tu cuenta principal en una máquina ajena. Al terminar, desinstala iloader.</li>
+        <li>Con una Apple ID gratis entran <strong>3 apps así</strong> contando SideStore: Caudal + SideStore + una más.
+          LocalDevVPN no cuenta (viene del App Store).</li>
+        <li><strong>Si actualizas o restauras el iPhone</strong>, puede que SideStore deje de renovar y pida un «pairing
+          file» nuevo. Ahí sí hace falta la computadora otra vez: abre iloader, conecta el iPhone, pulsa
+          <strong>Delete Stored Pairing</strong>, toca tu iPhone (y <strong>Confiar</strong> en el iPhone), luego
+          <strong>Manage Pairing File</strong> › <strong>Place</strong> junto a SideStore.</li>
+        <li>¿Atascado? La guía oficial de SideStore está en
+          <a href="https://docs.sidestore.io/docs/installation/prerequisites">docs.sidestore.io</a>.</li>
+      </ul>
+    </div>
+
+    <details>
+      <summary>¿Prefieres AltStore?</summary>
+      <p style="margin-top:12px">También funciona con la misma fuente, pero para renovar cada 7 días necesita tu computadora
+        encendida con AltServer en la misma wifi.</p>
+      <ol>
+        <li>En tu computadora instala <strong>iTunes</strong> e <strong>iCloud</strong> desde la web de Apple
+          (en Windows, no los de la Microsoft Store) y luego <strong>AltServer</strong> desde
+          <a href="https://altstore.io">altstore.io</a>.</li>
+        <li>Conecta el iPhone con el cable y toca <strong>Confiar</strong>.</li>
+        <li>En AltServer elige <strong>Install AltStore</strong>, tu iPhone y tu Apple ID.</li>
+        <li>En el iPhone: <strong>Ajustes › General › VPN y gestión de dispositivos</strong> › tu Apple ID › <strong>Confiar</strong>.
+          Y en <strong>Ajustes › Privacidad y seguridad › Modo de desarrollador</strong>, actívalo.</li>
+        <li>En AltStore abre <strong>Sources</strong>, toca <strong>+</strong>, pega la fuente de arriba e instala Caudal.
+          Para renovar: <strong>My Apps › Refresh All</strong>.</li>
+      </ol>
+    </details>
 
     <p style="margin-top:24px">¿Prefieres el archivo? Está en la
       <a id="ipa" href="https://github.com/alideveloper67/Caudal_AI/releases?q=movil&expanded=true">página de versiones</a>
-      (el <strong>.ipa</strong>); se abre con AltStore (My Apps › +) o con Sideloadly.</p>
+      (el <strong>.ipa</strong>); se abre con SideStore o AltStore (<strong>My Apps › +</strong>) o con Sideloadly.</p>
   </div>
 </main>
 <footer class="pie">
