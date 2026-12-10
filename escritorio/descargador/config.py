@@ -179,6 +179,11 @@ DEFECTOS = {
     "letra_epica_elegida": False,    # la eligió la persona (las de antes tenían «edit» sin haberlo elegido)
     "fuente_letra": "predeterminada",  # tipo de letra de la letra: ui/tipografia_letra.py
     "mini_encima": True,             # el mini reproductor queda por encima de todo
+    # widget del reproductor en el escritorio (ui/widget_escritorio.py)
+    "widget_abierto": False,         # vuelve a abrirse al arrancar Caudal si se dejó abierto
+    "widget_pos": None,              # [x, y] donde se dejó
+    "widget_compacto": False,        # versión pequeña de una fila
+    "widget_capa": "normal",         # normal | encima (siempre encima) | escritorio (pegado al escritorio)
     "letras_auto": False,            # abrir las letras al reproducir
     "vinilo_auto": False,            # abrir el modo vinilo al reproducir
     "vinilo_pantalla": True,         # el modo vinilo mantiene la pantalla encendida

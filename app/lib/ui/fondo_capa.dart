@@ -2,16 +2,18 @@ import 'dart:math' as math;
 import 'dart:math' show min;
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../nucleo/fondo_app.dart';
+import '../nucleo/mascota_app.dart';
 import '../nucleo/cumpleanos.dart';
 import 'cumpleanos.dart';
 import 'horneado.dart';
 import '../nucleo/ritmo.dart';
 import 'tema.dart';
+import 'imagen_red.dart';
 
 /// La imagen de fondo ya compuesta: color base, la imagen tenue (con su
 /// desenfoque), una viñeta que oscurece los bordes y un velo que baja la imagen
@@ -37,7 +39,16 @@ class FondoImagen extends StatelessWidget {
     // sin desenfoque: la imagen con su opacidad en la pintura (sin capa aparte);
     // con desenfoque: horneada una vez (desenfoque y opacidad) en una copia
     // reducida, en vez de un ImageFiltered de pantalla completa en cada fotograma
-    final Widget imagen = sigma <= 0
+    final Widget imagen = sigma <= 0 && kIsWeb
+        ? ImagenRedWeb(
+            url: url,
+            fit: BoxFit.cover,
+            anchoCache: ancho,
+            fundido: const Duration(milliseconds: 420),
+            color: Color.fromRGBO(255, 255, 255, opacidad),
+            colorBlendMode: BlendMode.dstIn,
+          )
+        : sigma <= 0
         ? CachedNetworkImage(
             imageUrl: url,
             cacheKey: url,
@@ -53,7 +64,7 @@ class FondoImagen extends StatelessWidget {
         : ImagenDesenfocada(
             key: ValueKey(url),
             clave: url,
-            imagen: (w) => ResizeImage.resizeIfNeeded(min(w, ancho), null, CachedNetworkImageProvider(url, cacheKey: url)),
+            imagen: (w) => ResizeImage.resizeIfNeeded(min(w, ancho), null, imagenDeRed(url, cacheKey: url)),
             sigma: sigma,
             opacidad: opacidad,
             modo: TileMode.decal,
@@ -172,7 +183,26 @@ class PersonajeFondo extends StatelessWidget {
               ),
             ),
           ),
-          Image.asset(asset, height: alto, filterQuality: FilterQuality.none, excludeFromSemantics: true),
+          // una mascotita propia viene de la nube (con caché); los personajes de los temas, de la app
+          if (asset.startsWith('http') && kIsWeb)
+            ImagenRedWeb(
+              url: asset,
+              height: alto,
+              fundido: const Duration(milliseconds: 250),
+              cargando: (_) => SizedBox(height: alto, width: alto * 0.6),
+            )
+          else if (asset.startsWith('http'))
+            CachedNetworkImage(
+              imageUrl: asset,
+              cacheKey: asset,
+              height: alto,
+              filterQuality: FilterQuality.medium,
+              fadeInDuration: const Duration(milliseconds: 250),
+              placeholder: (_, _) => SizedBox(height: alto, width: alto * 0.6),
+              errorWidget: (_, _, _) => SizedBox(height: alto, width: alto * 0.6),
+            )
+          else
+            Image.asset(asset, height: alto, filterQuality: FilterQuality.none, excludeFromSemantics: true),
           if (gorro) Positioned(top: alto * 0.02, child: GorroFiesta(ancho: alto * 0.26)),
         ]);
 }
@@ -457,8 +487,11 @@ class _PersonajeEncimaState extends State<PersonajeEncima> with TickerProviderSt
       );
 
   @override
-  Widget build(BuildContext context) {
-    final personaje = Aspecto.patron;
+  Widget build(BuildContext context) => ListenableBuilder(listenable: MascotaApp.i, builder: (context, _) => _construir(context));
+
+  Widget _construir(BuildContext context) {
+    // la mascotita propia elegida (si se pidió en el fondo) o el personaje del tema
+    final personaje = MascotaApp.i.personajeFondo ?? Aspecto.patron;
     if (personaje == null) return const SizedBox.shrink();
     final moviendo = _arrastrando;
     final dibujo = AnimatedScale(

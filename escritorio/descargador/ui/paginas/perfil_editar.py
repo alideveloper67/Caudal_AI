@@ -349,9 +349,26 @@ class DialogoEditarPerfil(QDialog):
         h.setContentsMargins(18, 16, 18, 16)
         h.setSpacing(14)
         from ... import cumpleanos as _cu
+        # la foto se toca: un clic en ella (o en su lapicito) abre el cambio de foto, como en el teléfono
+        self.boton_foto = QPushButton()
+        self.boton_foto.setObjectName("boton_foto")
+        self.boton_foto.setFixedSize(80, 80)
+        self.boton_foto.setCursor(Qt.PointingHandCursor)
+        self.boton_foto.setToolTip("Cambiar foto de perfil")
+        self.boton_foto.setAccessibleName("Cambiar foto de perfil")
+        self.boton_foto.setStyleSheet("QPushButton#boton_foto{background:transparent;border:none;}")
         self.av = PC.Avatar(72, self.p.get("nombre") or "", PC.color_de(self.p), self.p.get("foto_url"),
-                            animar=True, persona_id=_cu.ESTADO.mi_id or None)
-        h.addWidget(self.av)
+                            animar=True, persona_id=_cu.ESTADO.mi_id or None, padre=self.boton_foto)
+        self.av.move(0, 0)
+        marca = QLabel(self.boton_foto)
+        marca.setFixedSize(28, 28)
+        marca.move(52, 52)
+        marca.setAlignment(Qt.AlignCenter)
+        marca.setPixmap(iconos.pixmap("editar", 14, C.get("acento_texto", "#0B0B0B")))
+        marca.setStyleSheet(f"background:{C['acento']};border:2px solid {C['fondo']};border-radius:14px;")
+        marca.setAttribute(Qt.WA_TransparentForMouseEvents, True)    # el clic llega al botón
+        self.boton_foto.clicked.connect(lambda _=False: self._tocar_foto())
+        h.addWidget(self.boton_foto)
         col = QVBoxLayout()
         col.setSpacing(2)
         self.pv_nombre = PC.etiqueta("", "font-size:18px;font-weight:900;", False)
@@ -374,6 +391,30 @@ class DialogoEditarPerfil(QDialog):
         self.pv_frase.setText(f"“{self.frase.text().strip()}”" if self.frase.text().strip() else "")
 
     # ------------------------------------------------------------ foto
+    def _hay_foto(self):
+        return bool(self.foto_ruta or self.foto_gif or (self.p.get("foto_url") and not self.quitar_foto))
+
+    def opciones_foto(self):
+        """Lo que se puede hacer al tocar la foto: [(texto, acción)]."""
+        ops = [("Elegir una imagen…", self._elegir_foto)]
+        if self.puede_gif:
+            ops.append(("Buscar un GIF", lambda: self._buscar_gif(G.RAZON_FOTO)))
+        if self._hay_foto():
+            ops.append(("Quitar foto", self._quitar))
+        return ops
+
+    def _tocar_foto(self):
+        """Clic en la foto: si lo único posible es elegir una imagen, se abre directo; si no, un menú corto."""
+        ops = self.opciones_foto()
+        if len(ops) == 1:
+            self._elegir_foto()
+            return
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        for texto, accion in ops:
+            m.addAction(texto).triggered.connect(lambda _=False, a=accion: a())
+        m.exec(self.boton_foto.mapToGlobal(self.boton_foto.rect().bottomLeft()))
+
     def _elegir_foto(self):
         ruta, _f = QFileDialog.getOpenFileName(self, "Elige tu foto", "", S.FILTRO_IMAGEN_PERFIL)
         if not ruta:

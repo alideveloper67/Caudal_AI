@@ -11,7 +11,8 @@ import '../tema.dart';
 import 'canje_pase.dart' show fechaLarga;
 import 'elegir_cancion.dart';
 
-const _oro = Color(0xFFFFC857);
+/// El tono claro de la tarjeta de la cápsula (lavanda, a juego con su fondo morado).
+const _tono = Color(0xFFD9CCFF);
 
 /// «5 de marzo de 2027»: siempre con el año, porque una cápsula es de cuando pasa el tiempo.
 String fechaCapsula(DateTime d) => fechaLarga(d, ahora: DateTime(d.year + 1));
@@ -46,7 +47,7 @@ class TarjetaCapsula extends StatelessWidget {
           end: Alignment.bottomRight,
           colors: [Color(0xFF1B1440), Color(0xFF3A2A7A), Color(0xFF6B3F8F)],
         ),
-        border: Border.all(color: _oro.withValues(alpha: 0.45)),
+        border: Border.all(color: _tono.withValues(alpha: 0.45)),
       ),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
@@ -56,7 +57,7 @@ class TarjetaCapsula extends StatelessWidget {
             child: Text('CÁPSULA DEL TIEMPO',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, letterSpacing: 1.2, color: _oro)),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, letterSpacing: 1.2, color: _tono)),
           ),
         ]),
         const SizedBox(height: Esp.s),
@@ -67,7 +68,7 @@ class TarjetaCapsula extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(18),
-              boxShadow: [BoxShadow(color: _oro.withValues(alpha: 0.3), blurRadius: 30)],
+              boxShadow: [BoxShadow(color: _tono.withValues(alpha: 0.3), blurRadius: 30)],
             ),
             child: Portada(url: c.cancion.miniatura, lado: 132, radio: 18),
           ),
@@ -90,7 +91,7 @@ class TarjetaCapsula extends StatelessWidget {
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: 0.24),
               borderRadius: BorderRadius.circular(14),
-              border: const Border(left: BorderSide(color: _oro, width: 3)),
+              border: const Border(left: BorderSide(color: _tono, width: 3)),
             ),
             child: Text(c.mensaje,
                 maxLines: 10,
@@ -179,7 +180,7 @@ class _CapsulaAbiertaState extends State<_CapsulaAbierta> {
                         s.reproducirPista(context, c.cancion.comoPista());
                         Navigator.of(context).pop();
                       },
-                      style: FilledButton.styleFrom(backgroundColor: _oro, foregroundColor: Colors.black),
+                      style: FilledButton.styleFrom(backgroundColor: _tono, foregroundColor: Colors.black),
                       icon: const Icon(Icons.play_arrow_rounded, size: 22),
                       label: const Text('Escuchar la canción'),
                     ),
@@ -314,7 +315,7 @@ class CapsulasPagina extends StatelessWidget {
               padding: const EdgeInsets.all(Esp.l),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(20),
-                gradient: LinearGradient(colors: [_oro.withValues(alpha: 0.22), C.violeta.withValues(alpha: 0.2)]),
+                color: C.superficie,
                 border: Border.all(color: C.borde),
               ),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -333,10 +334,10 @@ class CapsulasPagina extends StatelessWidget {
               Container(
                 margin: const EdgeInsets.only(bottom: Esp.l),
                 padding: const EdgeInsets.all(Esp.m),
-                decoration: BoxDecoration(color: C.superficie2, borderRadius: BorderRadius.circular(14), border: Border.all(color: C.borde)),
+                decoration: BoxDecoration(color: C.superficie, borderRadius: BorderRadius.circular(16), border: Border.all(color: C.borde)),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   const Row(children: [
-                    Icon(Icons.lock_outline_rounded, size: 20, color: _oro),
+                    Icon(Icons.lock_outline_rounded, size: 20, color: C.texto2),
                     SizedBox(width: 10),
                     Expanded(child: Text('Crear cápsulas es exclusivo de donadores', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
                   ]),
@@ -418,7 +419,7 @@ class _FilaCapsula extends StatelessWidget {
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(color: C.superficie3, borderRadius: BorderRadius.circular(10)),
-                  child: const Icon(Icons.lock_clock_rounded, color: _oro, size: 24),
+                  child: Icon(Icons.lock_clock_outlined, color: C.acento, size: 24),
                 ),
               const SizedBox(width: Esp.m),
               Expanded(

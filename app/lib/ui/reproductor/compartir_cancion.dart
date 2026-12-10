@@ -350,7 +350,7 @@ class _HojaCompartirCancionState extends State<HojaCompartirCancion> with Single
           final d = lista[i];
           return ChoiceChip(
             avatar: Icon(d.exclusivo && !_donador ? Icons.lock_rounded : d.icono,
-                size: 16, color: d.exclusivo ? const Color(0xFFE9C46A) : null),
+                size: 16, color: d.exclusivo && !_donador ? C.texto2 : null),
             label: Text(d.nombre),
             selected: d == _diseno,
             showCheckmark: false,
@@ -499,7 +499,7 @@ class _HojaCompartirCancionState extends State<HojaCompartirCancion> with Single
                   const Padding(
                     padding: EdgeInsets.only(bottom: 8),
                     child: Text(
-                      'Los diseños dorados son para donadores y fundadores de Caudal. '
+                      'Los diseños con candado son para donadores y fundadores de Caudal. '
                       'Con una donación desbloqueas estos y los demás beneficios.',
                       textAlign: TextAlign.center,
                       style: estiloSecundario,
@@ -507,11 +507,11 @@ class _HojaCompartirCancionState extends State<HojaCompartirCancion> with Single
                   ),
                   FilledButton.icon(
                     onPressed: () => mostrarDonar(context),
-                    icon: const Icon(Icons.workspace_premium_rounded),
+                    icon: const Icon(Icons.favorite_border_rounded),
                     label: const Text('Cómo conseguirlo'),
                     style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFFE9C46A),
-                      foregroundColor: const Color(0xFF3B2608),
+                      backgroundColor: C.acento,
+                      foregroundColor: C.acentoTexto,
                       minimumSize: const Size.fromHeight(48),
                       shape: const StadiumBorder(),
                     ),
@@ -570,13 +570,13 @@ class _FranjaExclusiva extends StatelessWidget {
           ),
         ),
         child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(Icons.lock_rounded, size: 15, color: Color(0xFFE9C46A)),
+          Icon(Icons.lock_rounded, size: 14, color: Color(0xE6FFFFFF)),
           SizedBox(width: 6),
           Flexible(
             child: Text('Exclusivo para donadores',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFFF3D98B))),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.2, color: Color(0xE6FFFFFF))),
           ),
         ]),
       );

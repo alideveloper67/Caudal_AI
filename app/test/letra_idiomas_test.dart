@@ -272,7 +272,7 @@ void main() {
         final tp = TextPainter(
           text: TextSpan(text: '사랑해 너를 정말 많이', style: linea.estilo),
           textDirection: TextDirection.ltr,
-          textAlign: TextAlign.center,
+          textAlign: TextAlign.start, // el karaoke va alineado a la izquierda (como Apple Music)
           textWidthBasis: TextWidthBasis.longestLine,
         )..layout(maxWidth: caja.width);
         final x = tp.getOffsetForCaret(const TextPosition(offset: 8), Rect.zero).dx;

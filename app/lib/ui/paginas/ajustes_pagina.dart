@@ -350,7 +350,7 @@ class _AjustesPaginaState extends State<AjustesPagina> {
           builder: (context, _) => !FondoApp.i.puede
               ? const SizedBox.shrink()
               : ListTile(
-                  leading: const Icon(Icons.wallpaper_rounded, color: Color(0xFFFFC857)),
+                  leading: Icon(Icons.wallpaper_outlined, color: C.acento),
                   title: const Text('Fondo de Caudal'),
                   subtitle: Text(
                       FondoApp.i.ruta.isEmpty
@@ -368,7 +368,7 @@ class _AjustesPaginaState extends State<AjustesPagina> {
             final m = MascotaApp.i;
             return ListTile(
               leading: Icon(m.puede ? Icons.pets_rounded : Icons.lock_outline_rounded,
-                  color: m.puede ? const Color(0xFFFFC857) : C.texto3),
+                  color: m.puede ? C.acento : C.texto3),
               title: const Text('Mascotita del reproductor'),
               subtitle: Text(
                   !m.puede
@@ -389,7 +389,7 @@ class _AjustesPaginaState extends State<AjustesPagina> {
             return Column(children: [
               ListTile(
                 leading: Icon(p.activo ? Icons.auto_awesome_rounded : Icons.lock_outline_rounded,
-                    color: p.activo ? const Color(0xFFFFC857) : C.texto3),
+                    color: p.activo ? C.acento : C.texto3),
                 title: const Text('Personalizar'),
                 subtitle: Text(
                     p.activo
@@ -579,7 +579,7 @@ class _AjustesPaginaState extends State<AjustesPagina> {
 
         _seccion('Caudal'),
         ListTile(
-          leading: const Icon(Icons.favorite_rounded, color: Color(0xFFFFC857)),
+          leading: Icon(Icons.favorite_border_rounded, color: C.acento),
           title: const Text('Donar a Caudal'),
           subtitle: const Text('Con Yape · los donadores tienen fondo, GIF y mascotita exclusivos', style: estiloSecundario),
           trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),

@@ -7,12 +7,15 @@ import 'package:web/web.dart' as web;
 
 import '../nucleo/archivos_web.dart';
 import '../nucleo/coleccion.dart';
+import 'jugador_web.dart' show youtubePorAudio;
 import 'reproductor.dart';
 
 /// Media Session: título, carátula y botones en la pantalla bloqueada.
 ///
-/// Solo se publica lo que suena con el motor propio del navegador (la música de
-/// la Comunidad y la de cada persona). Lo de YouTube lo lleva su reproductor.
+/// Se publica lo que suena con el motor propio del navegador (`<audio>`): la
+/// música de la Comunidad, la de cada persona y las canciones de YouTube que
+/// suenan por /api/audio. Lo que va en el reproductor oficial de YouTube (el
+/// video) lo lleva ese reproductor.
 class SesionMedios {
   SesionMedios._();
 
@@ -43,7 +46,7 @@ class SesionMedios {
     web.document.addEventListener('visibilitychange', ((web.Event _) {
       final r = _r;
       if (r == null || !esTelefono) return;
-      final youtube = r.fuente?.esYouTubeWeb ?? false;
+      final youtube = (r.fuente?.esYouTubeWeb ?? false) && !youtubePorAudio;
       if (oculta) {
         _sonabaYouTube = youtube && (r.estado == EstadoRepro.sonando || r.estado == EstadoRepro.cargando);
         return;
@@ -96,7 +99,7 @@ class SesionMedios {
 
   static bool get _propio {
     final u = _r?.fuente?.url ?? '';
-    return u.isNotEmpty && !u.startsWith('yt:');
+    return u.isNotEmpty && (!u.startsWith('yt:') || youtubePorAudio);
   }
 
   static void _publicar() {

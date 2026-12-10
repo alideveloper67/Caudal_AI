@@ -34,6 +34,36 @@ DORADO = "#FFC857"
 CORAL = "#FF7A45"
 ROSA_CUMPLE = "#FF4FA3"
 VIOLETA = "#7C5CFF"
+COLOR_ME_GUSTA = "#FF3B5C"
+
+
+class BotonMeGusta(QPushButton):
+    """El corazón de «me gusta» (notas e historias): lleno y rojo si ya le di, solo el contorno si no.
+    `poner(si)` lo cambia sin volver a pintar toda la ventana."""
+
+    def __init__(self, activo=False, al_pulsar=None, color=None, lado=38, padre=None):
+        super().__init__(padre)
+        self._color = color or C["texto"]
+        self.setFixedSize(lado, lado)
+        self.setIconSize(QSize(24, 24))
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setStyleSheet(f"QPushButton{{background:transparent;border:none;border-radius:{lado // 2}px;}}"
+                           f"QPushButton:hover{{background:rgba(255,255,255,0.08);}}")
+        self.activo = None
+        self.poner(activo)
+        if al_pulsar:
+            self.clicked.connect(lambda _=False: al_pulsar())
+
+    def poner(self, activo):
+        activo = bool(activo)
+        if activo == self.activo:
+            return
+        self.activo = activo
+        self.setIcon(iconos.icono("corazon_lleno" if activo else "corazon", 24,
+                                  COLOR_ME_GUSTA if activo else self._color))
+        self.setToolTip("Quitar me gusta" if activo else "Me gusta")
+        self.setAccessibleName(self.toolTip())
 
 
 # ============================================================ ayudas
@@ -825,6 +855,8 @@ class DialogoVerNota(QDialog):
         self.usuario, self.nombre, self.puede = usuario, nombre, puede_reaccionar
         self.publico = publico
         self._ocupado = False
+        self._enviando = False
+        self.campo = None
         self.v = QVBoxLayout(self)
         self.v.setContentsMargins(24, 20, 24, 18)
         self.v.setSpacing(8)
@@ -858,38 +890,30 @@ class DialogoVerNota(QDialog):
         self.bt_escuchar = PC.boton("Escuchar", "principal", "reproducir", al_pulsar=self.escuchar)
         self.v.addWidget(self.bt_escuchar, 0, Qt.AlignHCenter)
         if not n["es_mia"] and self.puede:
+            # me gusta (corazón) y responder con un mensaje que llega por el chat; sin emojis
             fila = QHBoxLayout()
             fila.setSpacing(6)
-            fila.addStretch(1)
-            self.bt_reacciones = {}
-            for e in PS.EMOJIS_NOTA:
-                b = QPushButton(e)
-                sel = n.get("mi_reaccion") == e
-                lado = 50 if sel else 44
-                b.setFixedSize(lado, lado)
-                b.setCursor(Qt.PointingHandCursor)
-                b.setFocusPolicy(Qt.NoFocus)
-                b.setToolTip(f"Reaccionar con {e}" if not sel else "Quitar mi reacción")
-                b.setStyleSheet(f"QPushButton{{font-size:{24 if sel else 21}px;border-radius:{lado // 2}px;"
-                                f"background:{PC.rgba(C['acento'], 0.22) if sel else C['superficie2']};"
-                                f"border:{'2px solid ' + C['acento'] if sel else 'none'};}}"
-                                f"QPushButton:hover{{background:{C['superficie3']};}}")
-                b.clicked.connect(lambda _=False, e=e: self.reaccionar(e))
-                self.bt_reacciones[e] = b
-                fila.addWidget(b)
-            fila.addStretch(1)
+            self.bt_me_gusta = BotonMeGusta(PS.me_gusta(n), self.dar_me_gusta)
+            fila.addWidget(self.bt_me_gusta)
+            texto_antes = self.campo.text() if getattr(self, "campo", None) is not None else ""
+            self.campo = QLineEdit()
+            self.campo.setPlaceholderText("Responder…")
+            self.campo.setMaxLength(PS.MAX_RESPUESTA_NOTA)
+            self.campo.setText(texto_antes)
+            self.campo.setMinimumHeight(38)
+            self.campo.setStyleSheet(f"QLineEdit{{background:{C['superficie2']};border:none;border-radius:19px;"
+                                     f"padding:0 14px;color:{C['texto']};}}")
+            self.campo.returnPressed.connect(self.responder)
+            fila.addWidget(self.campo, 1)
+            self.bt_enviar = PC.boton("Enviar", "principal", ayuda="Enviar", al_pulsar=self.responder)
+            fila.addWidget(self.bt_enviar)
             self.v.addSpacing(6)
             self.v.addLayout(fila)
-            if n.get("total_reacciones"):
-                tot = PC.etiqueta(f"{n['total_reacciones']} " + ("reacción" if n["total_reacciones"] == 1
-                                                                  else "reacciones"),
-                                  f"color:{C['texto3']};font-size:11.5px;", False)
-                tot.setAlignment(Qt.AlignHCenter)
-                self.v.addWidget(tot)
         if n["es_mia"]:
             self.v.addSpacing(8)
             rs = n.get("reacciones") or []
-            self.v.addWidget(PC.etiqueta("Aún nadie reaccionó" if not rs else f"Reacciones · {len(rs)}",
+            self.v.addWidget(PC.etiqueta("Aún no hay me gusta" if not rs else
+                                         ("Le gustó a 1 persona" if len(rs) == 1 else f"Le gustó a {len(rs)} personas"),
                                          "font-weight:800;", False))
             for r in rs[:30]:
                 self.v.addWidget(self._fila_reaccion(r))
@@ -914,7 +938,10 @@ class DialogoVerNota(QDialog):
         pe = r["persona"]
         h.addWidget(PC.Avatar(36, PS.visible(pe), None, pe.get("foto_url"), marco=pe.get("marco")))
         h.addWidget(PC.etiqueta(PS.visible(pe), "font-weight:700;", False), 1)
-        h.addWidget(PC.etiqueta(r["emoji"], "font-size:20px;", False))
+        corazon = QLabel()
+        corazon.setPixmap(iconos.pixmap("corazon_lleno", 18, COLOR_ME_GUSTA))
+        corazon.setToolTip("Le gustó")
+        h.addWidget(corazon)
         f.mousePressEvent = lambda _e, u=pe["usuario"]: self._abrir_perfil(u)
         return f
 
@@ -932,30 +959,67 @@ class DialogoVerNota(QDialog):
         if pista and hasattr(self.ctx, "reproducir_pista"):
             self.ctx.reproducir_pista(pista)
 
-    def reaccionar(self, e):
+    def dar_me_gusta(self):
+        """El corazón: se pinta al momento; si el servidor no lo acepta, vuelve como estaba (sin avisos)."""
         if self._ocupado:
             return
         antes = self.n
-        quitar = antes.get("mi_reaccion") == e
-        total = antes.get("total_reacciones", 0) + (-1 if quitar else (1 if not antes.get("mi_reaccion") else 0))
+        si = not PS.me_gusta(antes)
         self._ocupado = True
-        self.n = PS.con_reaccion(antes, None if quitar else e, max(0, total))
-        self._pintar()
+        self.n = PS.con_me_gusta(antes, si)
+        self.bt_me_gusta.poner(si)
 
         def listo(r):
             self._ocupado = False
             if r is not None:
                 self.n = r
-                self._pintar()
+                self.bt_me_gusta.poner(PS.me_gusta(r))
             self.cambio.emit(self.n)
 
-        def fallo(err):
+        def fallo(_err):
             self._ocupado = False
             self.n = antes
-            self._pintar()
-            PC.aviso(self.ctx, S.explicar(err, "reaccionar"))
-        en_segundo_plano(self.api.reaccionar, self.n["id"], None if quitar else e, ok=listo, error=fallo,
-                         dueno=self, urgente=True)
+            self.bt_me_gusta.poner(PS.me_gusta(antes))
+        en_segundo_plano(self.api.me_gusta_nota, self.n["id"], si, ok=listo, error=fallo, dueno=self, urgente=True)
+
+    def responder(self):
+        """Responder: llega como mensaje al chat con su autor, con la nota citada."""
+        texto = PS.limpiar_respuesta_nota(self.campo.text())
+        if not texto or self._enviando:
+            return
+        self._enviando = True
+        self.bt_enviar.setEnabled(False)
+        api, nota, usuario = self.api, self.n, self.usuario
+
+        def mandar():
+            try:
+                return api.responder_nota(nota["id"], texto)
+            except Exception as e:  # noqa: BLE001
+                # el servidor aún no tiene responder_nota: por el chat de siempre
+                if not PS.falta_en_servidor(e):
+                    raise
+                from ... import chat as CH
+                ch = CH.Chat(api.sesion)
+                p = ch.buscar(usuario)
+                if not p or p.get("relacion") != "amigo":
+                    raise PS.ErrorNube("Solo sus amigos pueden responder a su nota.") from None
+                chat_id = ch.abrir(p["id"])
+                ch.enviar(chat_id, pista=PS.tarjeta_respuesta_nota(nota))
+                ch.enviar(chat_id, texto=texto)
+                return chat_id
+
+        def listo(_r):
+            self._enviando = False
+            self.bt_enviar.setEnabled(True)
+            self.campo.clear()
+            quien = self.nombre or f"@{self.usuario}"
+            PC.aviso(self.ctx, f"Enviado. A {quien} le llega por el chat.")
+
+        def fallo(err):
+            self._enviando = False
+            self.bt_enviar.setEnabled(True)
+            PC.aviso(self.ctx, S.explicar(err, "responder a la nota"))
+        en_segundo_plano(mandar, ok=listo, error=fallo, dueno=self, urgente=True)
 
     def borrar(self, confirmado=False):
         if not confirmado and not PC.confirmar(self, "Borrar tu nota", "¿Borrar tu nota? Dejará de verse en tu "

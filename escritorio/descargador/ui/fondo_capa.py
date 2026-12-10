@@ -365,8 +365,15 @@ class PersonajeEsquina(QWidget):
 
     def colocar(self):
         from .estilos import patron_actual
-        self.pm = pixmap_patron(patron_actual())
         padre = self.parentWidget()
+        # la mascotita propia elegida (si se pidió también en el fondo) o el personaje del tema
+        propia = None
+        try:
+            gestor = getattr(getattr(padre, "ctx", None), "mascota", None)
+            propia = gestor.personaje_fondo() if gestor is not None else None
+        except Exception:  # noqa: BLE001 - ante cualquier duda, el del tema
+            propia = None
+        self.pm = pixmap_patron(propia or patron_actual())
         barra = self.barra
         if self.pm is None or padre is None or barra is None or not barra.isVisible():
             self.hide()

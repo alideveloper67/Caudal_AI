@@ -4,12 +4,11 @@ import 'package:flutter/material.dart';
 import '../../nucleo/fondo_app.dart';
 import '../../nucleo/nube.dart';
 import '../fondo_capa.dart';
+import '../premium/estilo_premium.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'donar.dart';
 import 'perfil_comun.dart';
-
-const _oro = Color(0xFFFFC857);
 
 /// «Fondo de Caudal»: la imagen que se ve tenue detrás de toda la app.
 /// Exclusivo para donadores y fundadores de Caudal.
@@ -148,26 +147,13 @@ class _FondoPaginaState extends State<FondoPagina> {
       );
 }
 
-/// La insignia dorada con el título de la cuenta.
+/// La insignia sobria con el título de la cuenta.
 class _Insignia extends StatelessWidget {
   const _Insignia({required this.texto});
   final String texto;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.fromLTRB(10, 6, 14, 6),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
-          gradient: LinearGradient(colors: [_oro.withValues(alpha: 0.24), C.violeta.withValues(alpha: 0.22)]),
-          border: Border.all(color: _oro.withValues(alpha: 0.5)),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.star_rounded, size: 18, color: _oro),
-          const SizedBox(width: 6),
-          Flexible(child: Text(texto, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: _oro))),
-        ]),
-      );
+  Widget build(BuildContext context) => SelloPremium(texto, icono: Icons.verified_outlined, acento: true);
 }
 
 /// La vista previa: el fondo real, con un dibujo de la app encima para ver el resultado.
@@ -210,7 +196,7 @@ class _Previa extends StatelessWidget {
                 const SizedBox(height: 10),
                 Row(children: [
                   for (var i = 0; i < 3; i++) ...[
-                    Expanded(child: _Mini(color: [C.acento, C.violeta, _oro][i])),
+                    Expanded(child: _Mini(color: [C.acento, C.violeta, C.texto3][i])),
                     if (i < 2) const SizedBox(width: 8),
                   ],
                 ]),
@@ -290,27 +276,14 @@ class _Exclusivo extends StatelessWidget {
   const _Exclusivo();
 
   @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.star_rounded, size: 56, color: _oro),
-              const SizedBox(height: 14),
-              const Text('Exclusivo para donadores', textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 8),
-              const Text('El fondo de imagen es un detalle para quienes apoyan a Caudal con una donación.',
-                  textAlign: TextAlign.center, style: estiloSecundario),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: () => mostrarDonar(context),
-                icon: const Icon(Icons.favorite_rounded, size: 18),
-                label: const Text('Donar aquí'),
-              ),
-            ]),
-          ),
+  Widget build(BuildContext context) => ExclusivoPremium(
+        icono: Icons.wallpaper_outlined,
+        titulo: 'Exclusivo para donadores',
+        texto: 'Pon una imagen tuya detrás de toda la app. Es un detalle para quienes apoyan a Caudal con una donación.',
+        accion: FilledButton.icon(
+          onPressed: () => mostrarDonar(context),
+          icon: const Icon(Icons.favorite_border_rounded, size: 18),
+          label: const Text('Donar aquí'),
         ),
       );
 }

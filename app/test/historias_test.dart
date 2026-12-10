@@ -6,6 +6,7 @@ import 'package:caudal/nucleo/perfil_social.dart';
 import 'package:caudal/nucleo/social.dart' show CancionFav;
 import 'package:caudal/ui/paginas/historias_ui.dart';
 import 'package:caudal/ui/paginas/notas_fila.dart';
+import 'package:caudal/ui/paginas/perfil_social_ui.dart' show BotonMeGusta;
 import 'package:caudal/ui/tema.dart';
 import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/material.dart';
@@ -466,21 +467,83 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
-    testWidgets('responder con un emoji llega por el chat', (t) async {
+    testWidgets('responder con un mensaje llega por el chat; ya no hay emojis de reacción', (t) async {
       final f = _ApiFalsa()..respuestas['responder_historia'] = {'chat': 'c1'};
       await t.pumpWidget(_app(VisorHistorias(
           grupos: grupos(), api: f.api, conSonido: false, conPaleta: false, puedeResponder: (_) => true)));
       await t.pump();
       await t.pump();
-      await t.tap(find.text('💖'));
-      await t.pump();
-      expect(f.de('responder_historia').single, {'p_id': 1, 'p_texto': '💖'});
-      expect(find.text('Enviado. A Ana le llega por el chat.'), findsOneWidget);
+      for (final e in PaletaHistorias.reacciones) {
+        if (e == '🔥') continue; // el 🔥 es la pegatina de la propia historia
+        expect(find.text(e), findsNothing, reason: 'sin fila de emojis');
+      }
       await t.enterText(find.byType(TextField), 'Qué temazo');
       await t.tap(find.byTooltip('Enviar'));
       await t.pump();
-      expect(f.de('responder_historia').last['p_texto'], 'Qué temazo');
+      expect(f.de('responder_historia').single, {'p_id': 1, 'p_texto': 'Qué temazo'});
+      expect(find.text('Enviado. A Ana le llega por el chat.'), findsOneWidget);
       await t.pump(const Duration(seconds: 5));
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('sin likes_respuestas.sql en el servidor no sale el corazón ni falla nada', (t) async {
+      final f = _ApiFalsa()..fallos['likes_historia'] = const ErrorNube('El servidor de cuentas respondió un error (404).');
+      await t.pumpWidget(_app(VisorHistorias(
+          grupos: grupos(), api: f.api, conSonido: false, conPaleta: false, puedeResponder: (_) => true)));
+      await t.pump();
+      await t.pump();
+      expect(f.de('likes_historia').map((p) => p['p_id']), [1]);
+      expect(find.byType(BotonMeGusta), findsNothing);
+      expect(find.text('Responder a Ana…'), findsOneWidget);
+      await t.pump(const Duration(seconds: 1));
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('me gusta a una historia: se marca, se quita y, si falla, vuelve como estaba', (t) async {
+      final f = _ApiFalsa()
+        ..respuestas['likes_historia'] = {'id': 1, 'es_mia': false, 'me_gusta': false}
+        ..respuestas['me_gusta_historia'] = {'id': 1, 'es_mia': false, 'me_gusta': true};
+      await t.pumpWidget(_app(VisorHistorias(
+          grupos: grupos(), api: f.api, conSonido: false, conPaleta: false, puedeResponder: (_) => true)));
+      await t.pump();
+      await t.pump();
+      expect(find.byTooltip('Me gusta'), findsOneWidget);
+      await t.tap(find.byTooltip('Me gusta'));
+      await t.pump();
+      expect(f.de('me_gusta_historia').single, {'p_id': 1, 'p_si': true});
+      expect(find.byTooltip('Quitar me gusta'), findsOneWidget);
+      // ahora el servidor falla: el corazón vuelve a como estaba, sin avisos
+      f.fallos['me_gusta_historia'] = const ErrorNube('Esa historia ya no está.');
+      await t.tap(find.byTooltip('Quitar me gusta'));
+      await t.pump();
+      await t.pump();
+      expect(f.de('me_gusta_historia').last, {'p_id': 1, 'p_si': false});
+      expect(find.byTooltip('Quitar me gusta'), findsOneWidget);
+      expect(find.text('Esa historia ya no está.'), findsNothing);
+      await t.pump(const Duration(seconds: 1));
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('en las mías se ve cuántos me gusta y quién', (t) async {
+      final f = _ApiFalsa()
+        ..respuestas['likes_historia'] = {
+          'id': 5, 'es_mia': true, 'me_gusta': false, 'total': 2,
+          'personas': [
+            {'usuario': 'beto', 'nombre': 'Beto'},
+            {'usuario': 'dani', 'nombre': 'Dani'},
+          ],
+        };
+      final mias = [GrupoHistorias.desde(_grupo('yo', [_historia(5, mia: true)], mio: true))!];
+      await t.pumpWidget(_app(VisorHistorias(grupos: mias, api: f.api, conSonido: false, conPaleta: false)));
+      await t.pump();
+      await t.pump();
+      expect(find.byType(BotonMeGusta), findsNothing, reason: 'a lo mío no se le da me gusta');
+      expect(find.text('2'), findsOneWidget);
+      await t.tap(find.text('2'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(find.text('Le gustó a 2 personas'), findsOneWidget);
+      expect(find.text('Dani'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
 

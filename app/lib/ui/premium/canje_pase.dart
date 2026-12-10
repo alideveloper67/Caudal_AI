@@ -194,10 +194,10 @@ class AvisoPrueba extends StatelessWidget {
               decoration: BoxDecoration(
                 color: C.superficie2,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFFFC857).withValues(alpha: 0.5)),
+                border: Border.all(color: C.borde),
               ),
               child: Row(children: [
-                const Icon(Icons.hourglass_bottom_rounded, size: 18, color: Color(0xFFFFC857)),
+                Icon(Icons.hourglass_bottom_rounded, size: 18, color: C.acento),
                 const SizedBox(width: 10),
                 Expanded(child: Text(texto(e), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700))),
                 if (alDonar != null) TextButton(onPressed: alDonar, child: const Text('Donar aquí')),

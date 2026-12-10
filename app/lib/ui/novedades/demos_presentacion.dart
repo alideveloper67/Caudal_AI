@@ -8,6 +8,7 @@
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -17,6 +18,7 @@ import '../escenarios/escenario_fondo.dart';
 import '../premium/marcos.dart';
 import '../premium/mascota_sprite.dart';
 import '../reproductor/letra_estilo.dart';
+import '../imagen_red.dart';
 
 Color _hex(String h) {
   final t = h.replaceAll('#', '');
@@ -938,6 +940,8 @@ class _DemoMiPerfilState extends _EstadoReloj<DemoMiPerfil> {
       child: ClipOval(
         child: p.fotoUrl.isEmpty
             ? avatarSinFoto()
+            : kIsWeb
+            ? ImagenRedWeb(url: p.fotoUrl, fit: BoxFit.cover, cargando: (_) => avatarSinFoto())
             : CachedNetworkImage(
                 imageUrl: p.fotoUrl,
                 fit: BoxFit.cover,

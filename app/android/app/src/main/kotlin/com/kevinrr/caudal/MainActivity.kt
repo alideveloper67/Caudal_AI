@@ -55,6 +55,61 @@ class MainActivity : AudioServiceActivity() {
             window?.decorView?.postDelayed({ canalVida?.invokeMethod("repintar", null) }, 350)
         } catch (_: Exception) {
         }
+        revisarMotor()
+    }
+
+    // ---------- red de seguridad de la pantalla negra ----------
+    //
+    // Si el motor de Flutter al que se engancha esta pantalla nunca llegó a montar la app (main() se cayó
+    // antes de runApp), no pintará jamás: era la pantalla negra que solo se quitaba forzando el cierre.
+    // El lado Dart ya intenta montarla solo al ver la pantalla (vida_app.dart); si a los 8 s el motor
+    // contesta que sigue SIN app, se reabre Caudal en limpio. Sin app no hay música de Caudal que cortar.
+    // Solo actúa si el motor CONTESTA «no montada»: si no contesta, no se toca nada.
+    private var revisionPendiente = false
+
+    private fun revisarMotor() {
+        if (revisionPendiente) return
+        revisionPendiente = true
+        window?.decorView?.postDelayed({
+            revisionPendiente = false
+            if (isFinishing || isDestroyed) return@postDelayed
+            try {
+                canalVida?.invokeMethod("estado", null, object : MethodChannel.Result {
+                    override fun success(resultado: Any?) {
+                        val montada = (resultado as? Map<*, *>)?.get("montada")
+                        if (montada == false) reabrirEnLimpio()
+                    }
+
+                    override fun error(codigo: String, mensaje: String?, detalle: Any?) {}
+                    override fun notImplemented() {}
+                })
+            } catch (_: Exception) {
+            }
+        }, 8000)
+    }
+
+    private fun reabrirEnLimpio() {
+        try {
+            if (isFinishing || isDestroyed) return
+            if (DespertadorServicio.actual != null) return // una alarma sonando no se corta
+            val prefs = getSharedPreferences("caudal_vida", MODE_PRIVATE)
+            val ahora = System.currentTimeMillis()
+            // como mucho una vez cada 10 minutos: si vuelve a fallar, nunca un bucle de reinicios
+            if (ahora - prefs.getLong("reabierta", 0L) < 10 * 60 * 1000L) return
+            prefs.edit().putLong("reabierta", ahora).commit()
+            val abrir = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            } ?: return
+            val pendiente = android.app.PendingIntent.getActivity(
+                this, 7410, abrir,
+                android.app.PendingIntent.FLAG_CANCEL_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val alarmas = getSystemService(ALARM_SERVICE) as android.app.AlarmManager
+            alarmas.set(android.app.AlarmManager.RTC, ahora + 400, pendiente)
+            finishAndRemoveTask()
+            android.os.Process.killProcess(android.os.Process.myPid())
+        } catch (_: Exception) {
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

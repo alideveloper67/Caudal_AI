@@ -12,11 +12,11 @@
 import 'dart:io';
 import 'dart:math';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../horneado.dart';
 import '../tema.dart';
+import '../imagen_red.dart';
 
 class FondoAmbiente extends StatefulWidget {
   const FondoAmbiente({super.key, required this.url, required this.color, this.enMovimiento = true});
@@ -67,7 +67,7 @@ class _FondoAmbienteState extends State<FondoAmbiente> with SingleTickerProvider
   Widget _imagen() {
     final url = widget.url;
     if (url.isEmpty) return SizedBox.expand(key: const ValueKey(''), child: ColoredBox(color: widget.color));
-    final ImageProvider base = url.startsWith('http') ? CachedNetworkImageProvider(url) : FileImage(File(url));
+    final ImageProvider base = url.startsWith('http') ? imagenDeRed(url) : FileImage(File(url));
     // desenfocada una sola vez, en una copia diminuta (ver [ImagenDesenfocada]):
     // el mismo sigma 38 de antes, sin recalcularlo en cada fotograma
     return ImagenDesenfocada(

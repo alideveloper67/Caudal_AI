@@ -139,10 +139,13 @@ def test_mixes_del_dia_se_guardan_un_dia_y_se_reintentan_sin_radio():
         llamadas.append(vid)
         return [pista(f"n{vid[:5]}{i}", "Nuevo") for i in range(10)]
 
-    segundos = mx.del_dia(col, radio=con_red, ahora=AHORA)       # se reintenta
+    # se reintenta (pasado el respiro de 5 min entre armados: no se pide la radio a cada rato)
+    luego = AHORA + timedelta(minutes=6)
+    assert mx.del_dia(col, radio=con_red, ahora=AHORA) == primeros and len(llamadas) == n
+    segundos = mx.del_dia(col, radio=con_red, ahora=luego)
     assert len(llamadas) > n and all(m["con_radio"] for m in segundos)
     n = len(llamadas)
-    terceros = mx.del_dia(col, radio=con_red, ahora=AHORA)       # ya completo: cache
+    terceros = mx.del_dia(col, radio=con_red, ahora=luego)       # ya completo y sin cambios: cache
     assert len(llamadas) == n and terceros == segundos
     # un armado sin radio no pisa el bueno de hoy
     mx.guardar(col, mx.construir(mx.historial_para_mixes(col, AHORA), None, AHORA), AHORA)

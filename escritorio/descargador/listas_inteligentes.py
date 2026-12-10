@@ -187,7 +187,10 @@ def ordenar(pares, campo="agregada", sentido="desc", semilla=None):
     """Ordena [(pista, rasgos)]. Lo desconocido (sin tempo, sin escuchas) va siempre al final."""
     if campo == "azar":
         import random
-        rng = random.Random(semilla if semilla is not None else time.strftime("%Y%m%d"))
+        # el orden al azar cambia cada día (antes la semilla era solo el id de la lista: el mismo orden
+        # para siempre); el mismo día se mantiene, para que no se reordene mientras la escuchas
+        dia = time.strftime("%Y%m%d")
+        rng = random.Random(dia if semilla is None else f"{semilla}|{dia}")
         pares = list(pares)
         rng.shuffle(pares)
         return pares

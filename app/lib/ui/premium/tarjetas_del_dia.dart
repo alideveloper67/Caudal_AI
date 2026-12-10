@@ -16,7 +16,6 @@ import '../paginas/visualizador_pagina.dart';
 import '../plataforma.dart';
 import '../servicios.dart';
 import '../tema.dart';
-import 'candado_donador.dart';
 import 'eq_adaptable_pagina.dart';
 import 'que_cancion_era_pagina.dart';
 import 'resumen_semanal_pagina.dart';
@@ -25,7 +24,10 @@ import 'resumen_semanal_pagina.dart';
 /// (una vez al día) y, los domingos, «Tu semana en Caudal»; para todos, los accesos al Modo auto,
 /// los Modos de escucha y las herramientas de donadores.
 class TarjetasDelDia extends StatefulWidget {
-  const TarjetasDelDia({super.key, this.cargarNovedades, this.cargarSemana, this.premium});
+  const TarjetasDelDia({super.key, this.cargarNovedades, this.cargarSemana, this.premium, this.refresco});
+
+  /// Cada aviso vuelve a pedir «Lo nuevo para ti» (cambia con tu gusto); ante un fallo queda lo que había.
+  final Listenable? refresco;
 
   /// Para pruebas: de dónde salen las canciones del día y el resumen de la semana.
   final Future<NovedadesDelDia?> Function(Coleccion c)? cargarNovedades;
@@ -46,7 +48,44 @@ class _TarjetasDelDiaState extends State<TarjetasDelDia> {
   @override
   void initState() {
     super.initState();
+    widget.refresco?.addListener(_renovar);
     WidgetsBinding.instance.addPostFrameCallback((_) => _cargar());
+  }
+
+  @override
+  void didUpdateWidget(TarjetasDelDia viejo) {
+    super.didUpdateWidget(viejo);
+    if (!identical(viejo.refresco, widget.refresco)) {
+      viejo.refresco?.removeListener(_renovar);
+      widget.refresco?.addListener(_renovar);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.refresco?.removeListener(_renovar);
+    super.dispose();
+  }
+
+  bool _renovando = false;
+
+  /// Vuelve a pedir «Lo nuevo para ti» (no la semana). Si hoy se cerró, devuelve null y se quita.
+  Future<void> _renovar() async {
+    if (!mounted || !_pedido || _renovando || !_premium) return;
+    _renovando = true;
+    try {
+      final col = Caudal.leer(context).coleccion;
+      final n = await (widget.cargarNovedades ?? (c) => NovedadesParaTi.delDia(c))(col);
+      if (!mounted) return;
+      final antes = _novedades;
+      final igual = n != null && antes != null && n.dia == antes.dia &&
+          n.pistas.map((p) => p['video_id']).join(',') == antes.pistas.map((p) => p['video_id']).join(',');
+      if (n != null && !igual) setState(() => _novedades = n);
+    } catch (_) {
+      // se queda la de antes
+    } finally {
+      _renovando = false;
+    }
   }
 
   Future<void> _cargar() async {
@@ -339,7 +378,7 @@ class AccesosNuevos extends StatelessWidget {
             avatar: Icon(icono, size: 18, color: C.acento),
             label: Row(mainAxisSize: MainAxisSize.min, children: [
               Text(texto),
-              if (candado) ...[const SizedBox(width: 4), const Icon(Icons.lock_outline_rounded, size: 14, color: oroDonador)],
+              if (candado) ...[const SizedBox(width: 4), const Icon(Icons.lock_outline_rounded, size: 14, color: C.texto2)],
             ]),
             onPressed: () {
               Haptico.toque();

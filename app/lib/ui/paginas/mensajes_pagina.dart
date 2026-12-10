@@ -21,6 +21,7 @@ import 'amigos_pagina.dart';
 import 'chat_musical_ui.dart';
 import 'grupos_pagina.dart';
 import '../../nucleo/historias.dart' show RespuestaHistoria;
+import '../../nucleo/perfil_social.dart' show RespuestaNota;
 import 'historias_ui.dart' show RespuestaHistoriaEnChat;
 import 'lista_compartida_pagina.dart';
 import 'lista_compartir.dart';
@@ -843,6 +844,16 @@ class _Burbuja extends StatelessWidget {
       contenido = RespuestaHistoriaEnChat(
         pista: p,
         mio: mio,
+        alTocar: () => s.reproducirPista(context, limpia),
+        alMantener: () => s.hojaPista(context, limpia),
+      );
+    } else if (p != null && RespuestaNota.es(p)) {
+      // la respuesta a una nota musical (el texto llega en el mensaje siguiente)
+      final limpia = RespuestaNota.pistaLimpia(p);
+      contenido = RespuestaHistoriaEnChat(
+        pista: p,
+        mio: mio,
+        deNota: true,
         alTocar: () => s.reproducirPista(context, limpia),
         alMantener: () => s.hojaPista(context, limpia),
       );

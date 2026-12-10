@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -17,6 +16,7 @@ import '../atajos_teclado.dart';
 import '../reproductor/hueco_video_web.dart';
 import '../reproductor/paleta_portada.dart';
 import '../servicios.dart';
+import '../imagen_red.dart';
 
 /// El visualizador a pantalla completa (donadores), como el de Caudal Escritorio:
 /// Ondas, Partículas y Barras. En la computadora, con tu música y la de la
@@ -124,7 +124,7 @@ class _VisualizadorPaginaState extends State<VisualizadorPagina> with SingleTick
     final ImageProvider? pr = bytes != null
         ? MemoryImage(bytes)
         : url.startsWith('http')
-            ? CachedNetworkImageProvider(url)
+            ? imagenDeRed(url)
             : null;
     if (pr == null) {
       _portada?.dispose();

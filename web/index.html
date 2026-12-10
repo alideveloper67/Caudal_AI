@@ -4,53 +4,63 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Caudal — Música gratis para todos</title>
-<meta name="description" content="Música gratis para todos. Caudal tiene letras traducidas línea a línea, descargas para oír sin internet, modo estudio, modo vinilo, mezclas con tus amigos y recomendaciones que aprenden de ti. Android, Windows y navegador.">
+<meta name="description" content="Música gratis y sin anuncios para Android, Windows, iPhone y el navegador. Letras traducidas línea a línea, descargas para oír sin internet, DJ en vivo, escuchar con amigos, 65 mascotitas en pixel art y mucho más.">
 <meta property="og:title" content="Caudal — Música gratis para todos">
-<meta property="og:description" content="Sin anuncios y sin pagar. Letras traducidas, modo estudio, modo vinilo, mezclas con amigos y música que aprende de ti.">
+<meta property="og:description" content="Sin anuncios y sin pagar. Letras traducidas, descargas, DJ, escuchar juntos, historias y mascotitas que caminan por la barra de la canción.">
 <meta property="og:image" content="https://caudal-musica.netlify.app/icono.png">
-<meta name="theme-color" content="#061A2B">
+<meta name="theme-color" content="#08131D">
 <link rel="icon" href="favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="estilos.css">
-<link rel="stylesheet" href="inicio.css">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Figtree:wght@400;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="portada.css">
 </head>
-<body class="inicio">
+<body>
+<a class="saltar" href="#contenido">Saltar al contenido</a>
 
-<header class="barra">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-escuchar" viewBox="0 0 24 24"><g class="svg-trazo"><circle cx="12" cy="12" r="9"/><path d="M10 8.6v6.8l5.6-3.4z"/></g></symbol>
+    <symbol id="i-letras" viewBox="0 0 24 24"><g class="svg-trazo"><path d="M4 6.5h16M4 11.5h11M4 16.5h14"/><path d="M4 20h7"/></g></symbol>
+    <symbol id="i-dj" viewBox="0 0 24 24"><g class="svg-trazo"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.4"/><path d="M12 3a9 9 0 0 1 9 9M12 6.5a5.5 5.5 0 0 1 5.5 5.5"/></g></symbol>
+    <symbol id="i-amigos" viewBox="0 0 24 24"><g class="svg-trazo"><path d="M3.5 5h11v8H8l-4.5 3.5z"/><path d="M14.5 9h6v8.5L17 15h-6v-2"/></g></symbol>
+    <symbol id="i-descubrir" viewBox="0 0 24 24"><g class="svg-trazo"><circle cx="12" cy="12" r="9"/><path d="M15.6 8.4l-2.1 5.1-5.1 2.1 2.1-5.1z"/></g></symbol>
+    <symbol id="i-biblioteca" viewBox="0 0 24 24"><g class="svg-trazo"><path d="M5 4v16M9.5 4v16"/><path d="M14 4.6l4.8 15"/></g></symbol>
+    <symbol id="i-modos" viewBox="0 0 24 24"><g class="svg-trazo"><path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="9" r="2" fill="currentColor"/><circle cx="12" cy="15" r="2" fill="currentColor"/><circle cx="19" cy="7.5" r="2" fill="currentColor"/></g></symbol>
+    <symbol id="i-logros" viewBox="0 0 24 24"><g class="svg-trazo"><circle cx="12" cy="14.5" r="5.5"/><path d="M8.5 3.5l3.5 5.5 3.5-5.5"/><path d="M12 12.3l.8 1.6 1.7.2-1.3 1.2.4 1.7-1.6-.9-1.6.9.4-1.7-1.3-1.2 1.7-.2z"/></g></symbol>
+    <symbol id="i-corazon" viewBox="0 0 24 24"><path fill="currentColor" d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2z"/></symbol>
+  </defs>
+</svg>
+
+<header class="cabecera">
   <div class="contenedor">
-    <a class="marca" href="#"><img src="icono.png" alt="">Caudal</a>
-    <nav>
-      <a href="#funciones">Funciones</a>
-      <a href="#amigos">Con amigos</a>
-      <a href="#descubrir">Descubrir</a>
-      <a href="#novedades">Lo nuevo</a>
-      <a href="#descargar">Descargar</a>
-      <a href="#donacion">Donación</a>
+    <a class="marca" href="#"><img src="icono.png" alt="" width="32" height="32">Caudal</a>
+    <nav aria-label="Secciones">
+      <a href="#novedades">Novedades</a>
+      <a href="#funciones">Lo que ofrece</a>
+      <a href="#mascotas">Mascotas</a>
+      <a href="#donador">Ser donador</a>
+      <a href="app/">Abrir en el navegador</a>
     </nav>
-    <a class="enlace-barra" href="app/">Abrir en el navegador</a>
     <a class="boton" href="#descargar">Descargar gratis</a>
   </div>
 </header>
 
-<main>
+<main id="contenido">
   <!-- ===================== portada: la letra viva ===================== -->
-  <section class="portada">
+  <section class="portada" data-titulo="Música gratis para todos">
     <svg class="rio" viewBox="0 0 1440 560" preserveAspectRatio="none" aria-hidden="true">
       <path d="M0 380 C 240 330, 420 430, 720 380 S 1200 320, 1440 370" />
       <path d="M0 420 C 260 380, 460 470, 760 420 S 1220 360, 1440 410" />
-      <path d="M0 460 C 280 430, 500 510, 800 460 S 1240 400, 1440 450" />
     </svg>
     <div class="contenedor portada-rejilla">
-      <div class="portada-texto">
-        <p class="antetitulo">Android · Windows · navegador</p>
-        <h1>Música gratis<br>para <span class="subrayado">todos</span>.</h1>
-        <p class="lema">Sin anuncios y sin pagar nada. Escucha lo que quieras, con la letra traducida línea a línea, descargas para oír sin internet, mezclas con tus amigos y recomendaciones que aprenden de ti.</p>
+      <div>
+        <p class="etiqueta">Android · Windows · iPhone · navegador</p>
+        <h1>Música gratis<br>para <em>todos</em>.</h1>
+        <p class="lema">Sin anuncios y sin pagar nada. Escucha lo que quieras con la letra traducida línea a línea, descárgalo para oírlo sin internet, mezcla como DJ y escucha al mismo segundo con tus amigos.</p>
         <div class="acciones">
-          <a class="boton grande" href="#descargar">Descargar gratis</a>
-          <a class="boton grande secundario" href="app/">Usar en el navegador</a>
-          <a class="enlace-flecha" href="#funciones">Ver todo lo que hace →</a>
+          <a class="boton" href="#descargar">Descargar gratis</a>
+          <a class="boton secundario" href="app/">Usar en el navegador</a>
         </div>
         <ul class="sellos" aria-label="Lo esencial">
           <li>Gratis</li><li>Sin anuncios</li><li>Funciona sin internet</li><li>Una cuenta para todo</li>
@@ -82,150 +92,649 @@
     </div>
   </section>
 
-  <!-- ===================== lo nuevo ===================== -->
-  <section class="lo-nuevo" id="novedades" aria-labelledby="novedades-titulo">
+
+  <!-- ===================== novedades 3.0 ===================== -->
+  <section class="seccion novedades" id="novedades" aria-labelledby="novedades-titulo" data-titulo="Lo nuevo en Caudal 3.0">
     <div class="contenedor">
-      <div class="funciones-cab">
-        <p class="antetitulo">La gran actualización</p>
-        <h2 id="novedades-titulo">Lo nuevo en Caudal</h2>
-        <p>Escenarios vivos que bailan con tu música, letras exactas y más bonitas, y avisos en Android aunque la app esté cerrada. Ya está en Android y Windows.</p>
+      <div class="cab">
+        <p class="etiqueta">Novedades · versión 3.0.0 · Android y Windows</p>
+        <h2 id="novedades-titulo">Lo nuevo en Caudal 3.0</h2>
+        <p>Tu música fuera de la app, un tocadiscos de verdad y más formas de compartir lo que escuchas.</p>
       </div>
-      <div class="funciones-rejilla">
-        <article class="func nueva"><span class="ico">▲</span><h3>Escenarios vivos</h3><p>Cyberpunk, Japón antiguo, Goku, Hajime no Ippo, Kaneki, Kuromi, Cinnamoroll, Lo-fi y más: ilustraciones nítidas con lluvia, pétalos y luces que siguen tu música. Para donadores, en Windows y Android.</p></article>
-        <article class="func nueva"><span class="ico">✦</span><h3>Tócalos y reaccionan</h3><p>Mueve el ratón o el dedo y sueltan partículas; con Goku e Ippo la pantalla tiembla con cada golpe. También puedes poner tu propia imagen o GIF.</p></article>
-        <article class="func nueva"><span class="ico">Aa</span><h3>Letra exacta y más bonita</h3><p>La letra de la escena va justo con la música, con un diseño que resalta sobre cualquier fondo.</p></article>
-        <article class="func nueva"><span class="ico">↗</span><h3>Escenarios en tus estados</h3><p>En Android: comparte tu escenario con la canción que suena como tarjeta para tus estados e historias.</p></article>
-        <article class="func nueva"><span class="ico">◉</span><h3>Avisos en Android</h3><p>Mensajes, solicitudes de amistad, avisos y nuevas versiones te llegan aunque la app esté cerrada.</p></article>
-        <article class="func nueva"><span class="ico">♥</span><h3>¡Casi somos 100!</h3><p>Estamos a punto de ser 100 personas escuchando con Caudal: invita a alguien y celébralo con nosotros. Lo próximo es convertir Caudal en una comunidad para toda la gente que ama la música.</p></article>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===================== funciones ===================== -->
-  <section class="todo-caudal" id="funciones">
-    <div class="contenedor">
-      <div class="funciones-cab">
-        <p class="antetitulo">Todo en un solo lugar</p>
-        <h2>Música gratis para todos, y hecha con cariño.</h2>
-        <p>Caudal no es solo darle play. Estas son las cosas que lo hacen distinto, y todas son gratis.</p>
-      </div>
-      <div class="funciones-rejilla">
-        <article class="func"><span class="ico">Aa</span><h3>Letras que te siguen</h3><p>La letra avanza con la canción y, debajo de cada línea, su traducción al español.</p></article>
-        <article class="func"><span class="ico">⬇</span><h3>Escucha sin internet</h3><p>Descarga en MP3, M4A o FLAC y oye tus canciones donde sea, sin gastar datos.</p></article>
-        <article class="func"><span class="ico">◎</span><h3>Modo vinilo</h3><p>Un tocadiscos de verdad: el disco gira mientras suena y el brazo baja la aguja. Con la pantalla encendida.</p></article>
-        <article class="func"><span class="ico">✎</span><h3>Modo estudio</h3><p>Sonidos de ambiente, Pomodoro, racha de días, notas y una vista sin distracciones para concentrarte.</p></article>
-        <article class="func"><span class="ico">✦</span><h3>Música que aprende de ti</h3><p>Elige tus artistas favoritos al crear tu cuenta (o sáltalo). Cada día, canciones nuevas a tu medida.</p></article>
-        <article class="func"><span class="ico">◐</span><h3>Máquina del tiempo</h3><p>Vuelve a lo que sonaba en tu vida hace un mes, seis o un año.</p></article>
-        <article class="func"><span class="ico">♥</span><h3>Mezcla y escuchar juntos</h3><p>Descubran cuánto coinciden y oigan lo mismo, al mismo segundo, con chat y reacciones.</p></article>
-        <article class="func"><span class="ico">↗</span><h3>Comparte con estilo</h3><p>Tu letra favorita como tarjeta con la carátula, y tu perfil listo para tus estados e historias.</p></article>
-        <article class="func"><span class="ico">▤</span><h3>Trae tus listas</h3><p>Importa de Spotify, Apple Music y YouTube Music, o tu música del teléfono y la PC. Ponle tu propia portada.</p></article>
-        <article class="func"><span class="ico">≋</span><h3>Suena como quieres</h3><p>Ecualizador, súper volumen, transiciones de DJ y temporizador para dormir.</p></article>
-        <article class="func"><span class="ico">◈</span><h3>Hazlo tuyo</h3><p>Colores, fondos y hasta tu propia imagen de fondo en toda la app.</p></article>
-        <article class="func"><span class="ico">⌁</span><h3>En todos tus aparatos</h3><p>Android, Windows y el navegador, con la misma cuenta y todo sincronizado.</p></article>
-      </div>
-
-      <div class="donadores">
-        <div class="don-insignia">Donador de Caudal</div>
-        <div>
-          <h3>Quienes nos ayudan a seguir, brillan.</h3>
-          <p>Caudal es gratis para siempre. Si lo apoyas, tu perfil se distingue con la etiqueta <strong>Donador de Caudal</strong>, una imagen de fondo tenue en toda la app, <strong>GIF animados</strong> en tu foto y tu fondo, <strong>marcos animados</strong> y <strong>nombres con efecto</strong>, <strong>temas exclusivos</strong>, tarjetas de letra especiales, <strong>Tu año en Caudal</strong> y <strong>códigos de regalo</strong> para que sus amigos lo prueben.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===================== con amigos ===================== -->
-  <section class="amigos" id="amigos">
-    <div class="contenedor amigos-rejilla">
-      <div class="amigos-texto">
-        <p class="antetitulo">Con tus amigos</p>
-        <h2>Pásale la canción. Descubran en qué se parecen.</h2>
-        <p>Escríbele a cualquiera por su usuario de Caudal y mándale lo que estás oyendo: lo escucha con un toque. Con <strong>Mezcla</strong>, Caudal junta lo que más escuchan los dos en una sola lista y les dice cuánto coinciden.</p>
-        <p>¿Están lejos? Abran una sala en <strong>Escuchar juntos</strong>: suena lo mismo, al mismo segundo, en todos los teléfonos y computadoras, con chat y reacciones.</p>
-      </div>
-
-      <div class="escena-chat" aria-hidden="true">
-        <div class="chat-cab"><span class="avatar">V</span><div><b>Valeria</b><small>@vale.rios</small></div><span class="pastilla">Mezcla</span></div>
-        <div class="burbuja suya">¿ya escuchaste lo nuevo? 🔥</div>
-        <div class="burbuja mia cancion">
-          <span class="tapa t1"></span>
-          <span><b>Marea Alta</b><small>Los Delfines del Sur</small></span>
-          <span class="play">▶</span>
-        </div>
-        <div class="burbuja suya">ponla en la sala 😂 ya entro</div>
-        <div class="mezcla">
-          <div class="anillo-caja"><div class="anillo" style="--p:72"></div><span>72%</span></div>
+      <div class="nov-rejilla">
+        <article class="nov nov-grande">
+          <figure class="captura"><img src="recursos/capturas/widget_windows.webp" width="640" height="801" alt="Widgets de Caudal: uno grande con la carátula, los controles, la mascotita y la fila A continuación; uno compacto; y uno para abrir Caudal" loading="lazy" decoding="async"><figcaption>Captura real · widget de escritorio en Windows</figcaption></figure>
           <div>
-            <b>Tu mezcla con Valeria</b>
-            <small>Coinciden en un 72 % · Los dos escuchan cumbia y rock en español</small>
+            <h3>Widgets de reproductor</h3>
+            <p>En Android, un widget grande (4x2) como el de los reproductores grandes: carátula, anterior, pausa y siguiente, el fondo del color de la carátula, tu mascotita bailando en la esquina mientras suena y la fila «A continuación» con las 5 que siguen, que suenan al tocarlas. También hay una versión compacta (4x1).</p>
+            <p>En Windows, un widget de escritorio con el mismo diseño, que puede quedar siempre encima o pegado al escritorio.</p>
           </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===================== descubrir ===================== -->
-  <section class="descubrir" id="descubrir">
-    <div class="contenedor">
-      <div class="descubrir-cab">
-        <p class="antetitulo">Hecho a tu medida</p>
-        <h2>Cuanto más escuchas, mejor te conoce.</h2>
-      </div>
-      <div class="escenas">
-        <article class="escena">
-          <div class="vineta pila" aria-hidden="true">
-            <span class="tapa t2"></span><span class="tapa t3"></span><span class="tapa t4"></span>
-          </div>
-          <h3>Descubre para ti</h3>
-          <p>Cada día, canciones que todavía no has oído, elegidas por lo que escuchas. Si saltas algo antes de los 30 segundos, Caudal lo aprende.</p>
         </article>
-        <article class="escena">
-          <div class="vineta tiempo-linea" aria-hidden="true">
-            <span><b>Hace un año</b>nov 2025</span>
-            <span><b>Hace seis meses</b>may 2026</span>
-            <span class="ahora"><b>Hoy</b>nov 2026</span>
-          </div>
-          <h3>Máquina del tiempo</h3>
-          <p>Vuelve a lo que sonaba en tu vida hace un mes, tres, seis o un año, con las canciones que más repetías entonces.</p>
+        <article class="nov">
+          <figure class="captura"><img src="recursos/capturas/vinilo.webp" width="720" height="630" alt="El tocadiscos de Caudal con el disco girando y el brazo sobre el vinilo" loading="lazy" decoding="async"><figcaption>Captura real · modo vinilo</figcaption></figure>
+          <h3>Tocadiscos rediseñado</h3>
+          <p>Un vinilo realista: el disco gira con la carátula al centro y el brazo baja la aguja.</p>
         </article>
-        <article class="escena">
-          <div class="vineta similares" aria-hidden="true">
-            <svg viewBox="0 0 300 190" preserveAspectRatio="xMidYMid meet">
-              <path d="M110 95 C 150 95, 160 45, 205 45" /><path d="M110 95 L 205 95" /><path d="M110 95 C 150 95, 160 145, 205 145" />
-            </svg>
-            <span class="tapa semilla t1"></span>
-            <span class="tapa hija h1 t2"></span><span class="tapa hija h2 t3"></span><span class="tapa hija h3 t4"></span>
+        <article class="nov">
+          <div class="compartir-tiras">
+            <figure class="captura"><img src="recursos/capturas/compartir_aurora.webp" width="400" height="711" alt="Diseño Aurora para compartir canción" loading="lazy" decoding="async"><figcaption>Aurora</figcaption></figure>
+            <figure class="captura"><img src="recursos/capturas/compartir_poster.webp" width="400" height="711" alt="Diseño Póster para compartir canción" loading="lazy" decoding="async"><figcaption>Póster</figcaption></figure>
+            <figure class="captura"><img src="recursos/capturas/compartir_minimal.webp" width="400" height="711" alt="Diseño Minimal para compartir canción" loading="lazy" decoding="async"><figcaption>Minimal</figcaption></figure>
+            <figure class="captura"><img src="recursos/capturas/compartir_noche.webp" width="400" height="711" alt="Diseño Noche para compartir canción" loading="lazy" decoding="async"><figcaption>Noche</figcaption></figure>
           </div>
-          <h3>Canciones similares</h3>
-          <p>Desde cualquier canción, una lista de otras que suenan parecido: mezcla varias radios y prioriza lo que encaja con tu gusto.</p>
+          <h3>Nuevos diseños para compartir</h3>
+          <p>Aurora, Póster, Minimal y Noche: tu canción con su carátula y su letra, lista para tus estados. Capturas reales de las tarjetas.</p>
         </article>
       </div>
-
-      <ul class="lista-mas">
-        <li><b>Trae tus listas</b> de Spotify, Apple Music y YouTube Music con su enlace.</li>
-        <li><b>Importa tu música</b>: las canciones que ya tienes en el teléfono o en la PC.</li>
-        <li><b>Descarga</b> en MP3, M4A o FLAC, y videos hasta 4K, para oír sin internet.</li>
-        <li><b>Ecualizador, súper volumen</b> y transiciones como un DJ.</li>
-        <li><b>Temporizador para dormir</b> que baja el volumen poco a poco.</li>
-        <li><b>Tu estilo</b>: ocho colores y seis fondos, o los que tú elijas.</li>
+      <ul class="items nov-lista">
+        <li><b>Karaoke al estilo de Apple Music <em class="marca-donador">donador</em></b><span>En el celular, el fondo se mueve con los colores de la carátula, cada verso se llena palabra a palabra, tocar un verso salta ahí y en los silencios aparecen «•••».</span></li>
+        <li><b>«Me gusta» y respuestas</b><span>Dale corazón a las notas y las historias de tus amigos, o respóndeles por mensaje. Un globito te dice cuántos mensajes tienes sin leer.</span></li>
+        <li><b>Recomendaciones que se renuevan</b><span>Listas automáticas, mixes, Descubre y «Canciones para ti» cambian con lo que escuchas, lo que te gusta y lo que saltas.</span></li>
+        <li><b>La misma canción, siempre</b><span>Si un video tiene restricción de edad, Caudal busca otra subida de la misma canción.</span></li>
+        <li><b>Tu foto, más fácil</b><span>Toca tu foto de perfil para cambiarla. Tu GIF de perfil ahora también se ve en la fila de notas.</span></li>
       </ul>
     </div>
   </section>
 
-  <!-- ===================== descargar ===================== -->
-  <section class="descargar" id="descargar">
+  <!-- ===================== todo lo que ofrece ===================== -->
+  <section class="seccion" id="funciones" aria-labelledby="funciones-titulo" data-titulo="Todo lo que ofrece Caudal">
     <div class="contenedor">
-      <h2>Descárgala gratis.</h2>
-      <p class="sub" id="sugerencia">Una sola cuenta para el teléfono y la computadora. Sin anuncios.</p>
+      <div class="cab">
+        <p class="etiqueta">Todo lo que ofrece</p>
+        <h2 id="funciones-titulo">Mucho más que darle play.</h2>
+        <p>Esto es lo que trae Caudal hoy, ordenado por lo que quieras hacer. Casi todo es gratis; lo marcado como <em class="marca-donador">donador</em> es el agradecimiento para quienes lo apoyan.</p>
+      </div>
+
+      <ul class="indice" aria-label="Ir a">
+        <li><a href="#g-escuchar"><svg aria-hidden="true"><use href="#i-escuchar"/></svg>Escuchar</a></li>
+        <li><a href="#g-letras"><svg aria-hidden="true"><use href="#i-letras"/></svg>Letras</a></li>
+        <li><a href="#g-dj"><svg aria-hidden="true"><use href="#i-dj"/></svg>DJ y fiesta</a></li>
+        <li><a href="#g-amigos"><svg aria-hidden="true"><use href="#i-amigos"/></svg>Con amigos</a></li>
+        <li><a href="#g-descubrir"><svg aria-hidden="true"><use href="#i-descubrir"/></svg>Descubrir</a></li>
+        <li><a href="#g-biblioteca"><svg aria-hidden="true"><use href="#i-biblioteca"/></svg>Tu biblioteca</a></li>
+        <li><a href="#g-modos"><svg aria-hidden="true"><use href="#i-modos"/></svg>Modos</a></li>
+        <li><a href="#g-logros"><svg aria-hidden="true"><use href="#i-logros"/></svg>Logros</a></li>
+      </ul>
+
+      <article class="grupo" id="g-escuchar">
+        <div class="grupo-cab">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-escuchar"/></svg></span>
+          <h3>Escuchar</h3>
+          <p>Lo que quieras, donde quieras, aunque no haya internet.</p>
+          <figure class="captura grupo-ej"><img src="recursos/capturas/f_reproductor.webp" width="480" height="738" alt="Reproductor de Caudal con la carátula, la barra de la canción, los controles y los botones Compartir, Temporizador y Sonido" loading="lazy" decoding="async"><figcaption>Captura de la app · reproductor</figcaption></figure>
+        </div>
+        <ul class="items">
+          <li><b>Sin anuncios y sin pagar</b><span>Busca cualquier canción y escúchala entera.</span></li>
+          <li><b>Descargas para oír sin internet</b><span>En MP3, M4A o FLAC, y videos hasta 4K. Con Wi-Fi puede ir bajando lo siguiente por adelantado.</span></li>
+          <li><b>Ecualizador y súper volumen</b><span>Ajusta graves y agudos, sube el volumen más allá del normal y pasa de una canción a otra sin cortes.</span></li>
+          <li><b>Temporizador para dormir</b><span>Baja el volumen poco a poco y se apaga solo.</span></li>
+          <li><b>Despertador con música</b><span>Despierta con la canción que elijas.</span></li>
+          <li><b>En la tele y en altavoces</b><span>Manda la música a un Chromecast o altavoz de tu Wi-Fi (Android).</span></li>
+          <li><b>Widgets de reproductor</b><span>En Android, uno grande (4x2) con carátula, controles, tu mascotita y las 5 que siguen, y otro compacto (4x1). En Windows, uno de escritorio con el mismo diseño. También hay widget con la letra en vivo y atajo en Ajustes rápidos.</span></li>
+          <li><b>Modo ahorro</b><span>Gasta menos batería y datos, y se enciende solo cuando queda poca carga.</span></li>
+          <li><b>Modo vinilo</b><span>Un tocadiscos realista en pantalla: el disco gira y el brazo baja la aguja.</span></li>
+          <li><b>Videos con restricción de edad</b><span>Si uno no se puede reproducir, Caudal busca otra subida de la misma canción.</span></li>
+        </ul>
+      </article>
+
+      <article class="grupo" id="g-letras">
+        <div class="grupo-cab">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-letras"/></svg></span>
+          <h3>Letras</h3>
+          <p>Para cantar, entender y aprender lo que escuchas.</p>
+          <figure class="captura grupo-ej"><img src="recursos/capturas/f_letra.webp" width="480" height="525" alt="Panel de la letra en el reproductor con los botones Corregir y Traducir" loading="lazy" decoding="async"><figcaption>Captura de la app · letra en el reproductor</figcaption></figure>
+        </div>
+        <ul class="items">
+          <li><b>Letra al ritmo de la canción</b><span>Avanza sola, línea a línea y palabra a palabra.</span></li>
+          <li><b>Traducción debajo de cada línea</b><span>Al español o al idioma de tu teléfono, con un modo para aprender.</span></li>
+          <li><b>Pronunciación</b><span>Las letras en japonés, coreano y otros alfabetos, también en letras latinas.</span></li>
+          <li><b>Letras sin conexión</b><span>Lo que descargas se queda con su letra guardada.</span></li>
+          <li><b>Corrige la letra</b><span>Si no es la correcta, eliges otra o la ajustas.</span></li>
+          <li><b>Comparte la canción con estilo</b><span>Tarjetas con la carátula en varios diseños, como Aurora, Póster, Minimal y Noche, o un video con la letra animada para tus estados.</span></li>
+          <li><b>Modo ensayo</b><span>Cambia la velocidad y el tono para practicar una canción.</span></li>
+          <li><b>Modo karaoke <em class="marca-donador">donador</em></b><span>Al estilo de Apple Music: el fondo se mueve con los colores de la carátula, cada verso se llena palabra a palabra y al tocar uno saltas ahí.</span></li>
+        </ul>
+      </article>
+
+      <article class="grupo" id="g-dj">
+        <div class="grupo-cab">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-dj"/></svg></span>
+          <h3>DJ y fiesta</h3>
+          <p>Mezcla como un DJ o deja que Caudal lo haga por ti.</p>
+          <figure class="captura grupo-ej"><img src="recursos/capturas/f_fiesta.webp" width="480" height="738" alt="Fiesta por QR: el código QR y el código ABC 234 para que los invitados pidan canciones" loading="lazy" decoding="async"><figcaption>Captura de la app · Fiesta por QR</figcaption></figure>
+        </div>
+        <ul class="items">
+          <li><b>DJ en vivo</b><span>Tu cola sonando sin pausas, con transiciones a compás.</span></li>
+          <li><b>Platos</b><span>Dos platos con pads, sampler, efectos y la opción de grabar tu set.</span></li>
+          <li><b>Ordenar como DJ</b><span>Pone tus canciones en un orden que se pueda mezclar, por tono y energía.</span></li>
+          <li><b>Modo práctica</b><span>Te da puntos por mezclar a tiempo.</span></li>
+          <li><b>Reto de DJ semanal</b><span>Cinco canciones obligatorias, sets de la comunidad, votos y ranking.</span></li>
+          <li><b>Fiesta por QR</b><span>Tus invitados piden y votan canciones desde su teléfono, sin instalar nada.</span></li>
+          <li><b>Tu set en una historia</b><span>Convierte 15 segundos de tu mezcla en una historia.</span></li>
+        </ul>
+      </article>
+
+      <article class="grupo" id="g-amigos">
+        <div class="grupo-cab">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-amigos"/></svg></span>
+          <h3>Con amigos</h3>
+          <p>La música se disfruta más acompañada.</p>
+          <figure class="captura grupo-ej"><img src="recursos/capturas/f_historia.webp" width="390" height="844" alt="Historia musical de una amiga con la canción, la letra y la caja para responderle" loading="lazy" decoding="async"><figcaption>Captura de la app · historia de una amiga</figcaption></figure>
+          <figure class="captura grupo-ej"><img src="recursos/capturas/f_compat.webp" width="480" height="400" alt="Tarjeta de compatibilidad musical: 72 %, con artistas, canciones, géneros y energía en común" loading="lazy" decoding="async"><figcaption>Captura de la app · compatibilidad</figcaption></figure>
+        </div>
+        <ul class="items">
+          <li><b>Escuchar juntos</b><span>La misma canción, al mismo segundo, en todos los teléfonos y computadoras. Cualquiera de la sala puede cambiarla.</span></li>
+          <li><b>Chat musical</b><span>Manda canciones y responde con un fragmento que empieza en el segundo exacto. Ves qué escucha cada amigo y cuántos mensajes tienes sin leer.</span></li>
+          <li><b>Grupos</b><span>Abiertos o privados, con texto, canciones, notas de voz y encuestas musicales.</span></li>
+          <li><b>Historias y notas de 24 horas</b><span>Un fragmento de 15 segundos con su letra, o una nota sobre tu foto. Tus amigos pueden darles «me gusta» o responderte por mensaje.</span></li>
+          <li><b>Tu perfil</b><span>Cambia tu foto con solo tocarla. Estado de ánimo, canción de presentación, racha y un mural con canciones de tus amigos.</span></li>
+          <li><b>Compatibilidad</b><span>Cuánto coinciden, por qué, sus canciones en común y una mezcla de los dos.</span></li>
+          <li><b>Listas compartidas</b><span>Pásalas con un enlace o arma una lista colaborativa.</span></li>
+          <li><b>Dedicatorias <em class="marca-donador">donador</em></b><span>Una canción con tarjeta y mensaje para alguien.</span></li>
+        </ul>
+      </article>
+
+      <article class="grupo" id="g-descubrir">
+        <div class="grupo-cab">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-descubrir"/></svg></span>
+          <h3>Descubrir</h3>
+          <p>Cuanto más escuchas, mejor te conoce.</p>
+          <figure class="captura grupo-ej"><img src="recursos/capturas/f_adn.webp" width="480" height="911" alt="Tarjeta Tu ADN musical: géneros, energía, a qué hora escuchas y tus artistas" loading="lazy" decoding="async"><figcaption>Captura de la app · Tu ADN musical</figcaption></figure>
+          <figure class="captura grupo-ej"><img src="recursos/capturas/f_buscar_animo.webp" width="480" height="525" alt="Buscar por ánimo con ejemplos como noche lluviosa, triste pero no lenta" loading="lazy" decoding="async"><figcaption>Captura de la app · buscar por ánimo</figcaption></figure>
+        </div>
+        <ul class="items">
+          <li><b>Para ti, cada día</b><span>«Canciones para ti», tus mixes, tus listas automáticas y Descubre se renuevan con lo que escuchas, lo que te gusta y lo que saltas.</span></li>
+          <li><b>Descubrir deslizando</b><span>Fragmentos de 15 segundos: a un lado te gusta, al otro la saltas.</span></li>
+          <li><b>Tu ADN musical</b><span>Tus géneros, tu energía, tus horas y tu época en una tarjeta.</span></li>
+          <li><b>Buscar por ánimo</b><span>Escribe «noche lluviosa, triste pero no lenta» y te ordena lo que encaja.</span></li>
+          <li><b>¿Qué suena?</b><span>Reconoce la canción que está sonando cerca con el micrófono.</span></li>
+          <li><b>Máquina del tiempo</b><span>Vuelve a lo que escuchabas hace un mes, seis o un año.</span></li>
+          <li><b>Tu año en Caudal</b><span>Tu resumen del año, y el de toda la comunidad.</span></li>
+          <li><b>Música de la comunidad</b><span>Canciones subidas por la gente, con buscador.</span></li>
+        </ul>
+      </article>
+
+      <article class="grupo" id="g-biblioteca">
+        <div class="grupo-cab">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-biblioteca"/></svg></span>
+          <h3>Tu biblioteca</h3>
+          <p>Tu música en orden, en todos tus aparatos.</p>
+          <figure class="captura grupo-ej"><img src="recursos/capturas/f_biblioteca.webp" width="480" height="862" alt="Tu biblioteca: listas, Descubrir, Tu ADN musical, listas inteligentes, repetidas por su sonido y arreglar etiquetas" loading="lazy" decoding="async"><figcaption>Captura de la app · Tu biblioteca</figcaption></figure>
+        </div>
+        <ul class="items">
+          <li><b>Trae tus listas</b><span>De Spotify, Apple Music, YouTube Music y SoundCloud, con su enlace.</span></li>
+          <li><b>Tu música de siempre</b><span>Importa las canciones que ya tienes en el teléfono o en la PC.</span></li>
+          <li><b>Listas inteligentes</b><span>Se llenan solas con tus reglas: «las que me gustan y no escucho hace un mes».</span></li>
+          <li><b>Canciones repetidas</b><span>Las encuentra por cómo suenan, no solo por su nombre.</span></li>
+          <li><b>Arregla los datos</b><span>Título, artista y carátula correctos en un toque.</span></li>
+          <li><b>Copia de seguridad</b><span>Guarda tu biblioteca y recupérala cuando quieras.</span></li>
+          <li><b>Una sola cuenta</b><span>Android, Windows, iPhone y el navegador, todo sincronizado.</span></li>
+        </ul>
+      </article>
+
+      <article class="grupo" id="g-modos">
+        <div class="grupo-cab">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-modos"/></svg></span>
+          <h3>Modos</h3>
+          <p>Una forma de oír música para cada momento.</p>
+        </div>
+        <ul class="items">
+          <li><b>Modo estudio</b><span>Sonidos de ambiente, Pomodoro, racha de días y una vista sin distracciones.</span></li>
+          <li><b>Modo auto</b><span>Botones enormes y letra grande para manejar. Al conectar el Bluetooth puede seguir sonando o abrirse solo.</span></li>
+          <li><b>Modos de escucha</b><span>Música según lo que haces; para entrenar, el ritmo va con la intensidad.</span></li>
+          <li><b>Modo gamer</b><span>Ecualizador por tipo de juego, listas por ambiente y niveles por escuchar.</span></li>
+          <li><b>Modo reposo</b><span>En el navegador del teléfono, la pantalla casi negra con la hora y lo que suena.</span></li>
+        </ul>
+      </article>
+
+      <article class="grupo" id="g-logros">
+        <div class="grupo-cab">
+          <span class="ico"><svg aria-hidden="true"><use href="#i-logros"/></svg></span>
+          <h3>Logros y temporadas</h3>
+          <p>Pequeñas celebraciones por escuchar y compartir.</p>
+        </div>
+        <ul class="items">
+          <li><b>Logros</b><span>Por escuchar, descubrir y compartir música con la comunidad.</span></li>
+          <li><b>Insignias de temporada</b><span>Cada temporada trae la suya para tu perfil.</span></li>
+          <li><b>Adornos de temporada</b><span>Gorro en Navidad, sombrero de bruja en Halloween y más sobre tu foto.</span></li>
+          <li><b>Tu cumpleaños</b><span>Caudal lo celebra contigo ese día.</span></li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <!-- ===================== mascotas ===================== -->
+  <section class="seccion mascotas" id="mascotas" aria-labelledby="mascotas-titulo" data-titulo="El catálogo de mascotas">
+    <div class="contenedor">
+      <div class="mascotas-cab">
+        <div class="cab">
+          <p class="etiqueta">Catálogo de mascotas · 65 en pixel art</p>
+          <h2 id="mascotas-titulo">Un amiguito que camina por tu canción.</h2>
+          <p>Cada mascotita anda sobre la barra de la canción mientras suena y va dejando su estela: rayos, corazones, hojas… y Nyan Cat, su arcoíris. También puede quedarse en una esquina de la app bailando con la música.</p>
+        </div>
+        <p class="mascotas-nota">Toca una y la verás caminar en la barra de abajo de esta página. En la app, la mascotita es para donadores y fundadores.</p>
+      </div>
+
+      <div class="filtros" role="group" aria-label="Filtrar mascotas">
+        <button type="button" data-filtro="todas" aria-pressed="true">Todas <span>65</span></button>
+        <button type="button" data-filtro="caudal" aria-pressed="false">Originales de Caudal <span>24</span></button>
+        <button type="button" data-filtro="sanrio" aria-pressed="false">Sanrio <span>6</span></button>
+        <button type="button" data-filtro="pokemon" aria-pressed="false">Pokémon <span>4</span></button>
+        <button type="button" data-filtro="series" aria-pressed="false">Series animadas <span>19</span></button>
+        <button type="button" data-filtro="mas" aria-pressed="false">Cine, anime y más <span>12</span></button>
+      </div>
+
+      <ul class="galeria" id="galeria">
+<li data-grupo="mas"><button type="button" class="masc" data-clave="nyan" data-w="64" data-h="40" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:64;--h:40;--n:4"><img src="recursos/mascotas/nyan.png" width="512" height="80" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Nyan Cat</span><span class="m-estela">Deja un arcoíris</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="nailong" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/nailong.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Nailong</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="pokemon"><button type="button" class="masc" data-clave="pikachu" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/pikachu.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Pikachu</span><span class="m-origen">Pokémon</span><span class="m-estela">Deja rayos</span></button></li>
+<li data-grupo="pokemon"><button type="button" class="masc" data-clave="charmander" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/charmander.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Charmander</span><span class="m-origen">Pokémon</span><span class="m-estela">Deja llamitas</span></button></li>
+<li data-grupo="pokemon"><button type="button" class="masc" data-clave="bulbasaur" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/bulbasaur.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Bulbasaur</span><span class="m-origen">Pokémon</span><span class="m-estela">Deja hojas</span></button></li>
+<li data-grupo="pokemon"><button type="button" class="masc" data-clave="squirtle" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/squirtle.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Squirtle</span><span class="m-origen">Pokémon</span><span class="m-estela">Deja burbujas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="gato_negro" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/gato_negro.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Gato negro</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja humo</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="capibara" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/capibara.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Capibara</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja mandarinas</span></button></li>
+<li data-grupo="sanrio"><button type="button" class="masc" data-clave="pochacco" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/pochacco.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Pochacco</span><span class="m-origen">Sanrio</span><span class="m-estela">Deja corazones</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="kirby" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/kirby.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Kirby</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="sanrio"><button type="button" class="masc" data-clave="hellokitty" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/hellokitty.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Hello Kitty</span><span class="m-origen">Sanrio</span><span class="m-estela">Deja corazones</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="doraemon" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/doraemon.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Doraemon</span><span class="m-estela">Deja cascabeles</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="totoro" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/totoro.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Totoro</span><span class="m-origen">Mi vecino Totoro</span><span class="m-estela">Deja hojas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="snoopy" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/snoopy.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Snoopy</span><span class="m-origen">Peanuts</span><span class="m-estela">Deja huesitos</span></button></li>
+<li data-grupo="sanrio"><button type="button" class="masc" data-clave="kuromi" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/kuromi.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Kuromi</span><span class="m-origen">Sanrio</span><span class="m-estela">Deja calaveritas</span></button></li>
+<li data-grupo="sanrio"><button type="button" class="masc" data-clave="mymelody" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/mymelody.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">My Melody</span><span class="m-origen">Sanrio</span><span class="m-estela">Deja flores</span></button></li>
+<li data-grupo="sanrio"><button type="button" class="masc" data-clave="cinnamoroll" data-w="64" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:64;--h:50;--n:4"><img src="recursos/mascotas/cinnamoroll.png" width="512" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Cinnamoroll</span><span class="m-origen">Sanrio</span><span class="m-estela">Deja nubes</span></button></li>
+<li data-grupo="sanrio"><button type="button" class="masc" data-clave="purin" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/purin.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Pompompurin</span><span class="m-origen">Sanrio</span><span class="m-estela">Deja flanes</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="olaf" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/olaf.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Olaf</span><span class="m-origen">Frozen</span><span class="m-estela">Deja copos de nieve</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="zorro_aviador" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/zorro_aviador.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Zorro aviador</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="conejo_mago" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/conejo_mago.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Conejo mago</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="pinguino" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/pinguino.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Pingüino aviador</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja copos de nieve</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="robot" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/robot.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Robotín</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja rayos</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="brote" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/brote.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Brotecito</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja hojas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="gatito" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/gatito.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Gatita del lazo</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja corazones</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="dino" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/dino.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Dinito</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja hojas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="panda" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/panda.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Panda</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja hojas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="raton" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/raton.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Ratón explorador</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="oveja" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/oveja.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Ovejita</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja nubes</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="zorrito" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/zorrito.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Zorrito</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja hojas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="rana" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/rana.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Ranita</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja gotas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="mapache" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/mapache.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Mapache viajero</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja hojas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="murcielago" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/murcielago.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Murciélago lunar</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="cacatua" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/cacatua.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Cacatúa</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="nutria" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/nutria.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Nutria</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja burbujas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="ciervo" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/ciervo.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Cervatillo</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja flores</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="dragon" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/dragon.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Dragoncito</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja llamitas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="muneco_nieve" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/muneco_nieve.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Muñeco de nieve</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja copos de nieve</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="gato_mago" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/gato_mago.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Gato mago</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="erizo" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/erizo.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Erizo</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja hojas</span></button></li>
+<li data-grupo="caudal"><button type="button" class="masc" data-clave="ajolote" data-w="48" data-h="44" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:44;--n:4"><img src="recursos/mascotas/ajolote.png" width="384" height="88" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Ajolote</span><span class="m-origen">Original de Caudal</span><span class="m-estela">Deja burbujas</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="messi" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/messi.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Messi</span><span class="m-origen">Fútbol</span><span class="m-estela">Deja balones</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="wos" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/wos.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">WOS</span><span class="m-origen">Música</span><span class="m-estela">Deja notas musicales</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="nightwing" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/nightwing.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Nightwing</span><span class="m-origen">DC</span><span class="m-estela">Deja símbolos</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="goku_ultra" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/goku_ultra.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Goku Ultra Instinto</span><span class="m-origen">Dragon Ball</span><span class="m-estela">Deja rayos</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="goku_blue" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/goku_blue.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Goku Super Saiyajin Blue</span><span class="m-origen">Dragon Ball</span><span class="m-estela">Deja rayos</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="wanda" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/wanda.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Wanda</span><span class="m-origen">Marvel</span><span class="m-estela">Deja chispas de magia</span></button></li>
+<li data-grupo="mas"><button type="button" class="masc" data-clave="loki" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/loki.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Loki</span><span class="m-origen">Marvel</span><span class="m-estela">Deja chispas de magia</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="jake" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/jake.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Jake el Perro</span><span class="m-origen">Hora de Aventura</span><span class="m-estela">Deja huellas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="finn" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/finn.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Finn el Humano</span><span class="m-origen">Hora de Aventura</span><span class="m-estela">Deja espadas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="marceline" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/marceline.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Marceline</span><span class="m-origen">Hora de Aventura</span><span class="m-estela">Deja notas musicales</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="pan_canela" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/pan_canela.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Pan de Canela</span><span class="m-origen">Hora de Aventura</span><span class="m-estela">Deja glaseado</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="rigby" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/rigby.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Rigby</span><span class="m-origen">Un Show Más</span><span class="m-estela">Deja hojas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="steven" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/steven.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Steven</span><span class="m-origen">Steven Universe</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="perla" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/perla.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Perla</span><span class="m-origen">Steven Universe</span><span class="m-estela">Deja brillos</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="lapislazuli" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/lapislazuli.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Lapislázuli</span><span class="m-origen">Steven Universe</span><span class="m-estela">Deja gotas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="jaspe" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/jaspe.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Jaspe</span><span class="m-origen">Steven Universe</span><span class="m-estela">Deja chispas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="garnet" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/garnet.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Garnet</span><span class="m-origen">Steven Universe</span><span class="m-estela">Deja rombos</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="peridot" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/peridot.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Peridot</span><span class="m-origen">Steven Universe</span><span class="m-estela">Deja triángulos</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="amatista" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/amatista.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Amatista</span><span class="m-origen">Steven Universe</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="leon" data-w="64" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:64;--h:50;--n:4"><img src="recursos/mascotas/leon.png" width="512" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">León</span><span class="m-origen">Steven Universe</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="richard" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/richard.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Richard</span><span class="m-origen">El Increíble Mundo de Gumball</span><span class="m-estela">Deja corazones</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="gumball" data-w="64" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:64;--h:50;--n:4"><img src="recursos/mascotas/gumball.png" width="512" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Gumball</span><span class="m-origen">El Increíble Mundo de Gumball</span><span class="m-estela">Deja estrellas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="darwin" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/darwin.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Darwin</span><span class="m-origen">El Increíble Mundo de Gumball</span><span class="m-estela">Deja burbujas</span></button></li>
+<li data-grupo="series"><button type="button" class="masc" data-clave="mordecai" data-w="48" data-h="50" data-n="4" aria-pressed="false">
+<span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/mordecai.png" width="384" height="100" alt="" loading="lazy" decoding="async"></span>
+<span class="m-nombre">Mordecai</span><span class="m-origen">Un Show Más</span><span class="m-estela">Deja plumas</span></button></li>
+        <li data-grupo="exclusiva">
+          <div class="masc masc-exclusiva">
+            <img src="recursos/mascotas/exclusiva-silueta.png" width="128" height="100" alt="" loading="lazy">
+            <span class="m-nombre">Exclusivas</span>
+            <span class="m-origen">Hechas para una cuenta</span>
+          </div>
+        </li>
+      </ul>
+      <p class="mascotas-estado" id="mascotas-estado" role="status"></p>
+
+      <div class="fondos-personaje">
+        <div>
+          <p class="etiqueta">Para todas las cuentas</p>
+          <h3>Fondos con personaje</h3>
+          <p>Caudal entero se pinta con los colores de tu personaje favorito, que te acompaña chiquito en una esquina. Hay 43 para elegir en Ajustes › Aspecto, gratis para todos.</p>
+        </div>
+        <figure class="captura">
+          <img src="recursos/capturas/fondos_personaje.webp" width="720" height="729" alt="Pantalla de la app con el fondo de Pikachu y los demás personajes alrededor: Kuromi, Hello Kitty, Charmander, Squirtle y Bulbasaur" loading="lazy" decoding="async">
+          <figcaption>Captura de la app · presentación «Fondos con personaje»</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== ser donador ===================== -->
+  <section class="seccion donador" id="donador" aria-labelledby="donador-titulo" data-titulo="Ser donador">
+    <div class="contenedor">
+      <div class="donador-intro">
+        <div class="cab">
+          <p class="etiqueta">Ser donador</p>
+          <h2 id="donador-titulo">Caudal es gratis. Quien lo apoya, lo hace suyo.</h2>
+          <p>Las donaciones pagan los servidores y cada mejora. Como agradecimiento, tu cuenta pasa a ser <strong>Donador de Caudal</strong> y se desbloquea todo lo de esta sección, en el teléfono, en la PC y en el navegador.</p>
+        </div>
+        <dl class="tipos">
+          <div><dt>Donador</dt><dd>Quien dona con Yape. Los beneficios no vencen.</dd></div>
+          <div><dt>Fundador</dt><dd>Quienes apoyaron Caudal desde el principio. Tienen lo mismo, con su propia etiqueta.</dd></div>
+          <div><dt>Código de prueba</dt><dd>Unos días de beneficios para probarlos, una vez por cuenta. Los donadores pueden regalar códigos a sus amigos.</dd></div>
+        </dl>
+      </div>
+
+      <div class="vitrina">
+        <figure class="captura telefono-cap">
+          <div class="telefono"><img src="recursos/capturas/personalizar_marcos.webp" width="720" height="1385" alt="Pantalla Personalizar de la app: vista previa del perfil y los marcos del avatar Aurora, Fuego, Oro, Neón, Hielo, Arcoíris y Galaxia" loading="lazy" decoding="async"></div>
+          <figcaption><b>Marcos del avatar</b>Captura de la app · Personalizar</figcaption>
+        </figure>
+        <figure class="captura telefono-cap">
+          <div class="telefono"><img src="recursos/capturas/fondo_de_caudal.webp" width="720" height="1348" alt="Pantalla Fondo de Caudal: elegir una imagen propia para el fondo de toda la app, cuánto se ve y desenfoque" loading="lazy" decoding="async"></div>
+          <figcaption><b>Tu imagen de fondo en toda la app</b>Captura de la app · Fondo de Caudal</figcaption>
+        </figure>
+        <figure class="captura telefono-cap">
+          <div class="telefono"><img src="recursos/capturas/personalizar_temas.webp" width="720" height="1477" alt="Lista de temas de color exclusivos: Atardecer, Bosque, Sakura, Océano, Medianoche, Ámbar, Retro, Cyberpunk, Japón samurái y más" loading="lazy" decoding="async"></div>
+          <figcaption><b>Temas de color exclusivos</b>Captura de la app · Personalizar</figcaption>
+        </figure>
+      </div>
+
+      <article class="beneficio">
+        <div class="beneficio-texto">
+          <h3>Tu mascotita en la barra</h3>
+          <p>Elige una de las 65 del catálogo y caminará sobre la barra de la canción mientras suena.</p>
+          <ul class="lista">
+            <li>Deja su estela detrás, se duerme si dejas la canción en pausa un rato y en Navidad y Año Nuevo se pone gorrito.</li>
+            <li>Puede vivir también en una esquina de la app y bailar con la música.</li>
+          </ul>
+        </div>
+        <div class="pareja">
+          <figure class="captura">
+            <img src="recursos/capturas/mascotas_barras.webp" width="720" height="753" alt="Cuatro barras de canción con Pikachu, Nyan Cat, Totoro y Kuromi caminando encima y sus estelas" loading="lazy" decoding="async">
+            <figcaption>Captura de la app · mascotitas en la barra</figcaption>
+          </figure>
+          <figure class="captura">
+            <img src="recursos/capturas/mascota_fondo.webp" width="720" height="729" alt="Teléfono con el fondo de Kuromi y su mascotita caminando sobre la barra de la canción" loading="lazy" decoding="async">
+            <figcaption>Captura de la app · fondo y mascotita de Kuromi</figcaption>
+          </figure>
+        </div>
+      </article>
+
+      <article class="beneficio">
+        <div class="beneficio-texto">
+          <h3>Escenarios vivos y tu propio fondo</h3>
+          <p>Ilustraciones que respiran con tu música detrás del reproductor: lluvia, pétalos y luces que siguen el ritmo, y reaccionan cuando las tocas.</p>
+          <ul class="lista">
+            <li>Once escenarios: Cyberpunk, Japón antiguo, Goku, Hajime no Ippo, Kaneki, Kuromi, Cinnamoroll, Pompompurin, My Melody, Hello Kitty y Lo-fi.</li>
+            <li>Tu imagen o tu GIF de fondo en toda la app, en la escena y en el reproductor.</li>
+            <li>Estilos del reproductor exclusivos, con colores que siguen a la carátula.</li>
+            <li>El visualizador a pantalla completa y la escena de escritorio.</li>
+          </ul>
+        </div>
+        <div>
+          <div class="escenarios">
+            <figure><img src="recursos/escenarios/cyberpunk.webp" width="720" height="383" alt="Escenario Cyberpunk: ciudad de neón de noche" loading="lazy" decoding="async"><figcaption>Cyberpunk</figcaption></figure>
+            <figure><img src="recursos/escenarios/japon.webp" width="720" height="383" alt="Escenario Japón antiguo" loading="lazy" decoding="async"><figcaption>Japón antiguo</figcaption></figure>
+            <figure><img src="recursos/escenarios/lofi.webp" width="720" height="403" alt="Escenario Lo-fi" loading="lazy" decoding="async"><figcaption>Lo-fi</figcaption></figure>
+            <figure><img src="recursos/escenarios/kuromi.webp" width="720" height="405" alt="Escenario de Kuromi" loading="lazy" decoding="async"><figcaption>Kuromi</figcaption></figure>
+            <figure><img src="recursos/escenarios/cinnamoroll.webp" width="720" height="405" alt="Escenario de Cinnamoroll" loading="lazy" decoding="async"><figcaption>Cinnamoroll</figcaption></figure>
+            <figure><img src="recursos/escenarios/goku.webp" width="720" height="405" alt="Escenario de Goku" loading="lazy" decoding="async"><figcaption>Goku</figcaption></figure>
+          </div>
+          <p class="fuente-nota">Las ilustraciones de los escenarios, tal como vienen en la app (en ella se animan).</p>
+        </div>
+      </article>
+
+      <article class="beneficio">
+        <div class="beneficio-texto">
+          <h3>Un perfil que se distingue</h3>
+          <p>Así te ven en tu perfil, en los chats y en «Escuchar juntos».</p>
+          <ul class="lista">
+            <li>La etiqueta Donador (o Fundador) de Caudal.</li>
+            <li>Siete marcos animados: Aurora, Fuego, Oro, Neón, Hielo, Arcoíris y Galaxia.</li>
+            <li>Tu nombre con Brillo, Degradado, Arcoíris o Neón, y del color que quieras.</li>
+            <li>Foto y fondo del perfil en GIF animado, que también se ve en la fila de notas.</li>
+            <li>Una portada arriba del perfil con tu canción del momento, una letra y tu mascota.</li>
+            <li>Diecinueve temas de color: de Atardecer y Sakura a Cyberpunk, Gótico, Lo-fi, Kuromi o My Melody.</li>
+          </ul>
+        </div>
+        <div class="pareja">
+          <figure class="captura">
+            <img src="recursos/capturas/personalizar_efectos.webp" width="720" height="489" alt="Efectos del nombre: Ninguno, Brillo, Degradado, Arcoíris y Neón" loading="lazy" decoding="async">
+            <figcaption>Captura de la app · efectos del nombre</figcaption>
+          </figure>
+          <figure class="captura">
+            <img src="recursos/capturas/personalizar_color.webp" width="720" height="720" alt="Colores del nombre: Rosa, Coral, Oro, Menta, Cian, Azul, Lila, Fucsia, Nieve y uno personalizado" loading="lazy" decoding="async">
+            <figcaption>Captura de la app · color del nombre</figcaption>
+          </figure>
+        </div>
+      </article>
+
+      <article class="beneficio">
+        <div class="beneficio-texto">
+          <h3>Letras y sonido a tu medida</h3>
+          <p>Para quien canta cada canción y para quien la escucha con atención.</p>
+          <ul class="lista">
+            <li>Modo karaoke al estilo de Apple Music y letra con efectos: el verso que suena, enorme, con estilos como Resplandor, Ola, Neón, Cine, Máquina o Lluvia.</li>
+            <li>Tarjetas de letra exclusivas para compartir.</li>
+            <li>La letra en la pantalla bloqueada.</li>
+            <li>Ecualizador avanzado y uno adaptable que se ajusta a cada canción y cambia solo al conectar audífonos o Bluetooth.</li>
+            <li>Soniditos al dar «me gusta» y al abrir la app, si los quieres.</li>
+          </ul>
+        </div>
+        <div class="pareja">
+          <figure class="captura">
+            <img src="recursos/capturas/demo_letra.webp" width="700" height="520" alt="Letra sincronizada sobre el escenario Cyberpunk" loading="lazy" decoding="async">
+            <figcaption>Captura de la app · letra sobre un escenario</figcaption>
+          </figure>
+          <figure class="captura">
+            <img src="recursos/capturas/demo_eq.webp" width="700" height="520" alt="Ecualizador con el ajuste Voz clara" loading="lazy" decoding="async">
+            <figcaption>Captura de la app · ecualizador</figcaption>
+          </figure>
+        </div>
+      </article>
+
+      <article class="beneficio ancho">
+        <div class="beneficio-texto">
+          <h3>Recuerdos y regalos</h3>
+          <p>Lo que escuchas, convertido en momentos que puedes guardar y compartir.</p>
+        </div>
+        <ul class="recuerdos">
+          <li><b>Lo nuevo para ti</b><span>Una tarjeta diaria con canciones que te encajan hoy.</span></li>
+          <li><b>Tu semana en Caudal</b><span>Cada domingo, tu semana en una tarjeta para compartir.</span></li>
+          <li><b>¿Qué canción era?</b><span>Escribe lo que recuerdas, «el martes» o una frase de la letra, y aparece.</span></li>
+          <li><b>Cápsula del tiempo</b><span>Una canción y un mensaje que Caudal te devuelve en la fecha que elijas.</span></li>
+          <li><b>Tu año, edición donador</b><span>Tu resumen anual con capítulos extra.</span></li>
+          <li><b>Códigos para regalar</b><span>Crea códigos de prueba para que tus amigos lo prueben unos días.</span></li>
+        </ul>
+      </article>
+
+      <!-- cómo donar: los mismos datos que la app (lib/ui/paginas/donar.dart) -->
+      <div class="donar" id="donacion">
+        <div>
+          <span class="insignia"><svg aria-hidden="true"><use href="#i-corazon"/></svg>Donador de Caudal</span>
+          <h3 style="margin-top:18px">Cómo donar</h3>
+          <p>Con Yape. Los beneficios se activan en tu cuenta en cuanto comprobamos la donación.</p>
+          <ol class="pasos">
+            <li><span>Escanea el QR con Yape o yapea al <strong>902464984</strong>.</span></li>
+            <li><span>Envía la captura del pago por WhatsApp a ese mismo número, con tu usuario de Caudal.</span></li>
+            <li><span>Comprobamos la donación y activamos tus beneficios.</span></li>
+          </ol>
+          <div class="donar-acciones">
+            <a class="boton" href="https://wa.me/51902464984" target="_blank" rel="noopener">Enviar captura por WhatsApp</a>
+            <button class="boton secundario" type="button" id="copiar-numero">Copiar 902464984</button>
+          </div>
+          <p class="prueba-nota">¿Te dieron un código de prueba? Canjéalo en la app: Donar aquí › «Tengo un código de prueba».</p>
+        </div>
+        <figure class="qr">
+          <img src="donar-yape-qr.png" width="320" height="320" alt="Código QR de Yape para donar a Caudal" loading="lazy">
+          <figcaption>Yape · 902464984</figcaption>
+        </figure>
+      </div>
+
+      <!-- pared de agradecimiento: se lee de la base de Caudal (pública: solo quienes marcaron la casilla) -->
+      <div class="pared" id="gracias" aria-labelledby="gracias-titulo">
+        <h3 id="gracias-titulo">Pared de agradecimiento</h3>
+        <p>Caudal es gratis y sin anuncios gracias a estas personas. Donaron y quisieron que su nombre estuviera aquí. ¡Gracias!</p>
+        <p class="pared-estado" id="pared-estado" role="status">Cargando los nombres…</p>
+        <ul class="pared-lista" id="pared-lista" aria-label="Donadores y fundadores de Caudal" hidden></ul>
+        <p class="pared-pie">¿Donaste y quieres salir aquí? En la app, busca «Más para donadores» (en Personalizar o en Ajustes) y marca «Aparecer en la pared de agradecimiento». Solo para mayores de 18 años.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== descargar ===================== -->
+  <section class="seccion descargar" id="descargar" aria-labelledby="descargar-titulo" data-titulo="Descargar Caudal">
+    <div class="contenedor">
+      <div class="cab">
+        <p class="etiqueta">Gratis · sin anuncios</p>
+        <h2 id="descargar-titulo">Descárgala gratis.</h2>
+        <p id="sugerencia">Una sola cuenta para el teléfono y la computadora. Sin anuncios.</p>
+      </div>
       <div class="plataformas">
         <a class="plataforma" data-so="android" href="https://github.com/alideveloper67/Caudal_AI/releases/download/movil-v2.12.0/Caudal-2.12.0.apk">
           <span class="so">Android</span>
-          <span class="detalle">Versión 2.12.0 · Android 7 o superior · una sola versión para todos los teléfonos</span>
+          <span class="detalle">Versión 3.0.0 · Android 7 o superior · una sola versión para todos los teléfonos</span>
           <span class="ir">Descargar →</span>
         </a>
         <a class="plataforma" data-so="windows" href="https://github.com/alideveloper67/Caudal_AI/releases/download/escritorio-v2.12.0/CaudalInstalador.exe">
           <span class="so">Windows</span>
-          <span class="detalle">Versión 2.12.0 · Windows 10 y 11 · «CaudalInstalador.exe»</span>
+          <span class="detalle">Versión 3.0.0 · Windows 10 y 11 · «CaudalInstalador.exe»</span>
           <span class="ir">Descargar →</span>
         </a>
         <a class="plataforma" data-so="web" href="app/">
@@ -239,22 +748,26 @@
           <span class="ir">Cómo instalarla →</span>
         </a>
       </div>
-      <p class="sub" style="margin-top:18px;font-size:14px">El mismo archivo funciona en cualquier Android, nuevo o antiguo.</p>
+      <p class="sub">El mismo archivo funciona en cualquier Android, nuevo o antiguo.</p>
     </div>
   </section>
 
   <!-- ===================== preguntas ===================== -->
-  <section class="preguntas-sec">
-    <div class="contenedor preguntas-rejilla">
-      <h2>Lo que suelen preguntar</h2>
+  <section class="seccion" aria-labelledby="preguntas-titulo" data-titulo="Lo que suelen preguntar" style="padding-top:0">
+    <div class="contenedor preguntas">
+      <h2 id="preguntas-titulo">Lo que suelen preguntar</h2>
       <div>
         <details>
           <summary>¿Cuesta algo?</summary>
-          <p>No. Caudal es gratis y no muestra anuncios.</p>
+          <p>No. Caudal es gratis y no muestra anuncios. Donar es opcional: es la forma de apoyarlo, y quien dona recibe los beneficios de <a href="#donador">Ser donador</a>.</p>
         </details>
         <details>
           <summary>¿Para qué necesito una cuenta?</summary>
           <p>Para que tus listas, tus me gusta y tu historial estén iguales en el teléfono y en la computadora, y para chatear con tus amigos.</p>
+        </details>
+        <details>
+          <summary>¿Las mascotitas son gratis?</summary>
+          <p>Los 43 fondos con personaje son para todas las cuentas. La mascotita que camina por la barra de la canción es para donadores y fundadores, y también se puede probar con un código de prueba.</p>
         </details>
         <details>
           <summary>¿Qué hacen con mis datos?</summary>
@@ -267,100 +780,13 @@
       </div>
     </div>
   </section>
-  <section class="donacion" id="donacion" aria-labelledby="donacion-titulo">
-    <div class="contenedor donacion-rejilla">
-      <div class="donacion-texto">
-        <h2 id="donacion-titulo">Donación</h2>
-        <p class="sub">Caudal es gratis y no tiene anuncios. Si quieres apoyarlo, puedes donar con Yape. Quien dona recibe la etiqueta <strong>Donador de Caudal</strong>, un fondo propio en toda la app, GIF animados en su perfil y una mascotita que camina por la barra de la canción.</p>
-        <ol class="donacion-pasos">
-          <li>Escanea el QR con Yape o yapea al <strong>902464984</strong>.</li>
-          <li>Envía la captura del pago por WhatsApp a ese mismo número, con tu usuario de Caudal.</li>
-          <li>Comprobamos la donación y activamos tus beneficios.</li>
-        </ol>
-        <div class="donacion-acciones">
-          <a class="boton" href="https://wa.me/51902464984" target="_blank" rel="noopener">Enviar captura por WhatsApp</a>
-          <button class="boton secundario" type="button" id="copiar-numero">Copiar 902464984</button>
-        </div>
-      </div>
-      <figure class="donacion-qr">
-        <img src="donar-yape-qr.png" width="320" alt="Código QR de Yape para donar a Caudal" loading="lazy">
-        <figcaption>Yape · 902464984</figcaption>
-      </figure>
-    </div>
-  </section>
-  <!-- ===================== pared de agradecimiento (sección autónoma: estilos y script propios) ===================== -->
-  <section class="pared-gracias" id="gracias" aria-labelledby="gracias-titulo">
-    <style>
-      .pared-gracias { padding: 72px 0 88px; background: linear-gradient(180deg, #07202F, var(--fondo)); border-top: 1px solid var(--borde); }
-      .pared-gracias h2 { margin: 0 0 10px; font-size: clamp(28px, 4vw, 40px); line-height: 1.08; letter-spacing: -.02em; }
-      .pared-gracias .sub { margin: 0 0 26px; color: var(--texto2); max-width: 640px; }
-      .pared-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
-      .pared-lista li { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 999px;
-        background: var(--superficie); border: 1px solid var(--borde); max-width: 100%; }
-      .pared-lista .nombre { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .pared-lista .fundador { font-size: 11px; font-weight: 800; letter-spacing: .02em; padding: 2px 8px; border-radius: 999px;
-        background: #FFC857; color: #1A1203; }
-      .pared-estado { color: var(--texto3); margin: 0; }
-      .pared-pie { margin: 22px 0 0; color: var(--texto3); font-size: 14px; }
-    </style>
-    <div class="contenedor">
-      <h2 id="gracias-titulo">Pared de agradecimiento</h2>
-      <p class="sub">Caudal es gratis y sin anuncios gracias a quienes lo apoyan. Estas personas donaron y quisieron que su nombre estuviera aquí. ¡Gracias!</p>
-      <p class="pared-estado" id="pared-estado" role="status">Cargando los nombres…</p>
-      <ul class="pared-lista" id="pared-lista" aria-label="Donadores y fundadores de Caudal" hidden></ul>
-      <p class="pared-pie">¿Donaste y quieres salir aquí? En la app, busca «Más para donadores» (en Personalizar o en Ajustes) y marca «Aparecer en la pared de agradecimiento».</p>
-    </div>
-    <script>
-    // La pared se lee de la base de Caudal (es pública: solo nombres de quienes marcaron la casilla).
-    (function () {
-      const URL_BASE = 'https://nztirmwqykbxadidpzzt.supabase.co';
-      const CLAVE = 'sb_publishable_ga4gKRk0czj044G-xPptSQ_BZ_sTZLl';
-      const lista = document.getElementById('pared-lista');
-      const estado = document.getElementById('pared-estado');
-      if (!lista || !estado) return;
-      const colorValido = c => typeof c === 'string' && /^#[0-9A-Fa-f]{6}$/.test(c);
-      fetch(URL_BASE + '/rest/v1/rpc/pared_agradecimiento', {
-        method: 'POST',
-        headers: { apikey: CLAVE, 'Content-Type': 'application/json' },
-        body: '{}'
-      })
-        .then(r => r.ok ? r.json() : Promise.reject())
-        .then(filas => {
-          const personas = (Array.isArray(filas) ? filas : []).filter(f => f && f.usuario && (f.tipo === 'donador' || f.tipo === 'fundador'));
-          if (!personas.length) {
-            estado.textContent = 'Todavía no hay nombres en la pared. ¡Puedes ser la primera persona!';
-            return;
-          }
-          for (const f of personas) {
-            const li = document.createElement('li');
-            const n = document.createElement('span');
-            n.className = 'nombre';
-            n.textContent = String(f.nombre || f.usuario).slice(0, 40);
-            n.title = '@' + f.usuario;
-            if (colorValido(f.color)) n.style.color = f.color;
-            li.appendChild(n);
-            if (f.tipo === 'fundador') {
-              const chip = document.createElement('span');
-              chip.className = 'fundador';
-              chip.textContent = 'Fundador';
-              li.appendChild(chip);
-            }
-            lista.appendChild(li);
-          }
-          lista.hidden = false;
-          estado.hidden = true;
-        })
-        .catch(() => { estado.textContent = 'Ahora no se pudo cargar la pared. Vuelve a intentarlo en un rato.'; });
-    })();
-    </script>
-  </section>
 </main>
 
 <footer class="pie">
   <div class="contenedor">
-    <a class="marca" href="#"><img src="icono.png" alt="">Caudal</a>
+    <a class="marca" href="#"><img src="icono.png" alt="" width="32" height="32">Caudal</a>
     <span>© 2026 Caudal</span>
-    <nav>
+    <nav aria-label="Enlaces del pie">
       <a href="#donacion">Donación</a>
       <a href="terminos.html">Términos y condiciones</a>
       <a href="privacidad.html">Política de privacidad</a>
@@ -369,6 +795,19 @@
     </nav>
   </div>
 </footer>
+
+<!-- la barra de la canción: el avance de la página, con la mascotita caminando encima -->
+<div class="barra-cancion" id="barra-cancion" aria-hidden="true">
+  <div class="pista"><div class="relleno" id="barra-relleno"></div></div>
+  <div class="mascota" id="barra-mascota">
+    <span class="sprite" style="--w:48;--h:50;--n:4"><img src="recursos/mascotas/pikachu.png" width="384" height="100" alt=""></span>
+  </div>
+  <div class="contenedor">
+    <span class="disco"></span>
+    <span class="suena"><small>Ahora suena</small><strong id="barra-titulo">Música gratis para todos</strong></span>
+    <a class="boton" href="#descargar" tabindex="-1">Descargar</a>
+  </div>
+</div>
 
 <script>
 // La letra viva: cada línea se va llenando y la siguiente toma el relevo.
@@ -435,8 +874,7 @@
   document.getElementById('sugerencia').textContent =
     `Estás en ${nombres[so]}: te dejamos su versión primero. Una sola cuenta para todo, sin anuncios.`;
 })();
-</script>
-<script>
+
 // Donación: copiar el número de Yape.
 (function () {
   const bt = document.getElementById('copiar-numero');
@@ -445,6 +883,118 @@
     (navigator.clipboard ? navigator.clipboard.writeText('902464984') : Promise.reject())
       .then(() => { bt.textContent = 'Número copiado'; }, () => { bt.textContent = 'Escribe al 902464984'; });
   });
+})();
+
+// Catálogo de mascotas: filtros y elegir la que camina por la barra de abajo.
+(function () {
+  const galeria = document.getElementById('galeria');
+  const filtros = [...document.querySelectorAll('.filtros button')];
+  const estado = document.getElementById('mascotas-estado');
+  const barra = document.getElementById('barra-cancion');
+  const sprite = document.querySelector('#barra-mascota .sprite');
+  if (!galeria || !sprite) return;
+
+  filtros.forEach(b => b.addEventListener('click', () => {
+    const f = b.dataset.filtro;
+    filtros.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    galeria.querySelectorAll('li').forEach(li => { li.hidden = f !== 'todas' && li.dataset.grupo !== f; });
+  }));
+
+  function poner(boton, avisar) {
+    const { clave, w, h, n } = boton.dataset;
+    sprite.style.setProperty('--w', w);
+    sprite.style.setProperty('--h', h);
+    sprite.style.setProperty('--n', n);
+    const img = sprite.querySelector('img');
+    img.src = 'recursos/mascotas/' + clave + '.png';
+    img.width = w * n; img.height = h;
+    barra.classList.toggle('nyan', clave === 'nyan');
+    galeria.querySelectorAll('.masc[data-clave]').forEach(b => b.setAttribute('aria-pressed', String(b === boton)));
+    if (avisar) estado.textContent = boton.querySelector('.m-nombre').textContent + ' ya camina por la barra de abajo.';
+  }
+  galeria.addEventListener('click', e => {
+    const b = e.target.closest('.masc[data-clave]');
+    if (!b) return;
+    poner(b, true);
+    try { localStorage.setItem('caudal-mascota', b.dataset.clave); } catch (_) {}
+  });
+  let guardada = 'pikachu';
+  try { guardada = localStorage.getItem('caudal-mascota') || guardada; } catch (_) {}
+  const inicial = galeria.querySelector(`.masc[data-clave="${CSS.escape(guardada)}"]`) || galeria.querySelector('.masc[data-clave="pikachu"]');
+  if (inicial) poner(inicial, false);
+})();
+
+// La barra de la canción: avanza con la página y dice en qué sección vas; la mascotita camina mientras te mueves.
+(function () {
+  const barra = document.getElementById('barra-cancion');
+  const relleno = document.getElementById('barra-relleno');
+  const mascota = document.getElementById('barra-mascota');
+  const titulo = document.getElementById('barra-titulo');
+  if (!barra) return;
+  const secciones = [...document.querySelectorAll('[data-titulo]')];
+  let quieta = 0, pedido = false;
+  function pintar() {
+    pedido = false;
+    const total = document.documentElement.scrollHeight - innerHeight;
+    const p = total > 0 ? Math.min(1, Math.max(0, scrollY / total)) : 0;
+    relleno.style.width = (p * 100).toFixed(2) + '%';
+    const ancho = barra.clientWidth, m = mascota.offsetWidth;
+    mascota.style.left = (m / 2 + p * (ancho - m)).toFixed(1) + 'px';
+    let actual = secciones[0];
+    for (const s of secciones) if (s.getBoundingClientRect().top < innerHeight * .4) actual = s;
+    if (actual && titulo.textContent !== actual.dataset.titulo) titulo.textContent = actual.dataset.titulo;
+  }
+  function alMover() {
+    barra.classList.add('andando');
+    clearTimeout(quieta);
+    quieta = setTimeout(() => barra.classList.remove('andando'), 260);
+    if (!pedido) { pedido = true; requestAnimationFrame(pintar); }
+  }
+  addEventListener('scroll', alMover, { passive: true });
+  addEventListener('resize', () => requestAnimationFrame(pintar));
+  pintar();
+})();
+
+// Pared de agradecimiento: se lee de la base de Caudal (es pública: solo nombres de quienes marcaron la casilla).
+(function () {
+  const URL_BASE = 'https://nztirmwqykbxadidpzzt.supabase.co';
+  const CLAVE = 'sb_publishable_ga4gKRk0czj044G-xPptSQ_BZ_sTZLl';
+  const lista = document.getElementById('pared-lista');
+  const estado = document.getElementById('pared-estado');
+  if (!lista || !estado) return;
+  const colorValido = c => typeof c === 'string' && /^#[0-9A-Fa-f]{6}$/.test(c);
+  fetch(URL_BASE + '/rest/v1/rpc/pared_agradecimiento', {
+    method: 'POST',
+    headers: { apikey: CLAVE, 'Content-Type': 'application/json' },
+    body: '{}'
+  })
+    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(filas => {
+      const personas = (Array.isArray(filas) ? filas : []).filter(f => f && f.usuario && (f.tipo === 'donador' || f.tipo === 'fundador'));
+      if (!personas.length) {
+        estado.textContent = 'Todavía no hay nombres en la pared. ¡Puedes ser la primera persona!';
+        return;
+      }
+      for (const f of personas) {
+        const li = document.createElement('li');
+        const n = document.createElement('span');
+        n.className = 'nombre';
+        n.textContent = String(f.nombre || f.usuario).slice(0, 40);
+        n.title = '@' + f.usuario;
+        if (colorValido(f.color)) n.style.color = f.color; // el color del nombre que eligió (beneficio de donador)
+        li.appendChild(n);
+        if (f.tipo === 'fundador') {
+          const chip = document.createElement('span');
+          chip.className = 'fundador';
+          chip.textContent = 'Fundador';
+          li.appendChild(chip);
+        }
+        lista.appendChild(li);
+      }
+      lista.hidden = false;
+      estado.hidden = true;
+    })
+    .catch(() => { estado.textContent = 'Ahora no se pudo cargar la pared. Vuelve a intentarlo en un rato.'; });
 })();
 </script>
 </body>

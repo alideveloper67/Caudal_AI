@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
 import '../../nucleo/gif_perfil.dart';
 import '../../nucleo/nube.dart';
 import '../tema.dart';
+import '../imagen_red.dart';
 
 /// Insignia pequeña que deja claro que los GIF son de donadores.
 class InsigniaGifDonador extends StatelessWidget {
@@ -341,7 +343,16 @@ class _Baldosa extends StatelessWidget {
             child: InkWell(
               onTap: alPulsar,
               child: Stack(fit: StackFit.expand, children: [
-                LayoutBuilder(builder: (_, c) => CachedNetworkImage(
+                LayoutBuilder(builder: (_, c) => kIsWeb
+                    ? ImagenRedWeb(
+                        url: gif.vista,
+                        fit: BoxFit.cover,
+                        anchoCache: (c.maxWidth * MediaQuery.devicePixelRatioOf(context)).round(),
+                        fundido: const Duration(milliseconds: 120),
+                        cargando: (_) => ColoredBox(color: C.superficie2),
+                        fallo: (_) => const Center(child: Icon(Icons.broken_image_outlined, color: C.texto2)),
+                      )
+                    : CachedNetworkImage(
                   imageUrl: gif.vista,
                   fit: BoxFit.cover,
                   memCacheWidth: (c.maxWidth * MediaQuery.devicePixelRatioOf(context)).round(),

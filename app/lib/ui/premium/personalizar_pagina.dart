@@ -11,6 +11,7 @@ import '../servicios.dart';
 import '../tema.dart';
 import 'atajos_donador.dart';
 import 'canje_pase.dart';
+import 'estilo_premium.dart';
 import 'marcos.dart';
 import 'mas_donadores.dart';
 import 'nombre_color.dart';
@@ -173,7 +174,7 @@ class _PersonalizarPaginaState extends State<PersonalizarPagina> {
             if (activo && e.esPrueba && e.diasRestantes() != null)
               _banda(Icons.hourglass_bottom_rounded, textoPrueba(e.diasRestantes()!, e.vence))
             else if (activo)
-              _banda(Icons.workspace_premium_rounded, 'Tienes los beneficios de donador: todo está desbloqueado.')
+              _banda(Icons.verified_outlined, 'Tienes los beneficios de donador: todo está desbloqueado.')
             else
               _bloqueo(),
             const AvisoPrueba(margen: EdgeInsets.only(top: Esp.s)),
@@ -187,18 +188,14 @@ class _PersonalizarPaginaState extends State<PersonalizarPagina> {
             _titulo('Tema de color'),
             _opciones([for (final c in Cosmeticos.temas) _tileTema(c, activo)]),
             const SizedBox(height: Esp.xl),
-            _titulo('Color del nombre'),
-            const Padding(
-              padding: EdgeInsets.only(bottom: Esp.s),
-              child: Text('Se ve en tu perfil, en los chats y en «Juntos».', style: estiloSecundario),
-            ),
+            _titulo('Color del nombre', 'Se ve en tu perfil, en los chats y en «Juntos».'),
             _opciones([
               _tileColor(null, 'Sin color', activo),
               for (final c in Cosmeticos.paletaNombre) _tileColor(c.$2, c.$1, activo),
               _tileColorPropio(activo),
             ]),
             const SizedBox(height: Esp.xl),
-            _titulo('Más para quienes donan'),
+            _titulo('Más para quienes donan', 'Extras que van más allá del aspecto.'),
             const MasParaDonadores(),
             const SizedBox(height: Esp.xl),
             const AtajosDonador(),
@@ -222,58 +219,27 @@ class _PersonalizarPaginaState extends State<PersonalizarPagina> {
     );
   }
 
-  Widget _titulo(String t) => Padding(
-        padding: const EdgeInsets.only(bottom: Esp.s),
-        child: Text(t, style: estiloTituloSeccion.copyWith(fontSize: 18)),
-      );
+  Widget _titulo(String t, [String? descripcion]) => EncabezadoPremium(t, descripcion: descripcion);
 
-  Widget _banda(IconData icono, String texto) => Container(
-        padding: const EdgeInsets.all(Esp.m),
-        decoration: BoxDecoration(
-          color: C.superficie2,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: C.acento.withValues(alpha: 0.4)),
-        ),
-        child: Row(children: [
-          Icon(icono, color: C.acento, size: 22),
-          const SizedBox(width: 12),
-          Expanded(child: Text(texto, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.3))),
-        ]),
-      );
+  Widget _banda(IconData icono, String texto) => AvisoPremium(icono: icono, texto: texto, resaltado: true);
 
-  Widget _bloqueo() => Container(
-        padding: const EdgeInsets.all(Esp.m),
-        decoration: BoxDecoration(
-          color: C.superficie2,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: C.borde),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Row(children: [
-            Icon(Icons.lock_outline_rounded, size: 20, color: Color(0xFFFFC857)),
-            SizedBox(width: 10),
-            Expanded(
-              child: Text('Exclusivo para donadores',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-            ),
-          ]),
-          const SizedBox(height: 6),
-          const Text('Puedes probar cada opción en la vista previa. Para usarla en tu cuenta, dona con Yape o '
-              'canjea un código de prueba.', style: estiloSecundario),
-          const SizedBox(height: 10),
-          Wrap(spacing: 8, runSpacing: 4, children: [
-            FilledButton.icon(
-              onPressed: () => mostrarDonar(context),
-              icon: const Icon(Icons.favorite_rounded, size: 18),
-              label: const Text('Donar aquí'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _canjear,
-              icon: const Icon(Icons.confirmation_number_outlined, size: 18),
-              label: const Text('Tengo un código'),
-            ),
-          ]),
-        ]),
+  Widget _bloqueo() => AvisoPremium(
+        icono: Icons.lock_outline_rounded,
+        texto: 'Exclusivo para donadores',
+        detalle: 'Puedes probar cada opción en la vista previa. Para usarla en tu cuenta, dona con Yape o '
+            'canjea un código de prueba.',
+        acciones: [
+          FilledButton.icon(
+            onPressed: () => mostrarDonar(context),
+            icon: const Icon(Icons.favorite_border_rounded, size: 18),
+            label: const Text('Donar aquí'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _canjear,
+            icon: const Icon(Icons.confirmation_number_outlined, size: 18),
+            label: const Text('Tengo un código'),
+          ),
+        ],
       );
 
   // ------------------------------------------------------------ vista previa
@@ -351,17 +317,26 @@ class _PersonalizarPaginaState extends State<PersonalizarPagina> {
                 height: 76,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: C.superficie2,
+                  color: EstiloPremium.superficie,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: seleccionada ? C.acento : C.borde, width: seleccionada ? 2 : 1),
+                  border: Border.all(color: seleccionada ? C.acento : C.borde, width: seleccionada ? 1.5 : 1),
                 ),
                 child: Opacity(opacity: bloqueada ? 0.62 : 1, child: hijo),
               ),
               if (bloqueada)
-                const Positioned(
+                Positioned(
                   right: 5,
                   top: 5,
-                  child: Icon(Icons.lock_rounded, size: 15, color: Color(0xFFFFC857)),
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: EstiloPremium.superficieAlta,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: C.borde),
+                    ),
+                    child: const Icon(Icons.lock_rounded, size: 11, color: C.texto2),
+                  ),
                 ),
             ]),
             const SizedBox(height: 5),

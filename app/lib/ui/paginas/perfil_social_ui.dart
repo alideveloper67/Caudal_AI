@@ -10,7 +10,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../nucleo/dedicatorias.dart';
+import '../../nucleo/nube.dart' show ErrorNube;
 import '../../nucleo/perfil_social.dart';
+import 'mensajes_pagina.dart' show chatDe;
 import '../../nucleo/social.dart';
 import '../../reproduccion/reproductor.dart' show EstadoRepro;
 import '../comunes.dart';
@@ -764,26 +766,61 @@ class _HojaNotaState extends State<_HojaNota> with SingleTickerProviderStateMixi
     await s.reproducirPista(context, _n.cancion.comoPista());
   }
 
-  Future<void> _reaccionar(String e) async {
+  final _campo = TextEditingController();
+  bool _enviando = false;
+
+  @override
+  void dispose() {
+    _campo.dispose();
+    super.dispose();
+  }
+
+  /// El corazón: se pinta al momento y, si el servidor no lo acepta, vuelve como estaba sin avisos.
+  Future<void> _meGusta() async {
     if (_ocupado) return;
     final antes = _n;
-    final quitar = _n.miReaccion == e;
-    final total = (_n.totalReacciones + (quitar ? -1 : (_n.miReaccion == null ? 1 : 0))).clamp(0, 1 << 20);
+    final si = !_n.meGusta;
     setState(() {
       _ocupado = true;
-      _n = _n.conReaccion(quitar ? null : e, total);
+      _n = _n.conMeGusta(si);
     });
     try {
-      final r = await widget.api.reaccionar(_n.id, quitar ? null : e);
+      final r = await widget.api.meGustaNota(_n.id, si);
       if (r != null && mounted) setState(() => _n = r);
       widget.alCambiar?.call(r ?? _n);
-    } catch (err) {
-      if (mounted) {
-        setState(() => _n = antes);
-        Caudal.leer(context).avisar(Social.error(err));
-      }
+    } catch (_) {
+      if (mounted) setState(() => _n = antes);
     } finally {
       if (mounted) setState(() => _ocupado = false);
+    }
+  }
+
+  /// Responder: llega como mensaje al chat con su autor, con la nota citada.
+  Future<void> _responder() async {
+    final t = RespuestaNota.limpiar(_campo.text);
+    if (t.isEmpty || _enviando) return;
+    final s = Caudal.leer(context);
+    final chat = chatDe(context);
+    setState(() => _enviando = true);
+    try {
+      try {
+        await widget.api.responderNota(_n.id, t);
+      } catch (e) {
+        // el servidor aún no tiene responder_nota: se manda por el chat de siempre
+        if (!faltaEnServidor(e) || chat == null) rethrow;
+        final p = await chat.buscar(widget.usuario);
+        if (p == null || !p.esAmigo) throw const ErrorNube('Solo sus amigos pueden responder a su nota.');
+        final id = await chat.abrir(p.id);
+        await chat.enviar(id, pista: RespuestaNota.tarjeta(_n));
+        await chat.enviar(id, texto: t);
+      }
+      _campo.clear();
+      if (mounted) FocusScope.of(context).unfocus();
+      s.avisar('Enviado. A ${widget.nombre.isEmpty ? '@${widget.usuario}' : widget.nombre} le llega por el chat.');
+    } catch (e) {
+      s.avisar(Social.error(e));
+    } finally {
+      if (mounted) setState(() => _enviando = false);
     }
   }
 
@@ -866,48 +903,57 @@ class _HojaNotaState extends State<_HojaNota> with SingleTickerProviderStateMixi
                   padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 12), textStyle: const TextStyle(fontWeight: FontWeight.w900)),
             ),
             if (!n.esMia && widget.puedeReaccionar) ...[
-              const SizedBox(height: 18),
-              Wrap(alignment: WrapAlignment.center, spacing: 6, runSpacing: 6, children: [
-                for (final e in PaletaPerfil.emojisNota)
-                  Semantics(
-                    button: true,
-                    selected: n.miReaccion == e,
-                    label: 'Reaccionar con $e',
-                    child: InkResponse(
-                      onTap: () => _reaccionar(e),
-                      radius: 26,
-                      child: AnimatedScale(
-                        scale: n.miReaccion == e ? 1.25 : 1,
-                        duration: Mov.normal,
-                        curve: Curves.elasticOut,
-                        child: Container(
-                          width: 44,
-                          height: 44,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: n.miReaccion == e ? C.acento.withValues(alpha: 0.22) : C.superficie2,
-                          ),
-                          child: Text(e, style: const TextStyle(fontSize: 22)),
-                        ),
-                      ),
+              const SizedBox(height: 16),
+              Row(children: [
+                BotonMeGusta(activo: n.meGusta, alPulsar: _meGusta, color: C.texto),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: TextField(
+                    controller: _campo,
+                    maxLength: 300,
+                    minLines: 1,
+                    maxLines: 3,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _responder(),
+                    decoration: InputDecoration(
+                      counterText: '',
+                      hintText: 'Responder…',
+                      filled: true,
+                      fillColor: C.superficie2,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
                     ),
                   ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Enviar',
+                  onPressed: _enviando ? null : _responder,
+                  icon: _enviando
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.send_rounded),
+                ),
               ]),
             ],
             if (n.esMia) ...[
               const SizedBox(height: 18),
               Align(
                 alignment: Alignment.centerLeft,
-                child: Text(n.reacciones.isEmpty ? 'Aún nadie reaccionó' : 'Reacciones · ${n.reacciones.length}',
-                    style: const TextStyle(fontWeight: FontWeight.w800)),
+                child: Row(children: [
+                  const Icon(Icons.favorite_rounded, size: 18, color: colorMeGusta),
+                  const SizedBox(width: 6),
+                  Text(n.reacciones.isEmpty
+                      ? 'Aún no hay me gusta'
+                      : (n.reacciones.length == 1 ? 'Le gustó a 1 persona' : 'Le gustó a ${n.reacciones.length} personas'),
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                ]),
               ),
               for (final r in n.reacciones)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: AvatarPerfil(nombre: r.persona.visible, fotoUrl: r.persona.fotoUrl, radio: 20),
                   title: Text(r.persona.visible, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  trailing: Text(r.emoji, style: const TextStyle(fontSize: 22)),
+                  trailing: const Icon(Icons.favorite_rounded, size: 18, color: colorMeGusta),
                   onTap: () => abrirPerfil(context, r.persona.usuario),
                 ),
               const SizedBox(height: 8),
@@ -2058,4 +2104,36 @@ class _AjustesPerfilSocialState extends State<AjustesPerfilSocial> {
       ),
     ]);
   }
+}
+
+// ============================================================ me gusta
+
+/// El rojo del corazón de «me gusta» (notas e historias).
+const colorMeGusta = Color(0xFFFF3B5C);
+
+/// El corazón de «me gusta»: lleno y rojo si ya le di, solo el contorno si no. Late al marcarlo.
+class BotonMeGusta extends StatelessWidget {
+  const BotonMeGusta({super.key, required this.activo, required this.alPulsar, this.color = Colors.white, this.lado = 28});
+  final bool activo;
+  final VoidCallback alPulsar;
+  final Color color;
+  final double lado;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        toggled: activo,
+        label: activo ? 'Quitar me gusta' : 'Me gusta',
+        child: IconButton(
+          tooltip: activo ? 'Quitar me gusta' : 'Me gusta',
+          onPressed: alPulsar,
+          icon: AnimatedScale(
+            scale: activo ? 1.15 : 1,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.elasticOut,
+            child: Icon(activo ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                size: lado, color: activo ? colorMeGusta : color),
+          ),
+        ),
+      );
 }

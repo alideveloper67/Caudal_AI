@@ -34,6 +34,8 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
     WidgetInicio.iniciar(
       alternar: () => r.estado == EstadoRepro.sonando ? pause() : play(),
       siguiente: skipToNext,
+      anterior: skipToPrevious,
+      saltar: _saltarDesdeWidget,
     );
   }
 
@@ -284,7 +286,37 @@ class ServicioAudio extends BaseAudioHandler with SeekHandler {
       artista: p == null ? '' : '${p['artista'] ?? ''}',
       arte: p == null ? '' : (item?.artUri?.toString() ?? ''),
       sonando: r.estado == EstadoRepro.sonando || r.estado == EstadoRepro.cargando,
+      proximas: p == null ? const [] : [for (final x in _filaWidget()) _proximaDe(x)],
     );
+  }
+
+  /// Lo que sigue, en el orden en que va a sonar: primero lo puesto a mano («A continuación»)
+  /// y después la lista o el álbum que suena.
+  List<Json> _filaWidget() {
+    try {
+      return [...r.proximas, ...r.siguientesDeContexto].take(WidgetInicio.maxProximas).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static ProximaWidget _proximaDe(Json x) => ProximaWidget(
+        titulo: '${x['titulo'] ?? ''}',
+        artista: '${x['artista'] ?? ''}',
+        arte: '${x['miniatura'] ?? ''}',
+      );
+
+  /// Un toque en una canción de la fila del widget: salta a ella si sigue en el mismo sitio.
+  Future<void> _saltarDesdeWidget(int i, String clave) async {
+    final fila = _filaWidget();
+    if (i < 0 || i >= fila.length || _proximaDe(fila[i]).clave != clave) return;
+    final manuales = r.proximas.length;
+    if (i < manuales) {
+      await r.saltarAProxima(i);
+    } else {
+      await r.saltarA(r.pos + 1 + (i - manuales));
+    }
+    if (r.estado != EstadoRepro.sonando && r.estado != EstadoRepro.cargando) await play();
   }
 
   // ------------------------------------------------------------ letra en la pantalla de bloqueo

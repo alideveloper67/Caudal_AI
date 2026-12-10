@@ -40,7 +40,7 @@ def test_arma_todo_agrupado_y_una_vez():
     assert por["likes"]["titulo"] == "3 personas le dieron me gusta a tu perfil"
     assert por["likes"]["texto"] == "Ana, Dani y 1 más"
     assert por["mensajes"]["texto"] == "hola (+1 más)"
-    assert por["reacciones"]["titulo"] == "Beto reaccionó 🔥 a tu nota"
+    assert por["reacciones"]["titulo"] == "A Beto le gustó tu nota"
     assert por["mural"]["titulo"] == "Beto te dejó una canción en tu mural"
     assert por["mural"]["texto"] == "♪ Canción linda — para ti"
     assert por["grupos"]["titulo"] == "Te mencionaron en Rockeros"
@@ -96,7 +96,7 @@ class _Sesion:
 
     def rpc(self, nombre, **p):
         self.llamadas.append((nombre, p))
-        if nombre == "novedades_dispositivo_v2":
+        if nombre in ("novedades_dispositivo_v2", "novedades_dispositivo_v3"):
             return self.respuesta
         return None
 
@@ -190,3 +190,25 @@ def test_bandeja_muestra_y_el_clic_abre_la_pagina():
     v.bandeja.messageClicked.f()
     assert v.ido == ["frente", {"pagina": "perfil"}]
     g.revisar()  # sin sesión no hace nada ni falla
+
+
+def test_me_gusta_a_historias_y_v2_de_reserva():
+    from descargador import nube
+    estado = {"cursores": {"likes": "x"}}
+    r = {"likes_historias": [{"historia": 4, "usuario": "beto", "nombre": "Beto"},
+                             {"historia": 4, "usuario": "dani", "nombre": "Dani"}], "cursores": {"likes_historias": "y"}}
+    avisos = N.armar(r, estado)
+    assert [(a["tipo"], a["titulo"]) for a in avisos] == [("reacciones", "A 2 personas les gustó tu historia")]
+    assert N.armar(r, estado) == []                    # una vez por persona e historia
+    assert N.texto_likes_historia(["Ana"]) == ("A Ana le gustó tu historia", "Toca para ver tu perfil")
+
+    class SinV3(_Sesion):
+        def rpc(self, nombre, **p):
+            if nombre == "novedades_dispositivo_v3":
+                self.llamadas.append((nombre, p))
+                raise nube.ErrorNube("Esta función todavía no está activa en el servidor de Caudal.")
+            return super().rpc(nombre, **p)
+    s = SinV3(respuesta=RESPUESTA)
+    assert N.revisar(s) == []
+    llamadas = [n for n, _p in s.llamadas]
+    assert "novedades_dispositivo_v3" in llamadas and "novedades_dispositivo_v2" in llamadas

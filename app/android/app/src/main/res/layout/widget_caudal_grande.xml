@@ -1,0 +1,272 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget grande (4x2): la carátula, lo que suena, los controles, la fila «A continuación»
+     y la mascotita que baila mientras suena. El fondo es un degradado con el color de la
+     carátula que se pinta en CaudalWidget.kt (widget_fondo). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_raiz"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_fondo_grande"
+    android:clipToOutline="true">
+
+    <ImageView
+        android:id="@+id/widget_fondo"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"/>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="14dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="12dp">
+
+        <!-- arriba: carátula, título y controles; a la derecha la mascotita (o la marca) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_caratula"
+                android:layout_width="76dp"
+                android:layout_height="76dp"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop"
+                android:src="@mipmap/ic_launcher"/>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/widget_titulo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Caudal"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="16sp"
+                    android:textStyle="bold"/>
+
+                <TextView
+                    android:id="@+id/widget_artista"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Toca para escuchar música"
+                    android:textColor="#B3FFFFFF"
+                    android:textSize="13sp"/>
+
+                <!-- controles (con canción) -->
+                <LinearLayout
+                    android:id="@+id/widget_controles"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageButton
+                        android:id="@+id/widget_anterior"
+                        android:layout_width="38dp"
+                        android:layout_height="38dp"
+                        android:background="@android:color/transparent"
+                        android:contentDescription="Anterior"
+                        android:padding="7dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_widget_anterior"/>
+
+                    <ImageButton
+                        android:id="@+id/widget_alternar"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/widget_play_circulo"
+                        android:contentDescription="Reproducir"
+                        android:padding="9dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_widget_play_oscuro"/>
+
+                    <ImageButton
+                        android:id="@+id/widget_siguiente"
+                        android:layout_width="38dp"
+                        android:layout_height="38dp"
+                        android:background="@android:color/transparent"
+                        android:contentDescription="Siguiente"
+                        android:padding="7dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_widget_siguiente"/>
+                </LinearLayout>
+
+                <!-- sin canción: el botón para abrir Caudal -->
+                <TextView
+                    android:id="@+id/widget_abrir"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/widget_pildora"
+                    android:gravity="center"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:text="Abrir Caudal"
+                    android:textColor="#FF101114"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:visibility="gone"/>
+            </LinearLayout>
+
+            <!-- la esquina: la mascotita (bailando o quieta) y la marca debajo -->
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_marginStart="6dp"
+                android:gravity="top|center_horizontal"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/widget_marca"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Caudal"
+                    android:textColor="#D9FFFFFF"
+                    android:textSize="11sp"
+                    android:textStyle="bold"/>
+
+                <ViewFlipper
+                    android:id="@+id/widget_mascota_baile"
+                    android:layout_width="64dp"
+                    android:layout_height="56dp"
+                    android:layout_marginTop="2dp"
+                    android:autoStart="true"
+                    android:flipInterval="170"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/widget_mascota_c0"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"/>
+
+                    <ImageView
+                        android:id="@+id/widget_mascota_c1"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"/>
+
+                    <ImageView
+                        android:id="@+id/widget_mascota_c2"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"/>
+
+                    <ImageView
+                        android:id="@+id/widget_mascota_c3"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"/>
+                </ViewFlipper>
+
+                <ImageView
+                    android:id="@+id/widget_mascota_quieta"
+                    android:layout_width="64dp"
+                    android:layout_height="56dp"
+                    android:layout_marginTop="2dp"
+                    android:contentDescription="@null"
+                    android:scaleType="fitCenter"
+                    android:visibility="gone"/>
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_sigue_titulo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="A continuación"
+            android:textColor="#99FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold"/>
+
+        <!-- la fila de lo que sigue: tocar una la pone a sonar -->
+        <LinearLayout
+            android:id="@+id/widget_fila"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_prox0"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_miniatura_vacia"
+                android:scaleType="centerCrop"/>
+
+            <ImageView
+                android:id="@+id/widget_prox1"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_miniatura_vacia"
+                android:scaleType="centerCrop"/>
+
+            <ImageView
+                android:id="@+id/widget_prox2"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_miniatura_vacia"
+                android:scaleType="centerCrop"/>
+
+            <ImageView
+                android:id="@+id/widget_prox3"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_miniatura_vacia"
+                android:scaleType="centerCrop"/>
+
+            <ImageView
+                android:id="@+id/widget_prox4"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/widget_miniatura_vacia"
+                android:scaleType="centerCrop"/>
+        </LinearLayout>
+
+        <!-- sin canción: el lema (como el «One app for all your sounds», pero nuestro) -->
+        <TextView
+            android:id="@+id/widget_lema"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:text="Tu música, tus letras y tu mascotita en un solo lugar"
+            android:textColor="#CCFFFFFF"
+            android:textSize="13sp"
+            android:visibility="gone"/>
+    </LinearLayout>
+</FrameLayout>

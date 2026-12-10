@@ -43,6 +43,9 @@ class PaletaPerfil {
 
   static const emojisNota = ['💖', '🔥', '😍', '😂', '😮', '😢', '🙌', '🎶'];
 
+  /// Cómo se guarda un me gusta a una nota (la tabla de reacciones de siempre).
+  static const emojiMeGusta = '💖';
+
   /// Letras que admite el texto de una nota (el servidor corta igual).
   static const maxTextoNota = 60;
 
@@ -162,7 +165,56 @@ class NotaMusical {
         id: id, cancion: cancion, texto: texto, creado: creado, vence: vence, esMia: esMia,
         miReaccion: emoji, totalReacciones: total, reacciones: reacciones, autor: autor, autorId: autorId,
       );
+
+  /// ¿Le di me gusta? (una reacción vieja con cualquier emoji también cuenta).
+  bool get meGusta => miReaccion != null;
+
+  /// Cuántos me gusta tiene (lo ve su dueño).
+  int get totalMeGusta => totalReacciones;
+
+  /// La nota con mi me gusta puesto o quitado (para pintarlo antes de que conteste el servidor).
+  NotaMusical conMeGusta(bool si) => si == meGusta
+      ? this
+      : conReaccion(si ? PaletaPerfil.emojiMeGusta : null, (totalReacciones + (si ? 1 : -1)).clamp(0, 1 << 20));
 }
+
+/// La respuesta a una nota que llegó por el chat: la tarjeta de la canción lleva dentro la clave
+/// `nota` (el texto va en el mensaje siguiente). Igual que [RespuestaHistoria] en las historias.
+class RespuestaNota {
+  RespuestaNota._();
+  static const clave = 'nota';
+
+  static bool es(Map<String, dynamic>? pista) => pista?[clave] is Map;
+
+  /// El texto que tenía la nota (puede estar vacío).
+  static String texto(Map<String, dynamic> pista) => _s((pista[clave] as Map?)?['texto']);
+
+  /// La misma canción sin la marca: lo que suena o se guarda.
+  static Map<String, dynamic> pistaLimpia(Map<String, dynamic> pista) =>
+      {for (final e in pista.entries) if (e.key != clave) e.key: e.value};
+
+  /// La tarjeta que se manda por el chat (la usa el camino de reserva, sin responder_nota).
+  static Map<String, dynamic> tarjeta(NotaMusical n) => {
+        'tipo': 'pista',
+        'clave': 'yt:${n.cancion.videoId}',
+        'video_id': n.cancion.videoId,
+        'titulo': n.cancion.titulo,
+        'artista': n.cancion.artista,
+        'miniatura': n.cancion.miniatura,
+        clave: {'id': n.id, 'texto': n.texto},
+      };
+
+  /// Limpia lo que se escribe (como mucho 300 letras, sin saltos de más).
+  static String limpiar(String t) {
+    final l = t.replaceAll('\r', '').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+    return l.length <= 300 ? l : l.substring(0, 300).trimRight();
+  }
+}
+
+/// ¿El error dice que esa función todavía no está en el servidor? (PostgREST responde 404 cuando falta
+/// una RPC: el SQL nuevo aún no se aplicó).
+bool faltaEnServidor(Object e) =>
+    e is ErrorNube && e is! SinConexion && (e.mensaje.contains('(404)') || e.mensaje.toLowerCase().contains('could not find'));
 
 /// La canción que suena (un fragmento) al abrir el perfil.
 class Presentacion {
@@ -546,6 +598,27 @@ class PerfilSocialApi {
   /// Emoji nulo o vacío = quitar la reacción.
   Future<NotaMusical?> reaccionar(int nota, String? emoji) async =>
       NotaMusical.desde(await _rpc('reaccionar_nota', {'p_nota': nota, 'p_emoji': emoji ?? ''}));
+
+  /// Me gusta a una nota ([si] = dar, falso = quitar) con me_gusta_nota (likes_respuestas.sql). Si el
+  /// servidor todavía no la tiene, usa la reacción de siempre con 💖 (que cuenta igual).
+  Future<NotaMusical?> meGustaNota(int nota, bool si) async {
+    try {
+      return NotaMusical.desde(await _rpc('me_gusta_nota', {'p_nota': nota, 'p_si': si}));
+    } on SinConexion {
+      rethrow;
+    } on ErrorNube catch (e) {
+      if (!faltaEnServidor(e)) rethrow;
+      return reaccionar(nota, si ? PaletaPerfil.emojiMeGusta : null);
+    }
+  }
+
+  /// Responder a una nota: llega como mensaje al chat con su autor (responder_nota). Devuelve el id
+  /// del chat. Si el servidor aún no tiene la función, lanza un [ErrorNube] con «(404)» (ver
+  /// [faltaEnServidor]) y la pantalla lo manda por el chat de siempre.
+  Future<String> responderNota(int nota, String texto) async {
+    final r = _mapa(await _rpc('responder_nota', {'p_nota': nota, 'p_texto': RespuestaNota.limpiar(texto)}));
+    return _s(r?['chat']);
+  }
 
   /// Guarda solo lo que se pase; devuelve cómo quedó el perfil social.
   Future<PerfilSocial?> guardar(Map<String, Object?> cambios) async =>

@@ -158,6 +158,12 @@ class GestorNotificaciones(QObject):
         return False
 
     def mostrar(self, avisos):
+        # un mensaje nuevo: el globito de Mensajes se pone al día en el acto
+        if any(a.get("tipo") in ("mensajes", "grupos") for a in avisos) and hasattr(self.v, "_mirar_mensajes"):
+            try:
+                self.v._mirar_mensajes()
+            except Exception:  # noqa: BLE001
+                pass
         bandeja = getattr(self.v, "bandeja", None)
         avisos = [a for a in avisos if not self.ya_en_pantalla(a)]
         if bandeja is None or not avisos:

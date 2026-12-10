@@ -11,10 +11,10 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../nucleo/coleccion.dart';
+import '../imagen_red.dart';
 
 @immutable
 class PaletaPortada {
@@ -154,7 +154,7 @@ Future<PaletaPortada> _calcular(String url) async {
     final ImageProvider proveedor = mem != null
         ? ResizeImage(MemoryImage(mem), width: 32, height: 32)
         : url.startsWith('http')
-            ? ResizeImage(CachedNetworkImageProvider(url), width: 32, height: 32)
+            ? ResizeImage(imagenDeRed(url), width: 32, height: 32)
             : ResizeImage(FileImage(File(url)), width: 32, height: 32);
     final completer = Completer<ImageInfo>();
     final stream = proveedor.resolve(ImageConfiguration.empty);

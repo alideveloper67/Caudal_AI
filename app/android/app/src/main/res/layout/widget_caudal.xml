@@ -47,6 +47,16 @@
     </LinearLayout>
 
     <ImageButton
+        android:id="@+id/widget_anterior"
+        android:layout_width="40dp"
+        android:layout_height="44dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="Anterior"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_anterior"/>
+
+    <ImageButton
         android:id="@+id/widget_alternar"
         android:layout_width="44dp"
         android:layout_height="44dp"

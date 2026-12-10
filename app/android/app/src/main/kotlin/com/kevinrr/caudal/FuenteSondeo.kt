@@ -18,6 +18,8 @@ import org.json.JSONObject
 object FuenteSondeo : FuenteNovedades {
     private const val PREFS = "caudal_novedades"
     private const val URL_RPC = RevisorNovedades.BASE + "rpc/novedades_dispositivo_v2"
+    // v3 = v2 + me gusta a mis historias (likes_respuestas.sql); si el servidor aun no la tiene, se usa la v2
+    private const val URL_RPC_V3 = RevisorNovedades.BASE + "rpc/novedades_dispositivo_v3"
     private const val TOPE_RECUERDOS = 200
 
     // ids fijas: una notificacion por tipo, que se reemplaza (agrupada)
@@ -25,6 +27,7 @@ object FuenteSondeo : FuenteNovedades {
     const val ID_REACCIONES = 30002
     const val ID_MURAL = 30003
     const val ID_RESUMEN = 30004
+    const val ID_LIKES_HISTORIA = 30005
 
     fun idChat(chat: String) = 9000 + (chat.hashCode() and 0x3FF)
     fun idGrupo(grupo: String) = 31000 + (grupo.hashCode() and 0x3FF)
@@ -39,7 +42,8 @@ object FuenteSondeo : FuenteNovedades {
             JSONObject()
         }
         val cuerpo = JSONObject().put("p_token", token).put("p_desde", cursores).toString()
-        val texto = RevisorNovedades.peticion(URL_RPC, "POST", cuerpo)?.trim() ?: return null
+        val texto = (RevisorNovedades.peticion(URL_RPC_V3, "POST", cuerpo)
+            ?: RevisorNovedades.peticion(URL_RPC, "POST", cuerpo))?.trim() ?: return null
         if (texto.isEmpty() || texto == "null") return ResultadoNovedades(emptyList())
         return armar(JSONObject(texto), prefs)
     }
@@ -106,6 +110,16 @@ object FuenteSondeo : FuenteNovedades {
         }
         guardarLista(e, "reac_avisadas", reacVistas)
 
+        // ---- me gusta a mis historias: una vez por persona e historia
+        val lhVistos = lista(prefs, "likes_hist_avisados")
+        val lh = (r.optJSONArray("likes_historias") ?: JSONArray()).objetos()
+            .filter { lhVistos.add("${it.optLong("historia")}:${it.optString("usuario")}") }
+        if (lh.isNotEmpty()) {
+            val (titulo, cuerpo) = textoLikesHistoria(lh.map { nombre(it) })
+            nuevas.add(Novedad("reaccion", titulo, cuerpo, enlace("perfil"), ID_LIKES_HISTORIA))
+        }
+        guardarLista(e, "likes_hist_avisados", lhVistos)
+
         // ---- mural (el cursor del servidor ya evita repetir)
         val mural = (r.optJSONArray("mural") ?: JSONArray()).objetos()
         if (mural.isNotEmpty()) {
@@ -164,10 +178,14 @@ object FuenteSondeo : FuenteNovedades {
         else -> "$total personas le dieron me gusta a tu perfil" to juntar(nombres, total)
     }
 
+    // las notas ya no se reaccionan con emojis: cada reaccion (vieja o nueva) es un «me gusta»
     fun textoReacciones(r: List<Pair<String, String>>): Pair<String, String> =
-        if (r.size == 1) "${r[0].first} reaccionó ${r[0].second} a tu nota" to "Toca para verla"
-        else "${r.size} personas reaccionaron a tu nota" to
-            (r.map { it.second }.distinct().joinToString(" ") + " · " + juntar(r.map { it.first }, r.size))
+        if (r.size == 1) "A ${r[0].first} le gustó tu nota" to "Toca para verla"
+        else "A ${r.size} personas les gustó tu nota" to juntar(r.map { it.first }, r.size)
+
+    fun textoLikesHistoria(nombres: List<String>): Pair<String, String> =
+        if (nombres.size == 1) "A ${nombres[0]} le gustó tu historia" to "Toca para ver tu perfil"
+        else "A ${nombres.size} personas les gustó tu historia" to juntar(nombres, nombres.size)
 
     fun textoMural(m: List<JSONObject>): Pair<String, String> {
         if (m.size == 1) {
@@ -186,7 +204,7 @@ object FuenteSondeo : FuenteNovedades {
         val partes = ArrayList<String>()
         if (visitas > 0) partes.add(if (visitas == 1) "1 persona vio tu perfil" else "$visitas personas vieron tu perfil")
         if (escuchas > 0) partes.add(if (escuchas == 1) "1 escuchó tu música" else "$escuchas escucharon tu música")
-        if (reacciones > 0) partes.add(if (reacciones == 1) "1 reaccionó a tu nota" else "$reacciones reaccionaron a tu nota")
+        if (reacciones > 0) partes.add(if (reacciones == 1) "a 1 le gustó tu nota" else "a $reacciones les gustó tu nota")
         return if (partes.isEmpty()) null else "Esta semana " + partes.joinToString(", ")
     }
 

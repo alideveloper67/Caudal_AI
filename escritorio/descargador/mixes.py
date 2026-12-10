@@ -17,6 +17,8 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
+from . import frescura_gustos as fg
+
 CLAVE_CACHE = "mixes_del_dia"
 
 # un color por mix (como los de Spotify)
@@ -149,11 +151,17 @@ class GrupoMix:
         self.peso = 0.0
 
 
-def agrupar(historial, ahora=None, maximo=6):
+def agrupar(historial, ahora=None, maximo=6, gusto=None, me_gusta=None):
     """Hasta `maximo` grupos de artistas. Dos artistas van juntos si suenan en
     la misma sesion (o cantan juntos): asi un mix queda «de un estilo» sin
-    necesitar el genero de cada cancion."""
-    if not historial or maximo <= 0:
+    necesitar el genero de cada cancion.
+
+    `me_gusta` (los mas recientes primero) suma a sus artistas y canciones como
+    una escucha reciente; con `gusto` (recomendador.Gusto), los saltos restan:
+    el artista que saltas pesa menos y la cancion saltada baja o sale (dos
+    saltos, o hoy)."""
+    me_gusta = me_gusta or []
+    if (not historial and not me_gusta) or maximo <= 0:
         return []
     hoy = ahora or datetime.now()
     orden = sorted(historial, key=lambda e: e["fecha"])
@@ -199,6 +207,32 @@ def agrupar(historial, ahora=None, maximo=6):
         peso_pista[clave] = peso_pista.get(clave, 0.0) + w
         pistas[clave] = e["pista"]
     cerrar()
+    # un me gusta cuenta como una escucha de hace poco (los ultimos, algo mas)
+    for i, p in enumerate(me_gusta):
+        clave = str((p or {}).get("clave") or "")
+        arts = artistas_de(p)
+        if not clave or not arts:
+            continue
+        w = 0.8 * 0.5 ** (i / 40.0)
+        for j, (a, nombre) in enumerate(arts):
+            peso[a] = peso.get(a, 0.0) + (w if j == 0 else w * 0.5)
+            nombres.setdefault(a, nombre)
+        peso_pista[clave] = peso_pista.get(clave, 0.0) + w
+        pistas.setdefault(clave, p)
+    if gusto is not None:
+        # los saltos restan: el artista que saltas baja (si no lo elegiste tu)...
+        for a in list(peso):
+            n = gusto.saltos_artista.get(a, 0)
+            if n > 0 and a not in gusto.gustos:
+                peso[a] *= max(0.25, 1 - 0.12 * n)
+        # ...y la cancion saltada baja, o sale si la saltaste dos veces u hoy
+        for clave in list(peso_pista):
+            vid = str(pistas[clave].get("video_id") or "")
+            n = gusto.saltos.get(vid, 0)
+            if vid in gusto.saltados_hoy or n >= 2:
+                peso_pista.pop(clave)
+            elif n > 0:
+                peso_pista[clave] *= 0.5
     if not peso:
         return []
 
@@ -412,11 +446,30 @@ def radio_catalogo(video_id):
     return catalogo.radio(video_id, limite=40).get("pistas") or []
 
 
-def construir(historial, radio=None, ahora=None, maximo=6, largo=50):
+def filtrar_radio(radio, gusto):
+    """La radio de una semilla segun tu gusto: fuera lo que saltas; lo que sono
+    en tus ultimas escuchas, al final (vuelve solo si no hay con que llenar)."""
+    if gusto is None:
+        return list(radio)
+    frescas, oidas = [], []
+    for p in radio:
+        vid = str(p.get("video_id") or "")
+        if vid in gusto.saltados_hoy or gusto.descartada(p):
+            continue
+        (oidas if vid in gusto.ultimas else frescas).append(p)
+    return frescas + oidas
+
+
+def construir(historial, radio=None, ahora=None, maximo=6, largo=50, gusto=None, me_gusta=None,
+              variante=0):
     """Arma los mixes. `radio(video_id)` trae la radio de una cancion; si falla
-    (o es None), el mix sale solo con tus canciones."""
+    (o es None), el mix sale solo con tus canciones.
+
+    Con `gusto`: lo que saltas no entra y lo que acaba de sonar va al final de
+    cada radio. `me_gusta` suma a sus artistas y canciones. `variante` cambia
+    el barajado cuando cambia tu gusto (0: como siempre, el mismo en el dia)."""
     hoy = ahora or datetime.now()
-    grupos = agrupar(historial, ahora=hoy, maximo=maximo)
+    grupos = agrupar(historial, ahora=hoy, maximo=maximo, gusto=gusto, me_gusta=me_gusta)
     if not grupos:
         return []
     dia = clave_dia(hoy)
@@ -444,12 +497,47 @@ def construir(historial, radio=None, ahora=None, maximo=6, largo=50):
             if r is None:
                 continue
             con_radio = True
-            de_radio.append([p for p in r if _id(p) not in usadas])
-        azar = random.Random(_hash(f"{dia}|{i}|{g.artistas[0]}"))
+            de_radio.append(filtrar_radio([p for p in r if _id(p) not in usadas], gusto))
+        semilla = f"{dia}|{i}|{g.artistas[0]}" if not variante else f"{dia}|{variante}|{i}|{g.artistas[0]}"
+        azar = random.Random(_hash(semilla))
         pistas = mezclar(g.pistas, de_radio, largo=largo, azar=azar)
         usadas.update(_id(p) for p in pistas)
         salida.append(_elemento(g, i, pistas, dia, con_radio))
     return salida
+
+
+def guardados(col):
+    """Los ultimos mixes armados (de cualquier dia), sin red ni calculo: para
+    ensenarlos al instante mientras se rehacen. [] si no hay o algo falla."""
+    try:
+        g = col.estado(CLAVE_CACHE)
+    except Exception:  # noqa: BLE001
+        return []
+    if isinstance(g, dict) and isinstance(g.get("mixes"), list):
+        return [m for m in g["mixes"] if isinstance(m, dict)]
+    return []
+
+
+def toca_rehacer(col, ahora=None):
+    """¿Hay que rehacer los mixes guardados? (cambio tu gusto o el dia, o les falta la radio). No si
+    uno de ellos esta sonando. Nunca falla: ante un error, no."""
+    hoy = ahora or datetime.now()
+    try:
+        g = col.estado(CLAVE_CACHE)
+        previos = guardados(col)
+        if previos and fg.sonando([str(m.get("id")) for m in previos]):
+            return False
+        dia = clave_dia(hoy)
+        if fg.hay_que_rehacer_guardado(g, fg.leer_huella(col), hoy, dia):
+            return True
+        if isinstance(g, dict) and g.get("dia") == dia and not g.get("completo"):
+            # armado sin radio: se reintenta, sin pedirla a cada rato
+            c = g.get("cuando")
+            return not isinstance(c, (int, float)) or \
+                hoy - datetime.fromtimestamp(c / 1000.0) >= fg.PAUSA
+        return False
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def guardados_de_hoy(col, ahora=None):
@@ -461,16 +549,19 @@ def guardados_de_hoy(col, ahora=None):
     return None, False
 
 
-def guardar(col, mixes, ahora=None):
-    """Guarda los mixes de hoy. Un armado sin radio no pisa uno con radio."""
+def guardar(col, mixes, ahora=None, huella=None):
+    """Guarda los mixes de hoy con la huella de tu gusto con la que se armaron.
+    Un armado sin radio no pisa uno de hoy con radio."""
     if not mixes:
         return
+    hoy = ahora or datetime.now()
     completo = all(m.get("con_radio") for m in mixes)
-    anteriores, _c = guardados_de_hoy(col, ahora)
+    anteriores, _c = guardados_de_hoy(col, hoy)
     if not completo and anteriores and any(m.get("con_radio") for m in anteriores):
         return
-    col.guardar_estado(CLAVE_CACHE, {"dia": clave_dia(ahora or datetime.now()),
-                                     "completo": completo, "mixes": mixes})
+    col.guardar_estado(CLAVE_CACHE, {"dia": clave_dia(hoy), "completo": completo, "mixes": mixes,
+                                     "huella": huella if huella is not None else fg.leer_huella(col),
+                                     "cuando": fg.ms(hoy)})
 
 
 def olvidar(col):
@@ -483,16 +574,35 @@ def historial_para_mixes(col, ahora=None):
 
 
 def del_dia(col, radio=radio_catalogo, ahora=None, maximo=6):
-    """Los mixes de hoy: se arman una vez al dia y se guardan en la coleccion; si
-    hoy no hubo internet para la radio, se reintenta la proxima vez."""
-    anteriores, completos = guardados_de_hoy(col, ahora)
-    if anteriores and completos:
-        return anteriores
-    mixes = construir(historial_para_mixes(col, ahora), radio=radio, ahora=ahora, maximo=maximo)
+    """Tus mixes. Se guardan con la huella de tu gusto con la que se armaron y
+    se rehacen cuando cambia (escuchas nuevas, un me gusta, saltos: ver
+    frescura_gustos.hay_que_rehacer) o el dia; sin radio se reintenta mas
+    tarde. Mientras suena uno de ellos no se tocan, y ante cualquier fallo
+    quedan los de antes."""
+    hoy = ahora or datetime.now()
+    previos = guardados(col)
+    anteriores, _c = guardados_de_hoy(col, hoy)
+    if previos and not toca_rehacer(col, hoy):
+        return previos
+    huella = fg.leer_huella(col)
+    try:
+        from . import recomendador as rc
+        try:
+            g = rc.gusto(col, ahora=hoy)
+            try:
+                me_gusta = col.lista_me_gusta(limite=150)
+            except TypeError:
+                me_gusta = col.lista_me_gusta()[:150]
+        except Exception:  # noqa: BLE001
+            g, me_gusta = None, []
+        mixes = construir(historial_para_mixes(col, hoy), radio=radio, ahora=hoy, maximo=maximo,
+                          gusto=g, me_gusta=me_gusta, variante=fg.variante(huella))
+    except Exception:  # noqa: BLE001
+        return previos
     if not mixes:
         return anteriores or []
-    guardar(col, mixes, ahora)
-    nuevos, _c = guardados_de_hoy(col, ahora)
+    guardar(col, mixes, hoy, huella)
+    nuevos, _c = guardados_de_hoy(col, hoy)
     return nuevos or mixes
 
 

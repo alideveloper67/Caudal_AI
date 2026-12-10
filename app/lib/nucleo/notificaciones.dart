@@ -34,7 +34,7 @@ class AjustesNotificaciones {
     TipoAviso('mensajes', 'Mensajes', 'Cuando un amigo te escribe'),
     TipoAviso('amigos', 'Solicitudes de amistad', 'Cuando alguien quiere ser tu amigo'),
     TipoAviso('likes', 'Me gusta a tu perfil', '«A Ana le gustó tu perfil»'),
-    TipoAviso('reacciones', 'Reacciones a tu nota', 'Cuando reaccionan a tu nota musical'),
+    TipoAviso('reacciones', 'Me gusta a tu nota e historias', 'Cuando le dan me gusta a tu nota o a tus historias'),
     TipoAviso('mural', 'Canciones en tu mural', 'Cuando un amigo te dedica una canción'),
     TipoAviso('grupos', 'Grupos', 'Mensajes nuevos en tus grupos'),
     TipoAviso('grupos_solo_menciones', 'En grupos, solo si me mencionan', 'Cuando escriben @tuusuario',
@@ -151,12 +151,17 @@ class Novedades {
   /// como notificación de Android).
   static bool Function(List<AvisoApp>)? mostrar;
 
+  /// Sube cada vez que llega un mensaje nuevo (de un chat o de un grupo): el botón de mensajes de Inicio
+  /// lo escucha para poner al día su número en el acto, sin esperar a su sondeo.
+  static final ValueNotifier<int> pulsoMensajes = ValueNotifier<int>(0);
+
   static void iniciar() {
     if (!soportado || _iniciado) return;
     _iniciado = true;
     _canal.setMethodCallHandler((llamada) async {
       if (llamada.method == 'novedad') {
         final l = [for (final x in (llamada.arguments as List? ?? const [])) if (x is Map) AvisoApp.desde(x)];
+        if (l.any((a) => a.tipo == 'mensaje' || a.tipo == 'grupo' || a.tipo == 'mencion')) pulsoMensajes.value++;
         final m = mostrar;
         if (m == null || l.isEmpty || !VidaApp.primerPlano.value) return false;
         return m(l);

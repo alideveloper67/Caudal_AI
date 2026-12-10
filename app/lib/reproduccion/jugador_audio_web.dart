@@ -56,6 +56,7 @@ class JugadorAudio implements Jugador {
     _oir('error', () {
       if (!_vale) return;
       _fijarEspera(false);
+      ultimoError = _a.error?.code ?? 0;
       _error.add(switch (_a.error?.code) {
         2 => 'Se cortó la conexión',
         3 => 'El archivo está dañado',
@@ -70,6 +71,15 @@ class JugadorAudio implements Jugador {
 
   final bool secundario;
   final web.HTMLAudioElement _a = web.HTMLAudioElement();
+
+  /// El código del último fallo del `<audio>` (1 abortado, 2 red, 3 dañado, 4 no se puede abrir).
+  int ultimoError = 0;
+
+  /// ¿Ya tiene sonido con que empezar? (el servidor contestó y el navegador entiende el formato)
+  bool get conDatos => _a.readyState >= 2;
+
+  /// La dirección que está sonando (vacía si no hay ninguna).
+  String get direccion => _puesta ? _a.src : '';
 
   final _pos = StreamController<Duration>.broadcast();
   final _dur = StreamController<Duration>.broadcast();
@@ -201,6 +211,7 @@ class JugadorAudio implements Jugador {
   Future<void> open(Fuente f, {Duration? inicio, bool play = true}) async {
     final v = ++_vuelta;
     _puesta = true;
+    ultimoError = 0;
     _inicio = inicio;
     _estado.position = inicio ?? Duration.zero;
     _estado.playing = false;

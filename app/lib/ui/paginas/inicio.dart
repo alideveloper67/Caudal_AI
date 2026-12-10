@@ -4,6 +4,11 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../nucleo/vida_app.dart';
+import '../../nucleo/insignia_mensajes.dart';
+import '../../nucleo/notificaciones.dart' show Novedades;
+import 'grupos_pagina.dart' show gruposDe;
+import '../../nucleo/canciones_para_ti.dart';
+import '../../nucleo/frescura_gustos.dart';
 import '../../nucleo/recomendador.dart';
 import '../../nucleo/catalogo.dart';
 import '../../nucleo/coleccion.dart';
@@ -59,6 +64,17 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
   List<Json> _parecidos = [];
   List<Json> _tiempo = [];
   Json? _mesPasado;
+  // «Canciones para ti»: lo que más escuchas ahora con canciones nuevas, rehecho cuando cambia tu gusto
+  List<Json> _paraTi = [];
+
+  /// Avisa a los mixes y a las tarjetas del día de que miren si toca rehacerse.
+  final ValueNotifier<int> _refresco = ValueNotifier<int>(0);
+
+  /// Al volver a Inicio (otra pestaña, una página encima, la app en segundo plano) y cada pocos minutos
+  /// mientras se ve, lo hecho «para ti» mira si cambió tu gusto. No corre al arrancar: eso ya lo hace _cargar.
+  late final Sondeo _sondeo = Sondeo(const Duration(minutes: 4), _refrescarPersonal);
+  DateTime _ultimoRefresco = DateTime.now();
+  bool _refrescando = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -68,7 +84,53 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _cargar());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _cargar();
+      _sondeo.iniciar();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // lo que suena no se rehace bajo los pies (los mixes, «Descubre», «Canciones para ti»)
+    final r = Caudal.leer(context).reproductor;
+    FrescuraGustos.enUso = () {
+      final id = r.actual == null ? null : r.contexto?['id'];
+      return id == null ? const <String>{} : {'$id'};
+    };
+    _sondeo.seguirPantalla(context);
+  }
+
+  @override
+  void dispose() {
+    _sondeo.detener();
+    _refresco.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refrescarPersonal() async {
+    if (!mounted || !_localListo || _refrescando) return;
+    if (DateTime.now().difference(_ultimoRefresco) < const Duration(seconds: 45)) return;
+    _refrescando = true;
+    try {
+      await _cargar();
+      if (mounted) _refresco.value++;
+    } catch (_) {
+      // se queda lo de antes
+    } finally {
+      _ultimoRefresco = DateTime.now();
+      _refrescando = false;
+    }
+  }
+
+  /// Rehace «Canciones para ti» (sin red: lee lo guardado). Si está sonando, se deja como está.
+  Future<void> _armarParaTi(Coleccion col, {Json? descubre}) async {
+    if (FrescuraGustos.sonando(const [CancionesParaTi.idContexto]) && _paraTi.isNotEmpty) return;
+    final l = await CancionesParaTi.deColeccion(col, descubre: descubre);
+    if (!mounted || l.length < CancionesParaTi.minimo || CancionesParaTi.iguales(l, _paraTi)) return;
+    if (FrescuraGustos.sonando(const [CancionesParaTi.idContexto]) && _paraTi.isNotEmpty) return;
+    setState(() => _paraTi = l);
   }
 
   Future<void> _cargar({bool forzar = false}) async {
@@ -144,9 +206,21 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
       _mesPasado = mesPasado;
     });
     unawaited(_cargarAnimos(col));
+    // lo último armado sale al instante; si toca rehacerlo (cambió tu gusto o el día), llega por detrás
+    if (_descubre == null) {
+      final guardado = await Recomendador.descubreGuardado(col);
+      if (mounted && guardado != null && _descubre == null) setState(() => _descubre = guardado);
+    }
+    unawaited(_armarParaTi(col).catchError((_) {}));
     // "Descubre para ti" pide la radio de varias canciones: va aparte, sin frenar lo demas
     Recomendador.descubrir(col).then((d) {
-      if (mounted && d != null) setState(() => _descubre = d);
+      if (!mounted || d == null) return;
+      final cambio = !identical(d, _descubre) && '${d['dia']}|${d['total']}|${(d['pistas'] as List?)?.firstOrNull}' !=
+          '${_descubre?['dia']}|${_descubre?['total']}|${(_descubre?['pistas'] as List?)?.firstOrNull}';
+      if (cambio) {
+        setState(() => _descubre = d);
+        unawaited(_armarParaTi(col, descubre: d).catchError((_) {}));
+      }
     }).catchError((_) {});
     Recomendador.artistasParecidos(col).then((l) {
       if (mounted && l.isNotEmpty) setState(() => _parecidos = l);
@@ -229,7 +303,9 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
 
     final verAtajos = _filtro != 'telefono' && _filtro != 'videos';
     // las canciones sugeridas van justo debajo de la rejilla; lo demás del catálogo, al final
-    final rapidas = verAtajos
+    final paraTi = verAtajos ? CancionesParaTi.seccion(_paraTi) : null;
+    // con tus «Canciones para ti» arriba, la selección de YouTube Music (igual para todos) baja con el resto
+    final rapidas = verAtajos && paraTi == null
         ? secciones.where((x) => x['estilo'] == 'filas' && (x['elementos'] as List? ?? const []).isNotEmpty).take(1).toList()
         : const <Map>[];
     final otras = [for (final x in secciones) if (!rapidas.contains(x)) x];
@@ -286,6 +362,7 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
                         ],
                     ],
                   ] else ...[
+                    if (paraTi != null) ...pintarSecciones(context, [paraTi], desde: ++turno),
                     ...pintarSecciones(context, rapidas, desde: ++turno),
                     if (kIsWeb && _filtro != 'videos') const SeccionMusicaLibre(),
                     if (_filtro != 'videos' && _descubre != null) ...[
@@ -294,13 +371,13 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
                     ],
                     if (_filtro == 'todo')
                       // hechos con tu historial; se oculta sola si aun no hay nada
-                      SeccionMixes(alAbrir: (m) => Caudal.leer(context).abrirElemento(context, m)),
+                      SeccionMixes(refresco: _refresco, alAbrir: (m) => Caudal.leer(context).abrirElemento(context, m)),
                     if (verAtajos && _parecidos.isNotEmpty) ...[
                       Entrada(indice: ++turno, child: Carrusel(titulo: 'Artistas parecidos a los que escuchas', elementos: _parecidos)),
                       const SizedBox(height: Esp.entreSecciones),
                     ],
                     // lo nuevo para ti, la semana del domingo y los accesos a los modos
-                    if (verAtajos) const TarjetasDelDia(),
+                    if (verAtajos) TarjetasDelDia(refresco: _refresco),
                     if (verAtajos && _recientes.length > 3) ...[
                       Entrada(indice: ++turno, child: Carrusel(titulo: 'Volver a escuchar', elementos: _recientes)),
                       const SizedBox(height: Esp.entreSecciones),
@@ -551,7 +628,9 @@ class _TarjetaDescubre extends StatelessWidget {
   }
 }
 
-/// El sobre de los mensajes, con cuántos hay sin leer (se mira cada minuto).
+/// El sobre de los mensajes, con cuántos hay sin leer (chats y grupos) en un globito rojo: del 1 al 99
+/// el número y desde 100, «+99». Se mira cada 30 s con Inicio a la vista, en el acto al llegar un
+/// aviso de mensaje y al volver de leerlos.
 class _BotonMensajes extends StatefulWidget {
   const _BotonMensajes();
 
@@ -562,15 +641,16 @@ class _BotonMensajes extends StatefulWidget {
 class _BotonMensajesState extends State<_BotonMensajes> {
   int _sinLeer = 0;
 
-  /// Cada minuto con Inicio a la vista; al volver a la app o a esta pestaña
+  /// Cada 30 s con Inicio a la vista; al volver a la app o a esta pestaña
   /// (por ejemplo, tras leer los mensajes) se mira en el acto.
-  late final Sondeo _sondeo = Sondeo(const Duration(seconds: 60), _mirar);
+  late final Sondeo _sondeo = Sondeo(const Duration(seconds: 30), _mirar);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _mirar());
     _sondeo.iniciar();
+    Novedades.pulsoMensajes.addListener(_alPulso);
   }
 
   @override
@@ -581,33 +661,47 @@ class _BotonMensajesState extends State<_BotonMensajes> {
 
   @override
   void dispose() {
+    Novedades.pulsoMensajes.removeListener(_alPulso);
     _sondeo.detener();
     super.dispose();
   }
+
+  void _alPulso() => unawaited(_mirar());
 
   Future<void> _mirar() async {
     if (!mounted) return;
     final chat = chatDe(context);
     if (chat == null) return;
+    final grupos = gruposDe(context);
+    int? deChats, deGrupos;
     try {
-      final n = await chat.sinLeer();
-      if (mounted && n != _sinLeer) setState(() => _sinLeer = n);
+      deChats = await chat.sinLeer();
     } catch (_) {}
+    try {
+      deGrupos = await grupos?.sinLeer();
+    } catch (_) {}
+    // sin red no se cambia lo que se ve
+    if (deChats == null && deGrupos == null) return;
+    final n = totalSinLeer(deChats, deGrupos);
+    if (mounted && n != _sinLeer) setState(() => _sinLeer = n);
   }
 
   @override
-  Widget build(BuildContext context) => IconButton(
-        tooltip: _sinLeer > 0 ? 'Mensajes ($_sinLeer sin leer)' : 'Mensajes',
-        icon: Badge(
-          isLabelVisible: _sinLeer > 0,
-          label: Text('$_sinLeer'),
-          backgroundColor: C.acento,
-          textColor: C.acentoTexto,
-          child: const Icon(Icons.forum_outlined),
-        ),
-        onPressed: () async {
-          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MensajesPagina()));
-          _mirar();
-        },
-      );
+  Widget build(BuildContext context) {
+    final texto = textoInsignia(_sinLeer);
+    return IconButton(
+      tooltip: descripcionInsignia(_sinLeer),
+      icon: Badge(
+        isLabelVisible: texto != null,
+        label: Text(texto ?? '', style: const TextStyle(fontWeight: FontWeight.w800)),
+        backgroundColor: const Color(0xFFE53935),
+        textColor: Colors.white,
+        child: const Icon(Icons.forum_outlined),
+      ),
+      onPressed: () async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MensajesPagina()));
+        _mirar();
+      },
+    );
+  }
 }

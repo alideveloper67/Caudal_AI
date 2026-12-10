@@ -39,15 +39,32 @@ def _con_copia(col, funcion):
 
 
 def _armar_mixes_hoy(c):
-    """(lista, completos, historial): lo guardado de hoy, o el armado sin radio si aún no hay.
-    Corre en segundo plano con la copia de la base; el historial sale solo si hace falta."""
+    """(lista, rehacer): lo último guardado (de cualquier día; si nunca hubo, el armado sin radio) y si toca
+    rehacerlo (cambió tu gusto o el día, o le falta la radio). Corre en segundo plano con la copia de la base."""
     from ... import mixes as mx
-    guardados, completos = mx.guardados_de_hoy(c)
-    historial = None
-    if not (guardados and completos):
-        historial = mx.historial_para_mixes(c)
-    lista = guardados if guardados else mx.construir(historial, radio=None)
-    return lista, completos, historial
+    guardados = mx.guardados(c)
+    if guardados:
+        return guardados, mx.toca_rehacer(c)
+    return mx.construir(mx.historial_para_mixes(c), radio=None), True
+
+
+def _descubre_si_toca(c):
+    """«Descubre para ti» rehecho si cambió tu gusto o el día; None si no hace falta."""
+    from ... import recomendador as rc
+    return rc.descubrir(c) if rc.descubre_toca_rehacer(c) else None
+
+
+def _seguir_lo_que_suena(ctx):
+    """Lo que suena no se rehace bajo los pies (mixes, «Descubre», «Canciones para ti»)."""
+    from ... import frescura_gustos as fg
+    r = getattr(ctx, "reproductor", None)
+
+    def en_uso():
+        if r is None or getattr(r, "actual", None) is None:
+            return set()
+        c = getattr(r, "contexto", None) or {}
+        return {str(c["id"])} if isinstance(c, dict) and c.get("id") is not None else set()
+    fg.en_uso = en_uso
 
 
 _TIPOS_ATAJO = ("album", "lista", "mi_lista", "radio", "artista")
@@ -87,9 +104,12 @@ def lo_tuyo(c, solo_musica=False):
     {"rejilla", "recientes", "mixes_artistas"}."""
     recientes = c.escuchado_hace_poco(90)
     usadas = c.mas_escuchadas(24, 30)
+    from ... import recomendador as rc
+    para_ti = rc.canciones_para_ti_de(c)      # sin red: tus escuchas, me gusta, saltos y «Descubre»
     if solo_musica:
         recientes = [p for p in recientes if not p.get("es_video")]
         usadas = [p for p in usadas if not p.get("es_video")]
+        para_ti = [p for p in para_ti if not p.get("es_video")]
     # lo que más repites estos días, alternado con lo último que sonó
     canciones, vistas = [], set()
     for i in range(max(len(usadas), len(recientes[:40]))):
@@ -98,7 +118,7 @@ def lo_tuyo(c, solo_musica=False):
                 vistas.add(lista[i].get("clave"))
                 canciones.append(lista[i])
     return {"rejilla": mezclar(atajos_de(c), canciones), "recientes": recientes,
-            "mixes_artistas": mixes_de_artistas(c)}
+            "mixes_artistas": mixes_de_artistas(c), "para_ti": para_ti}
 
 
 def mixes_de_artistas(c):
@@ -146,6 +166,7 @@ class PaginaInicio(Pagina):
         self.titulo = "Inicio"
         self.set_color("#16324A")
         self.filtro = "todo"
+        _seguir_lo_que_suena(ctx)
         self._construir()
 
     def _construir(self):
@@ -270,6 +291,7 @@ class PaginaInicio(Pagina):
             self.rejilla.poner(r["rejilla"] if len(r["rejilla"]) > 1 else [])
             self._recientes = r["recientes"]
             self._pintar_recientes()
+            self._poner_para_ti_propio(r.get("para_ti") or [])
             if solo_arriba:
                 return
             _borrar_layout(self.v_artistas)
@@ -292,6 +314,20 @@ class PaginaInicio(Pagina):
         if len(quedan) >= 4:
             self.v_recientes.addWidget(Carrusel(self.ctx, "Volver a escuchar", quedan))
 
+    def _poner_para_ti_propio(self, pistas):
+        """«Canciones para ti» de tu gusto (3 tuyas + 2 nuevas). Si está sonando, se deja como está."""
+        from ... import frescura_gustos as fg
+        from ... import recomendador as rc
+        if len(pistas) < rc.MINIMO_PARA_TI:
+            return
+        if getattr(self, "_para_ti_propio", None) and fg.sonando([rc.TITULO_PARA_TI]):
+            return
+        anterior = [p.get("video_id") or p.get("clave") for p in getattr(self, "_para_ti_propio", None) or []]
+        self._para_ti_propio = pistas
+        self._hay_para_ti = True
+        if anterior != [p.get("video_id") or p.get("clave") for p in pistas]:
+            self._pintar_para_ti(pistas)
+
     def _pintar_para_ti(self, pistas):
         from ..componentes import _borrar_layout
         _borrar_layout(self.v_para_ti)
@@ -306,7 +342,18 @@ class PaginaInicio(Pagina):
             self._pintar()
         else:
             self._pedir_lo_tuyo(solo_arriba=True)
+            self._refrescar_hecho_para_ti()
         self.verticalScrollBar().setValue(0)
+
+    def _refrescar_hecho_para_ti(self):
+        """Mira (en segundo plano) si tus mixes y «Descubre» tienen que rehacerse porque cambió tu gusto."""
+        try:
+            en_segundo_plano(_con_copia, self.ctx.coleccion, _armar_mixes_hoy, ok=self._mixes_hoy_listos,
+                             error=lambda _e: None, dueno=self)
+            if getattr(self, "v_descubre", None) is not None:
+                self._pedir_descubre()
+        except RuntimeError:
+            pass
 
     def _llego(self, datos):
         guardar_cache("inicio", datos)
@@ -389,6 +436,8 @@ class PaginaInicio(Pagina):
         self._hay_para_ti = False
         self._mixes_vistos = False
         self._del_catalogo = []
+        self._para_ti_propio = None
+        self._mixes_pintados = None
         self.caja_mixes, self.v_mixes = self._caja()
         # leer la base y armar los mixes va en segundo plano: aparecen al llegar
         en_segundo_plano(_con_copia, col, _armar_mixes_hoy, ok=self._mixes_hoy_listos,
@@ -396,21 +445,26 @@ class PaginaInicio(Pagina):
 
     def _mixes_hoy_listos(self, r):
         from ... import mixes as mx
-        lista, completos, historial = r
+        lista, rehacer = r
         try:
-            self._pintar_mixes(lista)
-            if completos or not self.v_mixes.count():
+            if self._firma_mixes(lista) != getattr(self, "_mixes_pintados", None):
+                self._pintar_mixes(lista)
+            if not rehacer or not self.v_mixes.count():
                 return
-            dia = mx.clave_dia(datetime.now())
-            if _INTENTO_MIXES.get("dia") == dia and time.time() - _INTENTO_MIXES.get("t", 0) < 600:
+            if time.time() - _INTENTO_MIXES.get("t", 0) < 600:
                 return            # sin red hace un momento: no se insiste en cada vuelta a Inicio
-            if historial is None:
-                return
-            _INTENTO_MIXES.update(dia=dia, t=time.time())
-            en_segundo_plano(mx.construir, historial, mx.radio_catalogo,
+            _INTENTO_MIXES.update(t=time.time())
+            # rehacerlos (con tu gusto de ahora y la radio) también va en segundo plano
+            en_segundo_plano(_con_copia, self.ctx.coleccion, mx.del_dia,
                              ok=self._mixes_listos, error=lambda _e: None, dueno=self)
         except RuntimeError:
             pass              # la página se rehizo mientras llegaban los mixes
+
+    @staticmethod
+    def _firma_mixes(lista):
+        return [(m.get("id"), m.get("titulo"), tuple((p.get("video_id") or p.get("clave"))
+                                                      for p in (m.get("pistas") or [])[:3]))
+                for m in lista or []]
 
     # ------------------------------------------------------------ hecho para ti
 
@@ -418,16 +472,25 @@ class PaginaInicio(Pagina):
         """«Descubre para ti»: canciones nuevas elegidas por lo que escuchas."""
         from ... import recomendador as rc
         self.caja_descubre, self.v_descubre = self._caja()
-        guardado = self.ctx.coleccion.estado(rc.CLAVE_DESCUBRE, None) or {}
-        from ... import mixes as mx
-        if guardado.get("dia") == mx.clave_dia(datetime.now()) and guardado.get("mix"):
-            self._pintar_descubre(guardado["mix"])
-            return
+        # lo último armado sale al momento; si cambió tu gusto (o el día) se rehace por detrás
+        guardado = rc.descubre_guardado(self.ctx.coleccion)
+        if guardado:
+            self._pintar_descubre(guardado)
+        self._pedir_descubre()
+
+    def _pedir_descubre(self):
         if time.time() - _INTENTO_DESCUBRE.get("t", 0) < 600:
-            return
-        _INTENTO_DESCUBRE["t"] = time.time()
-        en_segundo_plano(_con_copia, self.ctx.coleccion, rc.descubrir, ok=self._pintar_descubre,
+            return                   # hace un momento no se pudo (sin red): no se insiste en cada vuelta
+        en_segundo_plano(_con_copia, self.ctx.coleccion, _descubre_si_toca, ok=self._descubre_rehecho,
                          error=lambda _e: None, dueno=self)
+
+    def _descubre_rehecho(self, mix):
+        if mix is None:
+            return                   # no hacía falta
+        if [p.get("video_id") for p in mix.get("pistas") or []] == getattr(self, "_descubre_pintado", None):
+            _INTENTO_DESCUBRE["t"] = time.time()     # no cambió (sin red): se espera un rato
+            return
+        self._pintar_descubre(mix)
 
     def _gustos_inicio(self):
         """«Porque te gustan tus artistas»: sugerencias de los artistas favoritos elegidos."""
@@ -480,6 +543,7 @@ class PaginaInicio(Pagina):
     def _pintar_descubre(self, mix):
         if not mix:
             return
+        self._descubre_pintado = [p.get("video_id") for p in mix.get("pistas") or []]
         try:
             self._carrusel_de_mixes(self.v_descubre, "Hecho para ti",
                                     "canciones que aún no has oído · se renueva cada día", [mix])
@@ -537,13 +601,14 @@ class PaginaInicio(Pagina):
         v.parentWidget().show()
 
     def _mixes_listos(self, nuevos):
-        from ... import mixes as mx
+        """Los mixes rehechos (del_dia ya los guardó); si llegaron con radio, no hace falta esperar."""
         if not nuevos:
             return
-        mx.guardar(self.ctx.coleccion, nuevos)
-        guardados, _c = mx.guardados_de_hoy(self.ctx.coleccion)
+        if all(m.get("con_radio") for m in nuevos):
+            _INTENTO_MIXES.pop("t", None)
         try:
-            self._pintar_mixes(guardados or nuevos)
+            if self._firma_mixes(nuevos) != getattr(self, "_mixes_pintados", None):
+                self._pintar_mixes(nuevos)
         except RuntimeError:
             pass
 
@@ -551,9 +616,12 @@ class PaginaInicio(Pagina):
         from ..componentes import _borrar_layout
         _borrar_layout(self.v_mixes)
         self._mixes_vistos = True
-        para_ti = canciones_para_ti(lista)
-        self._hay_para_ti = len(para_ti) >= 8
-        self._pintar_para_ti(para_ti if self._hay_para_ti else (self._del_catalogo or para_ti))
+        self._mixes_pintados = self._firma_mixes(lista)
+        if not getattr(self, "_para_ti_propio", None):
+            # aún no llegó el de tu gusto: sale de los mixes (o de la selección del catálogo)
+            para_ti = canciones_para_ti(lista)
+            self._hay_para_ti = len(para_ti) >= 8
+            self._pintar_para_ti(para_ti if self._hay_para_ti else (self._del_catalogo or para_ti))
         if not lista:
             self.caja_mixes.hide()
             return
@@ -804,7 +872,7 @@ class PaginaMix(Pagina):
         # «Descubre», «Similares», la máquina del tiempo o una mezcla traen ya sus canciones
         self.el = destino.get("el")
         if self.el is None:
-            guardados, _c = mx.guardados_de_hoy(ctx.coleccion)
+            guardados = mx.guardados(ctx.coleccion)      # los últimos armados (se rehacen con tu gusto)
             if not guardados:
                 guardados = mx.construir(mx.historial_para_mixes(ctx.coleccion), radio=None)
             self.el = next((m for m in guardados or [] if m.get("id") == destino.get("id")), None)

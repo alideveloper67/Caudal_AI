@@ -64,12 +64,12 @@ class _MascotaSpriteState extends State<MascotaSprite> with SingleTickerProvider
     final m = widget.mascota;
     final w = m.ancho * widget.escala;
     final h = m.alto * widget.escala;
-    final hoja = Image.asset(
-      m.imagen,
+    final hoja = Image(
+      image: m.proveedor,
       width: w * m.cuadros,
       height: h,
       fit: BoxFit.fill,
-      filterQuality: FilterQuality.none,
+      filterQuality: filtroMascota(m.densidad),
       excludeFromSemantics: true,
       gaplessPlayback: true,
       errorBuilder: (_, _, _) => SizedBox(width: w * m.cuadros, height: h),

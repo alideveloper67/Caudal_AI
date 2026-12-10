@@ -277,9 +277,12 @@ class _Fondo extends StatelessWidget {
 
 /// «A continuación» (con de dónde sale lo que suena) o «Letra», y lo de la cola a mano. Se recuerda.
 class PestanasReproductor extends StatelessWidget {
-  const PestanasReproductor({super.key, required this.letra, required this.alCambiar, this.detalle = ''});
+  const PestanasReproductor({super.key, required this.letra, required this.alCambiar, this.detalle = '', this.alKaraoke});
   final bool letra;
   final ValueChanged<bool> alCambiar;
+
+  /// Con la letra a la vista: abre la letra a pantalla completa (modo karaoke). Null = sin botón.
+  final VoidCallback? alKaraoke;
 
   /// El mix, la lista o el álbum que suena.
   final String detalle;
@@ -329,6 +332,12 @@ class PestanasReproductor extends StatelessWidget {
             una('Letra', true, ''),
           ]),
         ),
+        if (letra && alKaraoke != null)
+          IconButton(
+            tooltip: 'Modo karaoke',
+            icon: const Icon(Icons.mic_external_on_rounded, size: 25),
+            onPressed: alKaraoke,
+          ),
         if (!letra) ...[
           IconButton(
             tooltip: 'Guardar como lista',

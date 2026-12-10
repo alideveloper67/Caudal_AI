@@ -11,6 +11,7 @@ import '../nucleo/ahorro.dart';
 import '../nucleo/bloqueo_youtube.dart';
 import '../nucleo/cache_previa.dart';
 import '../nucleo/catalogo.dart';
+import '../nucleo/elegir_letra.dart';
 import '../nucleo/musica_libre.dart';
 import '../nucleo/coleccion.dart';
 import '../nucleo/eq_avanzado.dart';
@@ -1881,19 +1882,10 @@ class Reproductor extends ChangeNotifier {
   /// Cuándo se reintentó cada video tras un frenazo de YouTube (uno cada 3 min, no en bucle).
   final Map<String, DateTime> _reintentoBloqueo = {};
 
-  Future<String?> _buscarAlterno(Json pista, String malo) async {
-    try {
-      final texto = '${pista['titulo'] ?? ''} ${pista['artista'] ?? ''}'.trim();
-      if (texto.isEmpty) return null;
-      final r = await Catalogo.buscar(texto, filtro: 'canciones', limite: 8)
-          .timeout(const Duration(seconds: 12));
-      for (final x in r) {
-        final id = '${x['video_id'] ?? ''}';
-        if (x['tipo'] == 'pista' && id.isNotEmpty && id != malo) return id;
-      }
-    } catch (_) {}
-    return null;
-  }
+  /// Otra subida de LA MISMA canción (elegir_letra.dart: mismo título, artista, versión y duración).
+  /// Antes valía el primer resultado: sonaba otra canción con la portada y el título de la elegida.
+  Future<String?> _buscarAlterno(Json pista, String malo) => ElegirLetra.buscarOtraSubida(pista, malo,
+      (texto, filtro) => Catalogo.buscar(texto, filtro: filtro, limite: 8).timeout(const Duration(seconds: 12)));
 
   Future<void> _arrancar(int gen, Fuente f, Duration inicio, bool pausado) async {
     fuente = f;

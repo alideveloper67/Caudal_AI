@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'nube.dart';
@@ -127,8 +128,12 @@ class Cuentas {
   static Future<void> recordar(Cuenta c) async {
     if (c.sesion == null) return;
     final p = await SharedPreferences.getInstance();
+    final s = c.sesion!;
     await p.setString(_claveSesion, jsonEncode({
-      'id': c.id, 'usuario': c.usuario, 'nombre': c.nombre, 'refresh': c.sesion!.refresh,
+      'id': c.id, 'usuario': c.usuario, 'nombre': c.nombre, 'refresh': s.refresh,
+      // el token de acceso vigente: al reabrir Caudal no hace falta renovar (ver [recordada])
+      if (s.acceso.isNotEmpty) 'acceso': s.acceso,
+      if (s.acceso.isNotEmpty) 'expira': s.expira.millisecondsSinceEpoch,
       if (c.google) 'google': true,
     }));
   }
@@ -159,9 +164,28 @@ class Cuentas {
 
   static Cuenta _sinConexion(Map<String, dynamic> g) {
     // sin internet se entra igual: la sesión se renueva sola cuando vuelva la red
-    final s = Sesion('${g['id']}', '', '${g['refresh']}', DateTime(2000));
+    final s = sesionVigente(g) ?? Sesion('${g['id']}', '', '${g['refresh']}', DateTime(2000));
     return Cuenta(id: '${g['id']}', usuario: '${g['usuario']}', nombre: '${g['nombre']}',
         sesion: s, sinConexion: true, google: g['google'] == true);
+  }
+
+  /// La sesión guardada si su token de acceso aún vale un buen rato (5 min o más); si no, null.
+  ///
+  /// Cada renovación cambia el token de renovación, y si la respuesta se pierde (Android cierra Caudal,
+  /// la red se corta) el guardado se queda atrás. Una vez lo perdona Supabase; dos seguidas borra la
+  /// sesión. Antes Caudal renovaba en CADA apertura (y Android la abre y la cierra muchas veces al día):
+  /// ahora solo cuando el token de acceso de verdad está por vencer.
+  @visibleForTesting
+  static Sesion? sesionVigente(Map<String, dynamic> g, {DateTime? ahora}) {
+    final acceso = g['acceso'];
+    final ms = g['expira'];
+    final refresh = '${g['refresh'] ?? ''}';
+    if (acceso is! String || acceso.isEmpty || ms is! num || refresh.isEmpty) return null;
+    final expira = DateTime.fromMillisecondsSinceEpoch(ms.toInt());
+    final resta = expira.difference(ahora ?? DateTime.now());
+    // menos de 5 min: mejor renovar ya. Más de 2 h: el reloj del teléfono cambió (un token dura 1 h)
+    if (resta < const Duration(minutes: 5) || resta > const Duration(hours: 2)) return null;
+    return Sesion('${g['id']}', acceso, refresh, expira);
   }
 
   /// La cuenta guardada sin preguntar a la nube (para cuando el arranque se alarga).
@@ -177,6 +201,12 @@ class Cuentas {
       Future<bool> Function()? sinRed, Future<Sesion> Function(String refresh)? renovar}) async {
     final g = await _guardada();
     if (g == null) return null;
+    // el token de acceso guardado aún vale: se entra sin tocar la red ni gastar una renovación
+    final vigente = sesionVigente(g);
+    if (vigente != null) {
+      return Cuenta(id: '${g['id']}', usuario: '${g['usuario']}', nombre: '${g['nombre']}',
+          sesion: vigente, google: g['google'] == true);
+    }
     try {
       if (await (sinRed ?? Red.comprobarSinRed)()) return _sinConexion(g);
     } catch (_) {}

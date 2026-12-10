@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -18,6 +17,7 @@ import '../comunes.dart';
 import '../plataforma.dart';
 import '../servicios.dart';
 import '../tema.dart';
+import '../imagen_red.dart';
 
 // ======================================================================
 // Tu resumen: historias a pantalla completa (semana, mes o año)
@@ -127,7 +127,7 @@ class _ResumenPaginaState extends State<ResumenPagina> with TickerProviderStateM
       if (r.cancionDelMes != null) '${r.cancionDelMes!.pista['miniatura'] ?? ''}',
     }.where((u) => u.startsWith('http'));
     for (final u in urls) {
-      precacheImage(CachedNetworkImageProvider(u), context).catchError((_) {});
+      precacheImage(imagenDeRed(u), context).catchError((_) {});
     }
   }
 
@@ -1632,9 +1632,12 @@ class TarjetaMix extends StatelessWidget {
 /// La fila "Tus mixes diarios" lista para poner en Inicio. Se oculta sola si
 /// aun no hay historial. [alAbrir] igual que en [TarjetaMix].
 class SeccionMixes extends StatefulWidget {
-  const SeccionMixes({super.key, this.titulo = 'Tus mixes diarios', this.alAbrir});
+  const SeccionMixes({super.key, this.titulo = 'Tus mixes diarios', this.alAbrir, this.refresco});
   final String titulo;
   final void Function(Json mix)? alAbrir;
+
+  /// Cada aviso mira si los mixes tienen que rehacerse (cambió tu gusto); si no, no hace nada.
+  final Listenable? refresco;
 
   @override
   State<SeccionMixes> createState() => _SeccionMixesState();
@@ -1642,19 +1645,55 @@ class SeccionMixes extends StatefulWidget {
 
 class _SeccionMixesState extends State<SeccionMixes> {
   List<Json>? _mixes;
+  bool _pidiendo = false;
 
   @override
   void initState() {
     super.initState();
+    widget.refresco?.addListener(_pedir);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      // los últimos guardados salen al instante; si toca rehacerlos llegan por detrás
       try {
-        final m = await Mixes.delDia(Caudal.leer(context).coleccion);
-        if (mounted) setState(() => _mixes = m);
-      } catch (_) {
-        if (mounted) setState(() => _mixes = const []);
-      }
+        final g = await Mixes.guardados(Caudal.leer(context).coleccion);
+        if (mounted && _mixes == null && g.isNotEmpty) setState(() => _mixes = g);
+      } catch (_) {}
+      await _pedir();
     });
+  }
+
+  @override
+  void didUpdateWidget(SeccionMixes viejo) {
+    super.didUpdateWidget(viejo);
+    if (!identical(viejo.refresco, widget.refresco)) {
+      viejo.refresco?.removeListener(_pedir);
+      widget.refresco?.addListener(_pedir);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.refresco?.removeListener(_pedir);
+    super.dispose();
+  }
+
+  static String _firma(List<Json>? l) => [
+        for (final m in l ?? const <Json>[])
+          '${m['id']}|${m['titulo']}|${m['total']}|${(m['pistas'] as List?)?.take(3).map((p) => p is Map ? p['video_id'] : '').join(',')}'
+      ].join(';');
+
+  Future<void> _pedir() async {
+    if (!mounted || _pidiendo) return;
+    _pidiendo = true;
+    try {
+      final m = await Mixes.delDia(Caudal.leer(context).coleccion);
+      // ante un fallo o nada nuevo se queda lo que se veía
+      if (mounted && (_mixes == null || (m.isNotEmpty && _firma(m) != _firma(_mixes)))) setState(() => _mixes = m);
+    } catch (_) {
+      if (mounted && _mixes == null) setState(() => _mixes = const []);
+    } finally {
+      _pidiendo = false;
+    }
   }
 
   @override

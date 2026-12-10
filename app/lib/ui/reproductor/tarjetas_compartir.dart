@@ -1,5 +1,6 @@
 // Las imágenes para compartir la canción que suena: varios diseños (Historia, Vinilo,
-// Letra, Polaroid, Cristal y Recibo) pintados con los colores de la carátula.
+// Letra, Polaroid, Cristal, Recibo, Aurora, Póster, Minimal y Noche) pintados con los
+// colores de la carátula.
 //
 // Cada diseño llena el espacio que le dan y todo escala con el ancho (k = ancho / 360),
 // así la vista previa de la hoja y la imagen final (1080 px de ancho) son la misma
@@ -25,6 +26,10 @@ enum DisenoCompartir {
   polaroid('Polaroid', Icons.photo_outlined),
   cristal('Cristal', Icons.blur_on_rounded),
   recibo('Recibo', Icons.receipt_long_rounded),
+  aurora('Aurora', Icons.gradient_rounded),
+  poster('Póster', Icons.image_outlined),
+  minimal('Minimal', Icons.crop_din_rounded),
+  noche('Noche', Icons.nights_stay_outlined),
   // exclusivos de donadores y fundadores
   holograma('Holograma', Icons.auto_awesome_motion_rounded, exclusivo: true),
   oro('Oro', Icons.workspace_premium_rounded, exclusivo: true),
@@ -193,6 +198,10 @@ class TarjetaCancion extends StatelessWidget {
         DisenoCompartir.polaroid => _Polaroid(t),
         DisenoCompartir.cristal => _Cristal(t),
         DisenoCompartir.recibo => _Recibo(t),
+        DisenoCompartir.aurora => _Aurora(t),
+        DisenoCompartir.poster => _Poster(t),
+        DisenoCompartir.minimal => _Minimal(t),
+        DisenoCompartir.noche => _Noche(t),
         DisenoCompartir.holograma => _Holograma(t),
         DisenoCompartir.oro => _Oro(t),
         DisenoCompartir.galaxia => _Galaxia(t),
@@ -313,6 +322,101 @@ class _FondoDifuminado extends StatelessWidget {
   }
 }
 
+/// Un degradado de malla (mesh) con los colores de la carátula: cuatro manchas grandes y
+/// suaves sobre un fondo hondo, un velo de la carátula difuminada y un grano finísimo.
+/// [luz] (0 a 1) sube o baja el brillo de las manchas; [velo] es cuánto se ve la carátula.
+class _FondoMalla extends StatelessWidget {
+  const _FondoMalla(this.t, {this.luz = 1, this.velo = 0.28, this.oscurecerAbajo = 0.38});
+  final _Trazo t;
+  final double luz, velo, oscurecerAbajo;
+
+  /// Un color de la carátula, avivado para que la malla no quede gris.
+  static Color _vivo(Color c, {double valor = 0.78}) {
+    final h = HSVColor.fromColor(c);
+    if (h.saturation < 0.12) return Color.lerp(c, Colors.white, 0.25)!;
+    return h.withSaturation(h.saturation.clamp(0.35, 0.85)).withValue(math.max(h.value, valor)).toColor();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = t.p;
+    final lado = math.max(t.ancho, t.alto);
+    final base = Color.lerp(p.fondo, Colors.black, 0.55)!;
+    Widget mancha(Color c, Alignment a, double tam, double alfa) => Align(
+          alignment: a,
+          child: SizedBox(
+            width: lado * tam,
+            height: lado * tam,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [c.withValues(alpha: alfa * luz), c.withValues(alpha: alfa * luz * 0.45), c.withValues(alpha: 0)],
+                  stops: const [0, 0.45, 1],
+                ),
+              ),
+            ),
+          ),
+        );
+    return Stack(fit: StackFit.expand, children: [
+      ColoredBox(color: base),
+      if (velo > 0) Opacity(opacity: velo, child: _FondoDifuminado(t, sigma: 50, escala: 1.8)),
+      // las manchas se salen del borde: así la malla no tiene centros duros
+      OverflowBox(
+        maxWidth: t.ancho * 1.6,
+        maxHeight: t.alto * 1.6,
+        child: Stack(fit: StackFit.expand, children: [
+          mancha(_vivo(p.fondo, valor: 0.72), const Alignment(-0.85, -0.75), 1.0, 0.95),
+          mancha(_vivo(t.acento, valor: 0.85), const Alignment(0.85, -0.4), 0.85, 0.8),
+          mancha(_vivo(p.contraste, valor: 0.7), const Alignment(-0.75, 0.55), 0.95, 0.9),
+          mancha(_vivo(t.acento2, valor: 0.8), const Alignment(0.8, 0.9), 0.8, 0.75),
+        ]),
+      ),
+      CustomPaint(painter: _PintorGrano(t.k)),
+      if (oscurecerAbajo > 0)
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.black.withValues(alpha: 0), Colors.black.withValues(alpha: oscurecerAbajo)],
+              stops: const [0.4, 1],
+            ),
+          ),
+        ),
+    ]);
+  }
+}
+
+/// Una carátula grande con sombra honda (y un halo suave del color vivo).
+class _CaratulaSombra extends StatelessWidget {
+  const _CaratulaSombra(this.t, {required this.lado, this.radio, this.halo = true, this.sombra = 0.5});
+  final _Trazo t;
+  final double lado;
+  final double? radio;
+  final bool halo;
+  final double sombra;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = t.k;
+    final r = radio ?? lado * 0.06;
+    return Container(
+      width: lado,
+      height: lado,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(r),
+        boxShadow: [
+          if (halo) BoxShadow(color: t.acento.withValues(alpha: 0.28), blurRadius: 60 * k, spreadRadius: 4 * k),
+          BoxShadow(color: Colors.black.withValues(alpha: sombra), blurRadius: 38 * k, offset: Offset(0, 22 * k)),
+          BoxShadow(color: Colors.black.withValues(alpha: sombra * 0.5), blurRadius: 8 * k, offset: Offset(0, 3 * k)),
+        ],
+      ),
+      child: _caratula(t.d.caratula, lado, r),
+    );
+  }
+}
+
 /// La firma discreta de Caudal: el logo y el nombre.
 class _Marca extends StatelessWidget {
   const _Marca(this.k, {this.color = Colors.white});
@@ -400,10 +504,14 @@ MascotaPixel? _mascota(_Trazo t, double alto) {
 
 /// La barra de progreso con la mascota caminando encima (como en el reproductor) y los tiempos.
 class _BarraProgreso extends StatelessWidget {
-  const _BarraProgreso(this.t, {required this.color, required this.pista, this.tiempos = true, this.texto, this.grosor = 4});
+  const _BarraProgreso(this.t,
+      {required this.color, required this.pista, this.tiempos = true, this.texto, this.grosor = 4, this.perilla = Colors.white});
   final _Trazo t;
   final Color color, pista;
   final Color? texto;
+
+  /// El color del punto que marca dónde va (blanco, salvo en los diseños claros).
+  final Color perilla;
   final bool tiempos;
   final double grosor;
 
@@ -449,7 +557,7 @@ class _BarraProgreso extends StatelessWidget {
               height: 13 * k,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: perilla,
                   shape: BoxShape.circle,
                   boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 4 * k)],
                 ),
@@ -711,22 +819,9 @@ class _Historia extends StatelessWidget {
   final _Trazo t;
 
   Widget _fondo() {
-    final p = t.p;
     return Stack(fit: StackFit.expand, children: [
-      DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color.lerp(p.fondo, Colors.black, 0.08)!,
-              Color.lerp(p.fondo, p.contraste, 0.5)!,
-              Color.lerp(p.contraste, Colors.black, 0.55)!,
-            ],
-          ),
-        ),
-      ),
-      Opacity(opacity: 0.42, child: _FondoDifuminado(t, sigma: 46)),
+      // la malla de colores de la carátula, con la carátula difuminada debajo
+      _FondoMalla(t, luz: 0.85, velo: 0.45, oscurecerAbajo: 0),
       // el resplandor del color vivo detrás de la carátula
       Align(
         alignment: Alignment(0, t.cuadrado ? -0.6 : -0.42),
@@ -1417,9 +1512,9 @@ class _Cristal extends StatelessWidget {
   Widget build(BuildContext context) {
     final k = t.k;
     final fondo = Stack(fit: StackFit.expand, children: [
-      ColoredBox(color: Color.lerp(t.p.fondo, Colors.black, 0.5)!),
-      _FondoDifuminado(t, sigma: 22, escala: 1.7),
-      ColoredBox(color: Colors.black.withValues(alpha: 0.18)),
+      // la carátula difuminada con la malla de sus colores: el vidrio tiene color detrás
+      _FondoMalla(t, luz: 0.9, velo: 0.85, oscurecerAbajo: 0),
+      ColoredBox(color: Colors.black.withValues(alpha: 0.12)),
       DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -1740,6 +1835,437 @@ class _PintorBarras extends CustomPainter {
   bool shouldRepaint(_PintorBarras o) => o.semilla != semilla || o.color != color;
 }
 
+// ---------------------------------------------------------------- piezas de los diseños nuevos
+
+/// Una pastillita con texto en versalitas («ESCUCHANDO»).
+class _Pastilla extends StatelessWidget {
+  const _Pastilla(this.texto, this.k);
+  final String texto;
+  final double k;
+  static const color = Colors.white;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: EdgeInsets.symmetric(horizontal: 9 * k, vertical: 4 * k),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(20 * k),
+          border: Border.all(color: color.withValues(alpha: 0.22), width: 0.8 * k),
+        ),
+        child: Text(texto,
+            maxLines: 1,
+            style: TextStyle(fontSize: 9 * k, letterSpacing: 2 * k, fontWeight: FontWeight.w700, color: color, height: 1.1)),
+      );
+}
+
+/// El verso que suena con una rayita de color a la izquierda.
+Widget _versoConRaya(_Trazo t, {required Color color, required Color raya, int lineas = 2, double tam = 15}) => Container(
+      padding: EdgeInsets.only(left: 12 * t.k),
+      decoration: BoxDecoration(border: Border(left: BorderSide(color: raya, width: 2.5 * t.k))),
+      child: Text(t.d.verso!.trim(),
+          maxLines: lineas,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: tam * t.k, fontStyle: FontStyle.italic, fontWeight: FontWeight.w500, color: color, height: 1.32)),
+    );
+
+/// La carátula cuadrada más grande que quepa en lo que sobra (para las historias).
+Widget _caratulaQueQuepa(Widget Function(double lado) hacer, {double fraccion = 1}) => Center(
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: LayoutBuilder(builder: (_, c) => Center(child: hacer(c.maxWidth * fraccion))),
+      ),
+    );
+
+// ---------------------------------------------------------------- Aurora
+
+/// Degradado de malla con los colores de la carátula, la carátula grande con sombra honda y
+/// la tipografía grande y limpia.
+class _Aurora extends StatelessWidget {
+  const _Aurora(this.t);
+  final _Trazo t;
+
+  Widget _titulos({required bool centrado, double tam = 1, int lineas = 2}) {
+    final k = t.k * tam;
+    final alinear = centrado ? TextAlign.center : TextAlign.left;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: centrado ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      children: [
+        Text(t.d.titulo,
+            maxLines: lineas,
+            overflow: TextOverflow.ellipsis,
+            textAlign: alinear,
+            style: TextStyle(fontSize: 30 * k, fontWeight: FontWeight.w800, letterSpacing: -0.8 * k, height: 1.08)),
+        SizedBox(height: 7 * k),
+        Text(t.d.artista,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: alinear,
+            style: TextStyle(fontSize: 16 * k, fontWeight: FontWeight.w500, color: Colors.white.withValues(alpha: 0.8))),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = t.k;
+    final cabecera = Row(children: [
+      _Marca(k, color: Colors.white.withValues(alpha: 0.92)),
+      const Spacer(),
+      _Pastilla('ESCUCHANDO', k),
+    ]);
+    if (t.cuadrado) {
+      return Stack(fit: StackFit.expand, children: [
+        _FondoMalla(t, velo: 0.2, oscurecerAbajo: 0.3),
+        Padding(
+          padding: EdgeInsets.fromLTRB(24 * k, 22 * k, 24 * k, 16 * k),
+          child: Column(children: [
+            cabecera,
+            const Spacer(),
+            Row(children: [
+              _CaratulaSombra(t, lado: 132 * k),
+              SizedBox(width: 18 * k),
+              Expanded(child: _titulos(centrado: false, tam: 0.82)),
+            ]),
+            const Spacer(),
+            if (t.letra) ...[
+              _versoConRaya(t, color: Colors.white.withValues(alpha: 0.9), raya: Colors.white.withValues(alpha: 0.7), lineas: 1, tam: 14),
+              SizedBox(height: 8 * k),
+            ],
+            _BarraProgreso(t, color: Colors.white, pista: Colors.white.withValues(alpha: 0.25)),
+          ]),
+        ),
+      ]);
+    }
+    return Stack(fit: StackFit.expand, children: [
+      _FondoMalla(t, velo: 0.2),
+      Padding(
+        padding: EdgeInsets.fromLTRB(28 * k, 28 * k, 28 * k, 24 * k),
+        child: Column(children: [
+          cabecera,
+          SizedBox(height: 24 * k),
+          Expanded(child: _caratulaQueQuepa((lado) => _CaratulaSombra(t, lado: lado), fraccion: 0.94)),
+          SizedBox(height: 28 * k),
+          _titulos(centrado: true),
+          if (t.letra) ...[
+            SizedBox(height: 16 * k),
+            Text('“${t.d.verso!.trim()}”',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 15 * k, fontStyle: FontStyle.italic, fontWeight: FontWeight.w500, color: Colors.white.withValues(alpha: 0.9), height: 1.32)),
+          ],
+          SizedBox(height: t.mascota ? 8 * k : 22 * k),
+          _BarraProgreso(t, color: Colors.white, pista: Colors.white.withValues(alpha: 0.25)),
+        ]),
+      ),
+    ]);
+  }
+}
+
+// ---------------------------------------------------------------- Póster
+
+/// La carátula a sangre, como un póster: arriba (o de fondo en cuadrado), fundida con su color,
+/// y el título enorme abajo.
+class _Poster extends StatelessWidget {
+  const _Poster(this.t);
+  final _Trazo t;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = t.k;
+    final p = t.p;
+    final tono = Color.lerp(p.fondo, Colors.black, 0.5)!;
+    final cal = (t.d.calidad ?? '').trim();
+    final altoCaratula = t.cuadrado ? math.max(t.ancho, t.alto) : math.min(t.ancho, t.alto * 0.62);
+    final ladoCaratula = math.max(t.ancho, altoCaratula);
+    final contenido = Column(
+      mainAxisAlignment: MainAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(t.d.artista.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5 * k, letterSpacing: 3 * k, fontWeight: FontWeight.w700, color: t.acento)),
+        SizedBox(height: 8 * k),
+        Text(t.d.titulo,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: (t.cuadrado ? 30 : 38) * k, fontWeight: FontWeight.w900, letterSpacing: -1.2 * k, height: 1.02)),
+        if (t.letra) ...[
+          SizedBox(height: (t.cuadrado ? 10 : 16) * k),
+          _versoConRaya(t, color: Colors.white.withValues(alpha: 0.88), raya: t.acento, lineas: t.cuadrado ? 1 : 2),
+        ],
+        SizedBox(height: t.mascota ? 6 * k : (t.cuadrado ? 14 : 20) * k),
+        _BarraProgreso(t, color: Colors.white, pista: Colors.white.withValues(alpha: 0.22), tiempos: !t.cuadrado),
+        SizedBox(height: 12 * k),
+        Row(children: [
+          _Marca(k, color: Colors.white.withValues(alpha: 0.85)),
+          const Spacer(),
+          if (cal.isNotEmpty) _Insignia(cal, Colors.white.withValues(alpha: 0.75), k),
+        ]),
+      ],
+    );
+    return Stack(fit: StackFit.expand, children: [
+      ColoredBox(color: tono),
+      Positioned(
+        left: 0,
+        right: 0,
+        top: 0,
+        height: altoCaratula,
+        child: ClipRect(
+          child: OverflowBox(
+            maxWidth: ladoCaratula,
+            maxHeight: ladoCaratula,
+            alignment: Alignment.topCenter,
+            child: _caratula(t.d.caratula, ladoCaratula, 0),
+          ),
+        ),
+      ),
+      // la carátula se funde con su color hacia abajo
+      Positioned(
+        left: 0,
+        right: 0,
+        top: altoCaratula * (t.cuadrado ? 0.2 : 0.34),
+        height: altoCaratula * (t.cuadrado ? 0.8 : 0.66) + 1,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [tono.withValues(alpha: 0), tono.withValues(alpha: t.cuadrado ? 0.82 : 0.6), tono],
+              stops: const [0, 0.55, 0.92],
+            ),
+          ),
+        ),
+      ),
+      // un brillo del color vivo abajo, muy suave
+      Align(
+        alignment: const Alignment(-1, 1.1),
+        child: Container(
+          width: t.ancho * 1.2,
+          height: t.ancho * 1.2,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: RadialGradient(colors: [t.acento.withValues(alpha: 0.2), t.acento.withValues(alpha: 0)]),
+          ),
+        ),
+      ),
+      CustomPaint(painter: _PintorGrano(k)),
+      Padding(
+        padding: EdgeInsets.fromLTRB(26 * k, 20 * k, 26 * k, (t.cuadrado ? 18 : 26) * k),
+        child: contenido,
+      ),
+    ]);
+  }
+}
+
+// ---------------------------------------------------------------- Minimal
+
+/// Claro y sobrio: papel casi blanco con un toque del color de la carátula, la carátula con
+/// sombra suave y tinta oscura.
+class _Minimal extends StatelessWidget {
+  const _Minimal(this.t);
+  final _Trazo t;
+
+  static const _tinta = Color(0xFF17161B);
+
+  @override
+  Widget build(BuildContext context) {
+    final k = t.k;
+    final papel = Color.lerp(const Color(0xFFF7F5F0), t.acento, 0.06)!;
+    final punto = Color.lerp(t.acento, Colors.black, 0.25)!;
+    final etiqueta = Text('ESCUCHANDO',
+        style: TextStyle(fontSize: 9.5 * k, letterSpacing: 3 * k, fontWeight: FontWeight.w600, color: _tinta.withValues(alpha: 0.5)));
+    final titulo = Text(t.d.titulo,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: (t.cuadrado ? 22 : 26) * k, fontWeight: FontWeight.w700, letterSpacing: -0.5 * k, height: 1.12, color: _tinta));
+    final artista = Text(t.d.artista,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: (t.cuadrado ? 14 : 15) * k, fontWeight: FontWeight.w500, color: _tinta.withValues(alpha: 0.58)));
+    Widget verso(int lineas) => Text('“${t.d.verso!.trim()}”',
+        maxLines: lineas,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 14.5 * k, fontStyle: FontStyle.italic, color: _tinta.withValues(alpha: 0.72), height: 1.35));
+    final barra = _BarraProgreso(t,
+        color: _tinta, pista: _tinta.withValues(alpha: 0.12), texto: _tinta.withValues(alpha: 0.5), grosor: 2.5, perilla: _tinta);
+    Widget caratula(double lado) => _CaratulaSombra(t, lado: lado, radio: 4 * k, halo: false, sombra: 0.22);
+    final fondo = Stack(fit: StackFit.expand, children: [
+      ColoredBox(color: papel),
+      CustomPaint(painter: _PintorGrano(k)),
+    ]);
+    if (t.cuadrado) {
+      return Stack(fit: StackFit.expand, children: [
+        fondo,
+        Padding(
+          padding: EdgeInsets.fromLTRB(28 * k, 24 * k, 28 * k, 18 * k),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [etiqueta, const Spacer(), _Marca(k, color: _tinta.withValues(alpha: 0.75))]),
+            const Spacer(),
+            Row(children: [
+              caratula(128 * k),
+              SizedBox(width: 20 * k),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  titulo,
+                  SizedBox(height: 6 * k),
+                  artista,
+                ]),
+              ),
+            ]),
+            const Spacer(),
+            if (t.letra) ...[verso(1), SizedBox(height: 8 * k)],
+            barra,
+          ]),
+        ),
+      ]);
+    }
+    return Stack(fit: StackFit.expand, children: [
+      fondo,
+      Padding(
+        padding: EdgeInsets.fromLTRB(32 * k, 30 * k, 32 * k, 26 * k),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            etiqueta,
+            const Spacer(),
+            Container(width: 7 * k, height: 7 * k, decoration: BoxDecoration(color: punto, shape: BoxShape.circle)),
+          ]),
+          SizedBox(height: 26 * k),
+          Expanded(child: _caratulaQueQuepa(caratula)),
+          SizedBox(height: 30 * k),
+          titulo,
+          SizedBox(height: 6 * k),
+          artista,
+          if (t.letra) ...[SizedBox(height: 18 * k), verso(2)],
+          SizedBox(height: t.mascota ? 8 * k : 22 * k),
+          barra,
+          SizedBox(height: 14 * k),
+          _Marca(k, color: _tinta.withValues(alpha: 0.75)),
+        ]),
+      ),
+    ]);
+  }
+}
+
+// ---------------------------------------------------------------- Noche
+
+/// Oscuro y elegante: casi negro, una luz tenue del color de la carátula, tipografía fina y
+/// espaciada, líneas finas.
+class _Noche extends StatelessWidget {
+  const _Noche(this.t);
+  final _Trazo t;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = t.k;
+    final lado = math.max(t.ancho, t.alto);
+    Widget luz(Color c, Alignment a, double tam, double alfa) => Align(
+          alignment: a,
+          child: Container(
+            width: lado * tam,
+            height: lado * tam,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(colors: [c.withValues(alpha: alfa), c.withValues(alpha: 0)]),
+            ),
+          ),
+        );
+    final fondo = Stack(fit: StackFit.expand, children: [
+      const ColoredBox(color: Color(0xFF0A0A0E)),
+      luz(t.acento, Alignment(0, t.cuadrado ? -0.9 : -0.55), 0.95, 0.16),
+      luz(t.p.contraste, const Alignment(0.2, 1.2), 0.8, 0.14),
+      CustomPaint(painter: _PintorGrano(k)),
+    ]);
+    final etiqueta = Text('ESCUCHANDO AHORA',
+        style: TextStyle(fontSize: 9 * k, letterSpacing: 4.5 * k, fontWeight: FontWeight.w600, color: t.acento.withValues(alpha: 0.9)));
+    Widget caratula(double l) => Container(
+          width: l,
+          height: l,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(3 * k),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12), width: 1 * k),
+            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.65), blurRadius: 50 * k, offset: Offset(0, 26 * k))],
+          ),
+          child: _caratula(t.d.caratula, l - 2 * k, 2.5 * k),
+        );
+    final barra = _BarraProgreso(t, color: t.acento, pista: Colors.white.withValues(alpha: 0.12), grosor: 2, texto: Colors.white.withValues(alpha: 0.5));
+    final artista = Text(t.d.artista.toUpperCase(),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        textAlign: t.cuadrado ? TextAlign.left : TextAlign.center,
+        style: TextStyle(fontSize: 10.5 * k, letterSpacing: 3.5 * k, fontWeight: FontWeight.w500, color: Colors.white.withValues(alpha: 0.6)));
+    if (t.cuadrado) {
+      return Stack(fit: StackFit.expand, children: [
+        fondo,
+        Padding(
+          padding: EdgeInsets.fromLTRB(26 * k, 24 * k, 26 * k, 16 * k),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [etiqueta, const Spacer(), _Marca(k, color: Colors.white.withValues(alpha: 0.7))]),
+            const Spacer(),
+            Row(children: [
+              caratula(124 * k),
+              SizedBox(width: 20 * k),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(t.d.titulo,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 22 * k, fontWeight: FontWeight.w300, letterSpacing: 0.1 * k, height: 1.15)),
+                  SizedBox(height: 8 * k),
+                  artista,
+                ]),
+              ),
+            ]),
+            const Spacer(),
+            if (t.letra) ...[
+              Text('“${t.d.verso!.trim()}”',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14 * k, fontStyle: FontStyle.italic, color: Colors.white.withValues(alpha: 0.78))),
+              SizedBox(height: 8 * k),
+            ],
+            barra,
+          ]),
+        ),
+      ]);
+    }
+    return Stack(fit: StackFit.expand, children: [
+      fondo,
+      Padding(
+        padding: EdgeInsets.fromLTRB(34 * k, 34 * k, 34 * k, 26 * k),
+        child: Column(children: [
+          etiqueta,
+          SizedBox(height: 10 * k),
+          Container(width: 28 * k, height: 1 * k, color: Colors.white.withValues(alpha: 0.28)),
+          SizedBox(height: 28 * k),
+          Expanded(child: _caratulaQueQuepa(caratula, fraccion: 0.9)),
+          SizedBox(height: 30 * k),
+          Text(t.d.titulo,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 28 * k, fontWeight: FontWeight.w300, letterSpacing: 0.2 * k, height: 1.15)),
+          SizedBox(height: 10 * k),
+          artista,
+          if (t.letra) ...[
+            SizedBox(height: 20 * k),
+            Text('“${t.d.verso!.trim()}”',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14.5 * k, fontStyle: FontStyle.italic, color: Colors.white.withValues(alpha: 0.78), height: 1.4)),
+          ],
+          SizedBox(height: t.mascota ? 10 * k : 26 * k),
+          barra,
+          SizedBox(height: 16 * k),
+          _Marca(k, color: Colors.white.withValues(alpha: 0.7)),
+        ]),
+      ),
+    ]);
+  }
+}
 
 // ================================================================ exclusivos de donadores
 

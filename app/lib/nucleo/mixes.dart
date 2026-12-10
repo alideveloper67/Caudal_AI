@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart' show compute, visibleForTesting;
 
 import 'catalogo.dart';
 import 'coleccion.dart';
+import 'frescura_gustos.dart';
+import 'recomendador.dart' show Gusto, Recomendador;
 
 /// Tus mixes diarios y tu resumen de escuchas.
 ///
@@ -236,31 +238,79 @@ class Mixes {
     0xFF22D3EE, 0xFFFF5C8A, 0xFFFFB443, 0xFF7C5CFF, 0xFF2BD576, 0xFFFF7A45,
   ];
 
-  /// Los mixes de hoy. Se arman una vez al dia y se guardan en la coleccion;
-  /// si hoy no hubo internet para la radio, se vuelve a intentar la proxima vez.
+  static List<Json> _mixesDe(Object? guardado) => [
+        if (guardado is Map && guardado['mixes'] is List)
+          for (final m in guardado['mixes'] as List)
+            if (m is Map) Map<String, dynamic>.from(m)
+      ];
+
+  /// Los ultimos mixes armados (de cualquier dia), sin red ni calculo: para
+  /// ensenarlos al instante mientras se rehacen. Vacio si no hay o algo falla.
+  static Future<List<Json>> guardados(Coleccion c) async {
+    try {
+      return _mixesDe(await c.estado(_claveCache));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Tus mixes. Se guardan en la coleccion con la huella de tu gusto con la
+  /// que se armaron y se rehacen cuando cambia (escuchas nuevas, un me gusta,
+  /// saltos: ver [FrescuraGustos.hayQueRehacer]) o el dia. Si no hubo internet
+  /// para la radio, se vuelve a intentar mas tarde. Mientras suena uno de
+  /// ellos no se tocan, y ante cualquier fallo quedan los de antes.
   static Future<List<Json>> delDia(Coleccion c,
       {BuscarRadio? radio, DateTime? ahora, int maximo = 6}) async {
     final hoy = ahora ?? DateTime.now();
     final dia = claveDia(hoy);
-    final guardado = await c.estado(_claveCache);
-    List<Json>? anteriores;
-    if (guardado is Map && guardado['dia'] == dia && guardado['mixes'] is List) {
-      anteriores = [
-        for (final m in guardado['mixes'] as List)
-          if (m is Map) Map<String, dynamic>.from(m)
-      ];
-      if (guardado['completo'] == true && anteriores.isNotEmpty) return anteriores;
+    Object? guardado;
+    try {
+      guardado = await c.estado(_claveCache);
+    } catch (_) {}
+    final previos = _mixesDe(guardado);
+    final deHoy = guardado is Map && guardado['dia'] == dia;
+    // lo que suena no cambia bajo los pies: se rehace al volver
+    if (previos.isNotEmpty && FrescuraGustos.sonando([for (final m in previos) '${m['id']}'])) return previos;
+    final huella = await HuellaGustos.leer(c);
+    var rehacer = FrescuraGustos.hayQueRehacerGuardado(guardado, huella, hoy, dia);
+    if (!rehacer && deHoy && guardado['completo'] != true) {
+      // armado sin radio: se reintenta, sin pedirla a cada rato
+      final cuando = guardado['cuando'];
+      rehacer = cuando is! num ||
+          hoy.difference(DateTime.fromMillisecondsSinceEpoch(cuando.toInt())) >= FrescuraGustos.pausa;
     }
-    final historial =
-        await Historial.leer(c, desde: hoy.subtract(const Duration(days: 90)), limite: 6000);
-    final mixes = await construir(historial, radio: radio ?? _radioCatalogo, ahora: hoy, maximo: maximo);
-    if (mixes.isEmpty) return anteriores ?? [];
+    if (!rehacer && previos.isNotEmpty) return previos;
+    final List<Json> mixes;
+    try {
+      // el gusto primero: lee 180 dias y la lectura de 90 de abajo sale de esa misma
+      Gusto? gusto;
+      var gustan = <Json>[];
+      try {
+        gusto = await Recomendador.gusto(c, conRasgos: false);
+        gustan = await c.meGustaRecientes(150);
+      } catch (_) {}
+      final historial =
+          await Historial.leer(c, desde: hoy.subtract(const Duration(days: 90)), limite: 6000);
+      mixes = await construir(historial, radio: radio ?? _radioCatalogo, ahora: hoy, maximo: maximo,
+          gusto: gusto, megusta: gustan, variante: huella.variante);
+    } catch (_) {
+      return previos;
+    }
+    if (mixes.isEmpty) return deHoy ? previos : [];
     final completo = mixes.every((m) => m['con_radio'] == true);
     // un armado sin radio no pisa uno de hoy que si la tenia
-    if (!completo && anteriores != null && anteriores.any((m) => m['con_radio'] == true)) {
-      return anteriores;
+    if (!completo && deHoy && previos.any((m) => m['con_radio'] == true)) {
+      return previos;
     }
-    await c.guardarEstado(_claveCache, {'dia': dia, 'completo': completo, 'mixes': mixes});
+    try {
+      await c.guardarEstado(_claveCache, {
+        'dia': dia,
+        'completo': completo,
+        'mixes': mixes,
+        'huella': huella.aJson(),
+        'cuando': hoy.millisecondsSinceEpoch,
+      });
+    } catch (_) {}
     return mixes;
   }
 
@@ -277,10 +327,16 @@ class Mixes {
 
   /// Arma los mixes a partir del historial. [radio] trae la radio de una
   /// cancion; si falla, el mix sale solo con tus canciones.
+  ///
+  /// Con [gusto]: lo que saltas (dos veces, hoy, o de un artista que siempre
+  /// saltas) no entra, y lo que sonó en tus últimas ~50 escuchas va al final
+  /// de cada radio. [megusta] (los más recientes primero) suma a sus artistas
+  /// y canciones. [variante] cambia el barajado cuando cambia tu gusto.
   static Future<List<Json>> construir(List<Escucha> historial,
-      {required BuscarRadio radio, DateTime? ahora, int maximo = 6, int largo = 50}) async {
+      {required BuscarRadio radio, DateTime? ahora, int maximo = 6, int largo = 50,
+      Gusto? gusto, List<Json> megusta = const [], int variante = 0}) async {
     final hoy = ahora ?? DateTime.now();
-    final grupos = agrupar(historial, ahora: hoy, maximo: maximo);
+    final grupos = agrupar(historial, ahora: hoy, maximo: maximo, gusto: gusto, megusta: megusta);
     if (grupos.isEmpty) return [];
     final dia = claveDia(hoy);
 
@@ -310,14 +366,28 @@ class Mixes {
         final r = radios[s];
         if (r == null) continue;
         conRadio = true;
-        deRadio.add([for (final p in r) if (!usadas.contains(_id(p))) p]);
+        deRadio.add(filtrarRadio([for (final p in r) if (!usadas.contains(_id(p))) p], gusto));
       }
-      final azar = Random(_hash('$dia|$i|${g.artistas.first}'));
+      final azar = Random(_hash(variante == 0 ? '$dia|$i|${g.artistas.first}' : '$dia|$variante|$i|${g.artistas.first}'));
       final pistas = mezclar(g.pistas, deRadio, largo: largo, azar: azar);
       usadas.addAll(pistas.map(_id));
       salida.add(_elemento(g, i, pistas, dia: dia, conRadio: conRadio));
     }
     return salida;
+  }
+
+  /// La radio de una semilla segun tu gusto: fuera lo que saltas; lo que sono
+  /// en tus ultimas escuchas, al final (vuelve solo si no hay con que llenar).
+  static List<Json> filtrarRadio(List<Json> radio, Gusto? gusto) {
+    if (gusto == null) return radio;
+    final frescas = <Json>[];
+    final oidas = <Json>[];
+    for (final p in radio) {
+      final vid = '${p['video_id'] ?? ''}';
+      if (gusto.saltadasHoy.contains(vid) || gusto.descartada(p)) continue;
+      (gusto.ultimas.contains(vid) ? oidas : frescas).add(p);
+    }
+    return [...frescas, ...oidas];
   }
 
   static Json _elemento(GrupoMix g, int i, List<Json> pistas,
@@ -387,8 +457,13 @@ class Mixes {
   /// Agrupa tus artistas en hasta [maximo] mixes. Dos artistas van juntos si
   /// sueles escucharlos en la misma sesion (o cantan juntos): asi un mix
   /// queda "de un estilo" sin necesitar saber el genero de cada cancion.
-  static List<GrupoMix> agrupar(List<Escucha> historial, {DateTime? ahora, int maximo = 6}) {
-    if (historial.isEmpty || maximo <= 0) return [];
+  ///
+  /// [megusta] (los mas recientes primero) suma a sus artistas y canciones
+  /// como una escucha reciente; con [gusto], los saltos restan: el artista que
+  /// saltas pesa menos y la cancion saltada baja o sale (dos saltos, o hoy).
+  static List<GrupoMix> agrupar(List<Escucha> historial,
+      {DateTime? ahora, int maximo = 6, Gusto? gusto, List<Json> megusta = const []}) {
+    if ((historial.isEmpty && megusta.isEmpty) || maximo <= 0) return [];
     final hoy = ahora ?? DateTime.now();
     final orden = [...historial]..sort((a, b) => a.fecha.compareTo(b.fecha));
 
@@ -442,6 +517,36 @@ class Mixes {
       pistas[e.clave] = e.pista;
     }
     cerrarSesion();
+    // un me gusta cuenta como una escucha de hace poco (los ultimos, algo mas)
+    for (final (i, p) in megusta.indexed) {
+      final clave = '${p['clave'] ?? ''}';
+      final arts = artistasDe(p);
+      if (clave.isEmpty || arts.isEmpty) continue;
+      final w = 0.8 * pow(0.5, i / 40).toDouble();
+      for (final (j, a) in arts.indexed) {
+        peso[a.clave] = (peso[a.clave] ?? 0) + (j == 0 ? w : w * 0.5);
+        nombres.putIfAbsent(a.clave, () => a.nombre);
+      }
+      pesoPista[clave] = (pesoPista[clave] ?? 0) + w;
+      pistas.putIfAbsent(clave, () => p);
+    }
+    if (gusto != null) {
+      // los saltos restan: el artista que saltas baja (si no lo elegiste tu)...
+      for (final k in peso.keys.toList()) {
+        final n = gusto.saltosArtista[k] ?? 0;
+        if (n > 0 && !gusto.elegidos.contains(k)) peso[k] = peso[k]! * max(0.25, 1 - 0.12 * n);
+      }
+      // ...y la cancion saltada baja, o sale si la saltaste dos veces u hoy
+      for (final k in pesoPista.keys.toList()) {
+        final p = pistas[k]!;
+        final vid = '${p['video_id'] ?? ''}';
+        if (gusto.saltadasHoy.contains(vid) || (gusto.saltos[vid] ?? 0) >= 2) {
+          pesoPista.remove(k);
+        } else if ((gusto.saltos[vid] ?? 0) > 0) {
+          pesoPista[k] = pesoPista[k]! * 0.5;
+        }
+      }
+    }
     if (peso.isEmpty) return [];
 
     final candidatos = peso.keys.toList()..sort((a, b) => peso[b]!.compareTo(peso[a]!));

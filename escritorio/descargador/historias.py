@@ -337,6 +337,27 @@ class Secuencia:
         return True
 
 
+# ============================================================ me gusta (likes_respuestas.sql)
+def me_gusta_limpio(v):
+    """Los me gusta de una historia como los ve quien pregunta: {id, es_mia, me_gusta, total, personas}.
+    `total` y `personas` solo llegan en las mías (en las de otros, total es None). None si no sirve."""
+    m = _mapa(v)
+    if m is None:
+        return None
+    personas = []
+    for x in m.get("personas") if isinstance(m.get("personas"), list) else []:
+        p = PS.persona_breve(x)
+        if p is not None:
+            personas.append(p)
+    return {"id": _i(m.get("id")), "es_mia": _b(m.get("es_mia")), "me_gusta": _b(m.get("me_gusta")),
+            "total": max(0, _i(m.get("total"))) if "total" in m else None, "personas": personas}
+
+
+def resumen_me_gusta(likes):
+    n = (likes or {}).get("total") or 0
+    return "A nadie le gustó todavía" if n == 0 else ("Le gustó a 1 persona" if n == 1 else f"Le gustó a {n} personas")
+
+
 # ============================================================ la capa de datos
 class HistoriasApi:
     """Llama a las funciones de supabase/historias.sql. Sin el archivo aplicado, las lecturas devuelven
@@ -390,8 +411,20 @@ class HistoriasApi:
     def vistas(self, historia_id):
         return vistas_limpias(self._leer("vistas_historia", p_id=int(historia_id)))
 
+    def likes(self, historia_id):
+        """Los me gusta de una historia (likes_respuestas.sql). None si no se puede ver o si el servidor
+        aún no tiene la función: entonces no se enseña el corazón. Nunca lanza."""
+        try:
+            return me_gusta_limpio(self._rpc("likes_historia", p_id=int(historia_id)))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def me_gusta(self, historia_id, si=True):
+        """Dar o quitar el me gusta. Lanza si no se pudo (la pantalla lo deja como estaba)."""
+        return me_gusta_limpio(self._rpc("me_gusta_historia", p_id=int(historia_id), p_si=bool(si)))
+
     def responder(self, historia_id, texto):
-        """Un emoji o un mensaje: llega por el chat. Devuelve el id del chat."""
+        """Un mensaje: llega por el chat. Devuelve el id del chat."""
         r = _mapa(self._rpc("responder_historia", p_id=int(historia_id), p_texto=limpiar_respuesta(texto)))
         return _s((r or {}).get("chat"))
 

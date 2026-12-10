@@ -17,6 +17,7 @@ import zlib
 from datetime import datetime, timedelta
 
 from . import catalogo, mixes
+from . import frescura_gustos as fg
 from . import generos as generos_mod
 
 CLAVE_SALTOS = "saltos"
@@ -255,14 +256,17 @@ def diversificar(pistas, por_artista=2, largo=30):
     return salida
 
 
-def puntuar_descubre(candidatas, g, largo=30):
+def puntuar_descubre(candidatas, g, largo=30, anteriores=None):
+    """`anteriores`: las que ya salían en el «Descubre» anterior y no escuchaste; bajan para que la lista
+    nueva no repita siempre las mismas (siguen ahí si no hay con qué llenar)."""
+    anteriores = anteriores or set()
     puntuadas = []
     for p, base in candidatas:
-        if _vid(p) in g.oidas or g.descartada(p):
+        if _vid(p) in g.oidas or g.descartada(p) or _vid(p) in g.saltados_hoy:
             continue
         if p.get("es_video") and not p.get("artista"):
             continue
-        puntuadas.append((p, base * (1 + 0.6 * g.afinidad(p))))
+        puntuadas.append((p, base * (1 + 0.6 * g.afinidad(p)) * (0.45 if _vid(p) in anteriores else 1)))
     puntuadas.sort(key=lambda x: -x[1])
     conocidas = [p for p, _ in puntuadas if g.afinidad(p) > 0.05]
     nuevas = [p for p, _ in puntuadas if g.afinidad(p) <= 0.05]
@@ -439,6 +443,36 @@ def semillas(historial, n=6, ahora=None):
         salida.append(v)
         if len(salida) == n:
             break
+    return salida
+
+
+def semillas_variadas(historial, me_gusta=None, n=6, variante=0, ahora=None):
+    """Las semillas de «Descubre para ti»: tus 3 canciones más tuyas de siempre, otras de tu top elegidas
+    según `variante` (cambia cuando cambia tu gusto: así no se pide siempre la misma radio) y hasta 2 de tus
+    últimos me gusta. `n` como mucho."""
+    top = semillas(historial, n=n * 2, ahora=ahora)
+    salida = list(top[:3])
+    de_gusta = []
+    for p in me_gusta or []:
+        v = _vid(p)
+        if len(v) != 11 or v in salida or v in de_gusta:
+            continue
+        de_gusta.append(v)
+        if len(de_gusta) == 2:
+            break
+    resto = list(top[3:])
+    random.Random(variante).shuffle(resto)
+    huecos = max(0, n - len(salida) - len(de_gusta))
+    salida.extend(resto[:huecos])
+    for v in de_gusta:
+        if len(salida) >= n:
+            break
+        salida.append(v)
+    for v in resto[huecos:]:          # si faltan me gusta, se completa con el resto del top
+        if len(salida) >= n:
+            break
+        if v not in salida:
+            salida.append(v)
     return salida
 
 
@@ -809,30 +843,159 @@ def sugerencias_gustos(col, ahora=None, largo=30):
     return m
 
 
-def descubrir(col, ahora=None):
-    """«Descubre para ti»: una vez al día (None si aún no hay historial o red)."""
+ID_DESCUBRE = "descubre_para_ti"
+
+
+def descubre_guardado(col):
+    """Lo último que se armó de «Descubre para ti» (de cualquier día), sin red ni cálculo; None si no hay."""
+    try:
+        g = col.estado(CLAVE_DESCUBRE, None) or {}
+    except Exception:  # noqa: BLE001
+        return None
+    return g.get("mix") if isinstance(g, dict) and isinstance(g.get("mix"), dict) else None
+
+
+def descubre_toca_rehacer(col, ahora=None):
+    """¿Hay que rehacer «Descubre para ti»? (cambió tu gusto o el día). No si está sonando."""
+    hoy = ahora or datetime.now()
+    try:
+        g = col.estado(CLAVE_DESCUBRE, None)
+        if not (isinstance(g, dict) and g.get("mix")):
+            return True
+        if fg.sonando([ID_DESCUBRE]):
+            return False
+        return fg.hay_que_rehacer_guardado(g, fg.leer_huella(col), hoy, mixes.clave_dia(hoy))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def descubrir(col, ahora=None, radio=None):
+    """«Descubre para ti». Se rehace cuando cambia tu gusto (escuchas, me gusta, saltos: ver
+    frescura_gustos.hay_que_rehacer) o el día; mientras suena, no se toca. Sin red, o ante cualquier fallo,
+    queda el último que se armó (None si nunca hubo)."""
     hoy = ahora or datetime.now()
     dia = mixes.clave_dia(hoy)
-    guardado = col.estado(CLAVE_DESCUBRE, None) or {}
-    if guardado.get("dia") == dia and guardado.get("mix"):
-        return guardado["mix"]
-    historial = mixes.leer_historial(col, desde=hoy - timedelta(days=180), limite=8000)
-    if len(historial) < 5:
-        return None
-    g = gusto(col, ahora=hoy)
-    sem = semillas(historial, ahora=hoy)
-    if not sem:
-        return None
-    listas = [_radio(v) for v in sem]
-    if not any(listas):
-        return None
-    pistas = puntuar_descubre(combinar(listas), g)
-    if len(pistas) < 5:
-        return None
-    m = _mix("descubre_para_ti", "Descubre para ti",
-             "Canciones que aún no has oído, elegidas por lo que escuchas", pistas)
-    col.guardar_estado(CLAVE_DESCUBRE, {"dia": dia, "mix": m})
-    return m
+    anterior = descubre_guardado(col)
+    if anterior is not None and not descubre_toca_rehacer(col, hoy):
+        return anterior
+    huella = fg.leer_huella(col)
+    try:
+        historial = mixes.leer_historial(col, desde=hoy - timedelta(days=180), limite=8000)
+        if len(historial) < 5:
+            return anterior
+        g = gusto(col, ahora=hoy)
+        try:
+            me_gusta = col.lista_me_gusta(limite=40)
+        except TypeError:
+            me_gusta = col.lista_me_gusta()[:40]
+        sem = semillas_variadas(historial, me_gusta=me_gusta, variante=fg.variante(huella), ahora=hoy)
+        if not sem:
+            return anterior
+        listas = [(radio or _radio)(v) for v in sem]
+        if not any(listas):
+            return anterior                  # sin red: queda el anterior y se intenta luego
+        previas = {_vid(p) for p in (anterior or {}).get("pistas") or []}
+        pistas = puntuar_descubre(combinar(listas), g, anteriores=previas)
+        if len(pistas) < 5:
+            return anterior
+        m = _mix(ID_DESCUBRE, "Descubre para ti",
+                 "Canciones que aún no has oído, elegidas por lo que escuchas", pistas)
+        m["dia"] = dia
+        col.guardar_estado(CLAVE_DESCUBRE, {"dia": dia, "mix": m, "huella": huella, "cuando": fg.ms(hoy)})
+        return m
+    except Exception:  # noqa: BLE001
+        return anterior
+
+
+# ================================================================ canciones para ti
+
+TITULO_PARA_TI = "Canciones para ti"     # también el id del contexto con el que suenan
+LARGO_PARA_TI = 20
+MINIMO_PARA_TI = 8
+
+
+def separar_seguidas(pistas, max_seguidas=1, largo=1000):
+    """Reordena sin quitar nada para que no haya más de `max_seguidas` del mismo artista seguidas."""
+    pendientes, salida, ultimo, racha = list(pistas), [], None, 0
+    while pendientes and len(salida) < largo:
+        k = next((i for i, p in enumerate(pendientes)
+                  if not (_artista(p) == ultimo and racha >= max_seguidas)), 0)
+        p = pendientes.pop(k)
+        a = _artista(p)
+        racha = racha + 1 if a == ultimo else 1
+        ultimo = a
+        salida.append(p)
+    return salida
+
+
+def canciones_para_ti(favoritas, nuevas, g=None, variante=0, largo=LARGO_PARA_TI):
+    """«Canciones para ti» (igual que la app): de cada 5, 3 de lo que más escuchas ahora y 2 nuevas (de
+    «Descubre para ti»); sin lo saltado (hoy o dos veces, o artistas que siempre saltas); lo que sonó en tus
+    últimas ~50 escuchas va detrás; como mucho 3 por artista y nunca dos seguidas del mismo. Determinista
+    con `variante` (cambia cuando cambia tu gusto)."""
+    def fuera(p):
+        return g is not None and (_vid(p) in g.saltados_hoy or g.descartada(p))
+
+    vistos = set()
+
+    def nueva(p):
+        i = _vid(p) or str(p.get("clave") or "")
+        if not i or not str(p.get("titulo") or "").strip() or fuera(p) or i in vistos:
+            return False
+        vistos.add(i)
+        return True
+
+    rnd = random.Random(variante)
+    tuyas = [p for p in (favoritas or [])[:40] if nueva(p)]
+    frescas = [p for p in tuyas if g is None or _vid(p) not in g.ultimas]
+    oidas = [p for p in tuyas if g is not None and _vid(p) in g.ultimas]
+    cabeza = frescas[:10]
+    rnd.shuffle(cabeza)
+    cola = frescas[10:] + oidas[:10]
+    rnd.shuffle(cola)
+    mias = cabeza + cola + oidas[10:]
+    otras = [p for p in (nuevas or []) if nueva(p) and not (g is not None and _vid(p) in g.oidas)]
+    mezcla, i, j = [], 0, 0
+    while i < len(mias) or j < len(otras):
+        toca_nueva = len(mezcla) % 5 in (1, 3)
+        if (toca_nueva and j < len(otras)) or i >= len(mias):
+            mezcla.append(otras[j])
+            j += 1
+        else:
+            mezcla.append(mias[i])
+            i += 1
+    return separar_seguidas(diversificar(mezcla, 3, largo + 10), 1, largo)
+
+
+def favoritas_ahora(historial, ahora=None, n=40):
+    """Lo que más escuchas ahora: cada escucha pesa menos cuanto más vieja (la mitad a la semana)."""
+    hoy = ahora or datetime.now()
+    peso, pistas = {}, {}
+    for e in historial:
+        c = str((e["pista"] or {}).get("clave") or "")
+        if not c:
+            continue
+        edad = max(0.0, (hoy - e["fecha"]).total_seconds() / 604800.0)
+        peso[c] = peso.get(c, 0.0) + 1.0 / (1.0 + edad)
+        pistas[c] = e["pista"]
+    return [pistas[c] for c in sorted(peso, key=lambda k: -peso[k])[:n]]
+
+
+def canciones_para_ti_de(col, ahora=None):
+    """«Canciones para ti» desde la colección, sin red (tus escuchas, me gusta, saltos y el último
+    «Descubre para ti» guardado). [] ante cualquier fallo (la pantalla deja lo de antes)."""
+    hoy = ahora or datetime.now()
+    try:
+        huella = fg.leer_huella(col)
+        historial = mixes.leer_historial(col, desde=hoy - timedelta(days=90), limite=6000)
+        try:
+            g = gusto(col, ahora=hoy)
+        except Exception:  # noqa: BLE001
+            g = None
+        nuevas = (descubre_guardado(col) or {}).get("pistas") or []
+        return canciones_para_ti(favoritas_ahora(historial, hoy), nuevas, g, fg.variante(huella))
+    except Exception:  # noqa: BLE001
+        return []
 
 
 _CACHE_TIEMPO = {}      # (base, día, escuchas de antes de hoy) -> resultado

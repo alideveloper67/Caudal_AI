@@ -15,12 +15,13 @@ import json
 import uuid
 
 from .config import carpeta_datos
+from .nube import ErrorNube, SinConexion
 
 TIPOS = {
     "mensajes": "Mensajes",
     "amigos": "Solicitudes de amistad",
     "likes": "Me gusta a tu perfil",
-    "reacciones": "Reacciones a tu nota",
+    "reacciones": "Me gusta a tu nota e historias",
     "mural": "Canciones en tu mural",
     "grupos": "Grupos",
     "resumen": "Resumen semanal",
@@ -95,10 +96,16 @@ def texto_likes(nombres, total):
 
 
 def texto_reacciones(lista):
+    # las notas ya no se reaccionan con emojis: cada reacción (vieja o nueva) es un «me gusta»
     if len(lista) == 1:
-        return f"{lista[0][0]} reaccionó {lista[0][1]} a tu nota", "Toca para verla"
-    emojis = " ".join(dict.fromkeys(e for _n, e in lista))
-    return f"{len(lista)} personas reaccionaron a tu nota", f"{emojis} · {juntar([n for n, _e in lista], len(lista))}"
+        return f"A {lista[0][0]} le gustó tu nota", "Toca para verla"
+    return f"A {len(lista)} personas les gustó tu nota", juntar([n for n, _e in lista], len(lista))
+
+
+def texto_likes_historia(nombres):
+    if len(nombres) == 1:
+        return f"A {nombres[0]} le gustó tu historia", "Toca para ver tu perfil"
+    return f"A {len(nombres)} personas les gustó tu historia", juntar(nombres, len(nombres))
 
 
 def texto_mural(entradas):
@@ -119,7 +126,7 @@ def texto_resumen(visitas, escuchas, reacciones):
     if escuchas > 0:
         partes.append("1 escuchó tu música" if escuchas == 1 else f"{escuchas} escucharon tu música")
     if reacciones > 0:
-        partes.append("1 reaccionó a tu nota" if reacciones == 1 else f"{reacciones} reaccionaron a tu nota")
+        partes.append("a 1 le gustó tu nota" if reacciones == 1 else f"a {reacciones} les gustó tu nota")
     return ("Esta semana " + ", ".join(partes)) if partes else None
 
 
@@ -192,6 +199,22 @@ def armar(respuesta, estado):
         avisos.append({"tipo": "reacciones", "titulo": titulo, "texto": texto, "destino": {"pagina": "perfil"}})
     estado["reacciones"] = reac_vistas[-TOPE_RECUERDOS:]
 
+    # me gusta a mis historias (novedades_dispositivo_v3): una vez por persona e historia
+    lh_vistos = list(estado.get("likes_historias") or [])
+    lh = []
+    for x in r.get("likes_historias") or []:
+        if not isinstance(x, dict):
+            continue
+        clave = f"{x.get('historia')}:{x.get('usuario')}"
+        if clave in lh_vistos:
+            continue
+        lh_vistos.append(clave)
+        lh.append(_nombre(x))
+    if lh:
+        titulo, texto = texto_likes_historia(lh)
+        avisos.append({"tipo": "reacciones", "titulo": titulo, "texto": texto, "destino": {"pagina": "perfil"}})
+    estado["likes_historias"] = lh_vistos[-TOPE_RECUERDOS:]
+
     # mural: el cursor del servidor ya evita repetir
     mural = [x for x in r.get("mural") or [] if isinstance(x, dict)]
     if mural:
@@ -250,7 +273,13 @@ def revisar(sesion):
         guardar_estado(estado)
         return []
     registrar(sesion, estado)
-    r = sesion.rpc("novedades_dispositivo_v2", p_token=token(estado), p_desde=estado.get("cursores") or {})
+    # v3 = v2 + me gusta a mis historias (likes_respuestas.sql); si el servidor aún no la tiene, la v2
+    try:
+        r = sesion.rpc("novedades_dispositivo_v3", p_token=token(estado), p_desde=estado.get("cursores") or {})
+    except SinConexion:
+        raise
+    except ErrorNube:
+        r = sesion.rpc("novedades_dispositivo_v2", p_token=token(estado), p_desde=estado.get("cursores") or {})
     if r is None:
         # el token ya no está en el servidor (se cerró sesión en otro lado o se reemplazó): se registra otra vez
         estado.pop("registrado", None)

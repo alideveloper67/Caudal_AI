@@ -260,6 +260,84 @@ class ElegirLetra {
     return (formas ?? consultas(pista)).any((f) => mismoTitulo(f.titulo, t2) && mismoArtista(f.valen, a2));
   }
 
+  /// Lo más que puede diferir la duración de otra subida de la misma canción (s): el videoclip
+  /// con intro y la versión «canción» del disco difieren; una versión extendida, ya no.
+  static const diferenciaSubida = 45.0;
+
+  /// ¿[a] y [b] (dos pistas del catálogo) son la misma canción? Mismo título y artista (en
+  /// cualquiera de sus formas: «Solitario - Bastión de lágrimas (Letra)» subida por otro canal vale
+  /// por «Bastión de lágrimas» de Solitario), la misma versión y, si se sabe, una duración parecida.
+  static bool mismaCancion(Map<String, dynamic> a, Map<String, dynamic> b) {
+    final v1 = versiones(a['titulo']), v2 = versiones(b['titulo']);
+    if (v1.difference(v2).union(v2.difference(v1)).difference(const {'sesion', 'demo'}).isNotEmpty) return false;
+    final da = a['duracion'] is num ? (a['duracion'] as num).toDouble() : 0.0;
+    final db = b['duracion'] is num ? (b['duracion'] as num).toDouble() : 0.0;
+    if (da > 0 && db > 0 && (da - db).abs() > diferenciaSubida) return false;
+    final fb = consultas(b);
+    for (final x in consultas(a)) {
+      for (final y in fb) {
+        if (mismoTitulo(x.titulo, y.titulo) && (mismoArtista(x.valen, y.artista) || mismoArtista(y.valen, x.artista))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Cuando YouTube no deja reproducir el video de [pista] ([malo]), la otra subida de LA MISMA
+  /// canción entre [resultados] (búsquedas del catálogo, en orden): la de duración más parecida.
+  /// Nunca la primera que salga: con «Bastión de lágrimas» (restringida por edad) la búsqueda
+  /// devolvía otra canción del mismo artista y sonaba esa con la portada de la elegida.
+  static String? otraSubida(Map<String, dynamic> pista, Iterable<Map<String, dynamic>> resultados, String malo) {
+    final seg = pista['duracion'] is num ? (pista['duracion'] as num).toDouble() : 0.0;
+    double lejos(Map<String, dynamic> x) {
+      final d = x['duracion'] is num ? (x['duracion'] as num).toDouble() : 0.0;
+      return seg > 0 && d > 0 ? (d - seg).abs() : 0;
+    }
+
+    final vistos = <String>{};
+    final buenas = [
+      for (final x in resultados)
+        if (x['tipo'] == 'pista' &&
+            '${x['video_id'] ?? ''}'.isNotEmpty &&
+            '${x['video_id']}' != malo &&
+            vistos.add('${x['video_id']}') &&
+            mismaCancion(pista, x))
+          x
+    ];
+    if (buenas.isEmpty) return null;
+    // orden estable: a igual duración, la que YouTube puso antes
+    final orden = List<int>.generate(buenas.length, (i) => i)
+      ..sort((i, j) {
+        final d = lejos(buenas[i]).compareTo(lejos(buenas[j]));
+        return d != 0 ? d : i.compareTo(j);
+      });
+    return '${buenas[orden.first]['video_id']}';
+  }
+
+  /// Busca otra subida de [pista] cuando su video ([malo]) no se puede reproducir: con [buscar]
+  /// (el catálogo; en las pruebas, respuestas guardadas) pide primero la versión «canción» de
+  /// YouTube Music y, si no está, otro video de esa canción. Solo vale una de la misma canción.
+  static Future<String?> buscarOtraSubida(Map<String, dynamic> pista, String malo,
+      Future<List<Map<String, dynamic>>> Function(String texto, String filtro) buscar) async {
+    final formas = consultas(pista);
+    final texto = formas.isEmpty
+        ? '${pista['titulo'] ?? ''} ${pista['artista'] ?? ''}'.trim()
+        : '${formas.first.titulo} ${formas.first.artista}'.trim();
+    if (texto.isEmpty) return null;
+    final vistos = <Map<String, dynamic>>[];
+    for (final filtro in const ['canciones', 'videos']) {
+      try {
+        vistos.addAll(await buscar(texto, filtro));
+      } catch (_) {
+        continue;
+      }
+      final otro = otraSubida(pista, vistos, malo);
+      if (otro != null) return otro;
+    }
+    return null;
+  }
+
   /// De las fichas de LRCLIB, las que sirven para [pista]. [textoBueno]: la letra que da YouTube
   /// Music para ese video (sin tiempos), para descartar las que digan otra cosa.
   static LetraElegida elegir(Iterable<Map<String, dynamic>> candidatos, Map<String, dynamic> pista,

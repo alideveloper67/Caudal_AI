@@ -801,6 +801,15 @@ class PaginaMensajes(QWidget):
                 r.setWordWrap(True)
                 r.setStyleSheet(f"color:{color};font-size:11px;font-weight:700;background:transparent;")
                 v.addWidget(r)
+            else:
+                from ... import perfil_social as PSN
+                if PSN.es_respuesta_nota(p):   # una respuesta a una nota musical (el texto va en el siguiente)
+                    texto = PSN.texto_respuesta_nota(p)
+                    r = QLabel(("Respondiste a su nota" if mio else "Respondió a tu nota")
+                               + (f" · «{_html(texto)}»" if texto else ""))
+                    r.setWordWrap(True)
+                    r.setStyleSheet(f"color:{color};font-size:11px;font-weight:700;background:transparent;")
+                    v.addWidget(r)
             fila = QHBoxLayout()
             port = Portada(52, radio=6)
             port.set_url(p.get("miniatura") or "")

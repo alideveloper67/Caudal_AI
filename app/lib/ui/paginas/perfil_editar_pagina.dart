@@ -18,6 +18,7 @@ import '../premium/personalizar_pagina.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'donar.dart';
+import 'foto_perfil_editable.dart';
 import 'gif_buscador.dart';
 import 'perfil_comun.dart';
 import '../../nucleo/perfil_social.dart';
@@ -56,6 +57,7 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
   bool _procesandoBanner = false;
   bool _procesandoFoto = false;
   bool _fotoEsGif = false;
+  bool _fotoQuitada = false; // «Quitar foto»: se guarda sin foto
   bool _bannerEsGif = false;
   final GifBuscador _gifs = GifBuscador();
 
@@ -127,13 +129,44 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
     ));
   }
 
+  /// Tocar la foto o la camarita: si solo se puede elegir de la galería, se abre directo;
+  /// si no, una hoja corta (galería, GIF para donadores, quitar la foto).
+  Future<void> _tocarFoto() async {
+    final p = _p;
+    if (p == null || _procesandoFoto) return;
+    final hayFoto = _fotoNueva != null || (p.fotoUrl.isNotEmpty && !_fotoQuitada);
+    final accion = await preguntarFotoPerfil(context, hayFoto: hayFoto, puedeGif: _puedeGif);
+    if (!mounted) return;
+    switch (accion) {
+      case AccionFotoPerfil.galeria:
+        await _elegirFoto();
+      case AccionFotoPerfil.gif:
+        await _buscarGif(foto: true);
+      case AccionFotoPerfil.quitar:
+        setState(() {
+          _fotoNueva = null;
+          _fotoEsGif = false;
+          _fotoQuitada = true;
+        });
+      case null:
+        break;
+    }
+  }
+
   Future<void> _elegirFoto() async {
     if (_procesandoFoto) return;
+    // el selector del sistema (ACTION_GET_CONTENT): no pide permiso de fotos en ningún Android
+    FilePickerResult? r;
     try {
-      final r = await FilePicker.pickFiles(type: FileType.image, withData: true);
-      final bytes = r?.files.firstOrNull?.bytes;
-      if (bytes == null) return;
-      setState(() => _procesandoFoto = true);
+      r = await FilePicker.pickFiles(type: FileType.image, withData: true);
+    } catch (_) {
+      if (mounted) _aviso('No se pudo abrir tu galería. Vuelve a intentarlo.');
+      return;
+    }
+    final bytes = r?.files.firstOrNull?.bytes;
+    if (bytes == null || !mounted) return;
+    setState(() => _procesandoFoto = true);
+    try {
       if (GifPerfil.esGif(bytes, nombre: r?.files.firstOrNull?.name ?? '')) {
         if (_puedeGif) {
           final gif = await GifPerfil.preparar(bytes, foto: true);
@@ -141,6 +174,7 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
             setState(() {
               _fotoNueva = gif;
               _fotoEsGif = true;
+              _fotoQuitada = false;
             });
           }
           return;
@@ -152,6 +186,7 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
         setState(() {
           _fotoNueva = jpeg;
           _fotoEsGif = false;
+          _fotoQuitada = false;
         });
       }
     } catch (e) {
@@ -217,6 +252,7 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
         if (foto) {
           _fotoNueva = gif;
           _fotoEsGif = true;
+          _fotoQuitada = false;
         } else {
           _bannerNuevo = gif;
           _bannerEsGif = true;
@@ -272,7 +308,11 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
     setState(() => _guardando = true);
     try {
       var foto = p.fotoUrl;
-      if (_fotoNueva != null) foto = _fotoEsGif ? await social.subirFotoGif(_fotoNueva!) : await social.subirFoto(_fotoNueva!);
+      if (_fotoNueva != null) {
+        foto = _fotoEsGif ? await social.subirFotoGif(_fotoNueva!) : await social.subirFoto(_fotoNueva!);
+      } else if (_fotoQuitada) {
+        foto = '';
+      }
       var banner = p.bannerUrl;
       if (_bannerNuevo != null) {
         banner = _bannerEsGif ? await social.subirBannerGif(_bannerNuevo!) : await social.subirBanner(_bannerNuevo!);
@@ -307,7 +347,7 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
     if (_guardando) return false;
     final p = _p;
     if (p == null) return true;
-    final cambios = _fotoNueva != null || _bannerNuevo != null || _bannerQuitado || _nombre.text != p.nombre || _frase.text != p.frase || _bio.text != p.bio ||
+    final cambios = _fotoNueva != null || _fotoQuitada || _bannerNuevo != null || _bannerQuitado || _nombre.text != p.nombre || _frase.text != p.frase || _bio.text != p.bio ||
         _artista.text != p.artistaFav;
     if (!cambios) return true;
     return confirmar(context, '¿Salir sin guardar?', 'Los cambios que hiciste en tu perfil se perderán.', si: 'Salir');
@@ -449,8 +489,8 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
   Widget _vistaPrevia(PerfilEditable p, Color color) {
     final tieneBanner = _bannerNuevo != null || (p.bannerUrl.isNotEmpty && !_bannerQuitado);
     return Column(children: [
-      Stack(clipBehavior: Clip.none, alignment: Alignment.bottomCenter, children: [
-        ClipRRect(
+      CabeceraFotoEditable(
+        fondo: ClipRRect(
           borderRadius: BorderRadius.circular(20),
           child: SizedBox(
             height: 150,
@@ -466,31 +506,35 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
                 : FondoBanner(color: color, bannerUrl: _bannerQuitado ? '' : p.bannerUrl, alto: 150, radio: 20),
           ),
         ),
-        Positioned(
-          right: 10,
-          top: 10,
-          child: Row(children: [
-            if (tieneBanner)
-              IconButton.filled(
-                tooltip: 'Quitar imagen de fondo',
-                style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
-                icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                onPressed: _quitarBanner,
-              ),
-            const SizedBox(width: 6),
+        botonesFondo: Row(children: [
+          if (tieneBanner)
             IconButton.filled(
-              tooltip: tieneBanner ? 'Cambiar imagen de fondo' : 'Elegir imagen de fondo',
-              style: IconButton.styleFrom(backgroundColor: C.acento, foregroundColor: C.acentoTexto),
-              icon: _procesandoBanner
-                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: C.acentoTexto))
-                  : const Icon(Icons.wallpaper_rounded, size: 20),
-              onPressed: _elegirBanner,
+              tooltip: 'Quitar imagen de fondo',
+              style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
+              icon: const Icon(Icons.delete_outline_rounded, size: 20),
+              onPressed: _quitarBanner,
             ),
-          ]),
-        ),
-        Positioned(bottom: -50, child: _foto(p, color)),
-      ]),
-      const SizedBox(height: 56),
+          const SizedBox(width: 6),
+          IconButton.filled(
+            tooltip: tieneBanner ? 'Cambiar imagen de fondo' : 'Elegir imagen de fondo',
+            style: IconButton.styleFrom(backgroundColor: C.acento, foregroundColor: C.acentoTexto),
+            icon: _procesandoBanner
+                ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: C.acentoTexto))
+                : const Icon(Icons.wallpaper_rounded, size: 20),
+            onPressed: _elegirBanner,
+          ),
+        ]),
+        foto: _foto(p, color),
+      ),
+      const SizedBox(height: 8),
+      Text(
+          _fotoNueva != null
+              ? 'Foto lista. Toca «Guardar» para subirla.'
+              : _fotoQuitada
+                  ? 'Tu foto se quitará al guardar.'
+                  : 'Toca tu foto para cambiarla',
+          style: estiloDetalle),
+      const SizedBox(height: 10),
       if (_puedeGif) ...[
         Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
           _botonGif('Buscar GIF (foto)', () => _buscarGif(foto: true), _procesandoFoto),
@@ -518,31 +562,21 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
         ]),
       );
 
-  Widget _foto(PerfilEditable p, Color color) => Column(children: [
-        GestureDetector(
-          onTap: _elegirFoto,
-          child: Stack(alignment: Alignment.bottomRight, children: [
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: AvatarMarco.tiene(Premium.i.marcoEfectivo) ? null : Border.all(color: color, width: 2.5)),
-              child: _fotoNueva != null
-                  ? ClipOval(child: Image.memory(_fotoNueva!, width: 104, height: 104, fit: BoxFit.cover,
-                      cacheWidth: (104 * MediaQuery.devicePixelRatioOf(context)).round()))
-                  : AvatarPerfil(nombre: _nombre.text.isEmpty ? p.nombre : _nombre.text, fotoUrl: p.fotoUrl, color: color, radio: 52,
-                      marco: Premium.i.marcoEfectivo, userId: Cumpleanos.i.miId),
-            ),
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: C.acento, shape: BoxShape.circle, border: Border.all(color: C.fondo, width: 3)),
-              child: _procesandoFoto
-                  ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: C.acentoTexto))
-                  : Icon(Icons.photo_camera_rounded, size: 16, color: C.acentoTexto),
-            ),
-          ]),
+  Widget _foto(PerfilEditable p, Color color) => FotoPerfilEditable(
+        alPulsar: _tocarFoto,
+        ocupado: _procesandoFoto,
+        foto: Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: AvatarMarco.tiene(Premium.i.marcoEfectivo) ? null : Border.all(color: color, width: 2.5)),
+          child: _fotoNueva != null
+              ? ClipOval(child: Image.memory(_fotoNueva!, width: 104, height: 104, fit: BoxFit.cover,
+                  cacheWidth: (104 * MediaQuery.devicePixelRatioOf(context)).round()))
+              : AvatarPerfil(nombre: _nombre.text.isEmpty ? p.nombre : _nombre.text, fotoUrl: _fotoQuitada ? '' : p.fotoUrl,
+                  color: color, radio: 52, marco: Premium.i.marcoEfectivo, userId: Cumpleanos.i.miId),
         ),
-      ]);
+      );
 
   Widget _cancion(PerfilEditable p, Color color) {
     final c = p.cancionFav;

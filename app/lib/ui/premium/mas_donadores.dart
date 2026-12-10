@@ -8,7 +8,7 @@ import '../paginas/donar.dart';
 import '../paginas/perfil_comun.dart' show socialDe, textoSinConexion;
 import '../servicios.dart';
 import '../tema.dart';
-import 'candado_donador.dart';
+import 'estilo_premium.dart';
 import 'letra_escena.dart';
 import 'pared_pagina.dart';
 
@@ -16,7 +16,7 @@ import 'pared_pagina.dart';
 Future<void> explicarBloqueo(BuildContext context, String titulo, String texto) => showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
-        icon: const Icon(Icons.lock_rounded, color: oroDonador),
+        icon: Icon(Icons.lock_rounded, color: C.texto2),
         title: Text(titulo, textAlign: TextAlign.center),
         content: Text(texto, textAlign: TextAlign.center),
         actions: [
@@ -104,8 +104,10 @@ class _MasParaDonadoresState extends State<MasParaDonadores> {
     if (!ok) _aviso('No pude abrir WhatsApp. Escribe al +51 902 464 984 y cuéntanos tu idea.');
   }
 
-  Widget _candado(bool bloqueado) =>
-      bloqueado ? const Icon(Icons.lock_rounded, size: 18, color: oroDonador) : const Icon(Icons.chevron_right_rounded);
+  /// El final de una opción: candado discreto si no se tiene, flecha si sí.
+  Widget _candado(bool bloqueado) => bloqueado
+      ? const Icon(Icons.lock_rounded, size: 18, color: C.texto2)
+      : const Icon(Icons.chevron_right_rounded, color: C.texto3);
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -113,49 +115,50 @@ class _MasParaDonadoresState extends State<MasParaDonadores> {
         builder: (context, _) {
           final activo = Premium.i.activo;
           final dona = Premium.i.donaDeVerdad;
-          return Material(
-            color: C.superficie2,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: C.borde)),
-            child: Column(children: [
-              ListTile(
-                leading: const Icon(Icons.auto_awesome_rounded),
-                title: const Text('Letra con efectos', style: TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text('El verso que suena, enorme, con estilos Resplandor, Ola, Neón y Cine.'),
-                trailing: _candado(!activo),
-                onTap: _letra,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.volunteer_activism_rounded),
-                title: const Text('Aparecer en la pared de agradecimiento', style: TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text('Tu nombre en la lista de quienes apoyan Caudal, en la app y en la web. '
-                    'Solo aparecen donadores y fundadores mayores de 18 años (la prueba no cuenta).'),
-                trailing: dona
-                    ? Switch(
-                        value: Premium.i.enPared,
-                        onChanged: _guardando ? null : _pared,
-                      )
-                    : _candado(true),
-                onTap: dona ? (_guardando ? null : () => _pared(!Premium.i.enPared)) : () => _pared(true),
-              ),
-              Align(
+          return GrupoPremium(children: [
+            OpcionPremium(
+              icono: Icons.auto_awesome_outlined,
+              titulo: 'Letra con efectos',
+              descripcion: 'El verso que suena, enorme, con estilos Resplandor, Ola, Neón y Cine.',
+              apagada: !activo,
+              extremo: _candado(!activo),
+              alTocar: _letra,
+            ),
+            OpcionPremium(
+              icono: Icons.volunteer_activism_outlined,
+              titulo: 'Aparecer en la pared de agradecimiento',
+              descripcion: 'Tu nombre en la lista de quienes apoyan Caudal, en la app y en la web. '
+                  'Solo donadores y fundadores mayores de 18 años (la prueba no cuenta).',
+              apagada: !dona,
+              extremo: dona
+                  ? Switch(
+                      value: Premium.i.enPared,
+                      onChanged: _guardando ? null : _pared,
+                    )
+                  : _candado(true),
+              alTocar: dona ? (_guardando ? null : () => _pared(!Premium.i.enPared)) : () => _pared(true),
+              debajo: Align(
                 alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 56, bottom: 6),
-                  child: TextButton(onPressed: () => ParedPagina.abrir(context), child: const Text('Ver la pared')),
+                child: TextButton(
+                  onPressed: () => ParedPagina.abrir(context),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
+                    minimumSize: const Size(0, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Ver la pared'),
                 ),
               ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.pets_rounded),
-                title: const Text('Quiero mi propia mascota', style: TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text(MascotaPropia.explicacion),
-                trailing: dona ? const Icon(Icons.chat_rounded) : _candado(true),
-                onTap: _mascota,
-              ),
-            ]),
-          );
+            ),
+            OpcionPremium(
+              icono: Icons.pets_outlined,
+              titulo: 'Quiero mi propia mascota',
+              descripcion: MascotaPropia.explicacion,
+              apagada: !dona,
+              extremo: dona ? Icon(Icons.chat_outlined, size: 20, color: C.acento) : _candado(true),
+              alTocar: _mascota,
+            ),
+          ]);
         },
       );
 }

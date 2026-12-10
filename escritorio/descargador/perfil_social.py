@@ -217,6 +217,58 @@ def con_reaccion(nota, emoji, total):
     return n
 
 
+# ============================================================ me gusta y respuestas (likes_respuestas.sql)
+# Las notas ya no se reaccionan con emojis: un me gusta se guarda como la reacción de siempre con 💖 y
+# una reacción vieja con cualquier emoji cuenta como me gusta. Igual que la app.
+EMOJI_ME_GUSTA = "💖"
+MAX_RESPUESTA_NOTA = 300
+
+
+def me_gusta(nota):
+    """¿Le di me gusta? (una reacción vieja con cualquier emoji también cuenta)."""
+    return bool((nota or {}).get("mi_reaccion"))
+
+
+def con_me_gusta(nota, si):
+    """La nota con mi me gusta puesto o quitado (para pintarlo antes de que conteste el servidor)."""
+    if bool(si) == me_gusta(nota):
+        return nota
+    total = int((nota or {}).get("total_reacciones") or 0) + (1 if si else -1)
+    return con_reaccion(nota, EMOJI_ME_GUSTA if si else None, max(0, total))
+
+
+def falta_en_servidor(e):
+    """¿El error dice que esa función todavía no está en el servidor? (el SQL nuevo aún no se aplicó)."""
+    return isinstance(e, ErrorNube) and not isinstance(e, SinConexion) and "todavía no está activa" in str(e)
+
+
+def limpiar_respuesta_nota(t):
+    limpio = re.sub(r"\n{3,}", "\n\n", str(t or "").replace("\r", "")).strip()
+    return limpio if len(limpio) <= MAX_RESPUESTA_NOTA else limpio[:MAX_RESPUESTA_NOTA].rstrip()
+
+
+def es_respuesta_nota(pista):
+    """¿Esta canción del chat es la tarjeta de una respuesta a una nota? (clave `nota` en su pista)."""
+    return isinstance(pista, dict) and isinstance(pista.get("nota"), dict)
+
+
+def texto_respuesta_nota(pista):
+    return _s(((pista or {}).get("nota") or {}).get("texto"))
+
+
+def pista_sin_nota(pista):
+    return {k: v for k, v in (pista or {}).items() if k != "nota"}
+
+
+def tarjeta_respuesta_nota(nota):
+    """La tarjeta que se manda por el chat (camino de reserva, sin responder_nota)."""
+    c = (nota or {}).get("cancion") or {}
+    vid = c.get("video_id", "")
+    return {"tipo": "pista", "clave": f"yt:{vid}", "video_id": vid, "titulo": c.get("titulo", ""),
+            "artista": c.get("artista", ""), "miniatura": c.get("miniatura", ""),
+            "nota": {"id": (nota or {}).get("id"), "texto": (nota or {}).get("texto", "")}}
+
+
 def presentacion_limpia(v):
     m = _mapa(v)
     c = cancion_limpia(m)
@@ -559,6 +611,24 @@ class PerfilSocialApi:
     def reaccionar(self, nota_id, emoji):
         """Emoji vacío o None = quitar la reacción."""
         return nota_limpia(self._rpc("reaccionar_nota", p_nota=int(nota_id), p_emoji=emoji or ""))
+
+    def me_gusta_nota(self, nota_id, si=True):
+        """Me gusta a una nota (me_gusta_nota). Si el servidor aún no la tiene, usa la reacción de siempre
+        con 💖 (que cuenta igual)."""
+        try:
+            return nota_limpia(self._rpc("me_gusta_nota", p_nota=int(nota_id), p_si=bool(si)))
+        except SinConexion:
+            raise
+        except ErrorNube as e:
+            if not falta_en_servidor(e):
+                raise
+            return self.reaccionar(nota_id, EMOJI_ME_GUSTA if si else None)
+
+    def responder_nota(self, nota_id, texto):
+        """Responder a una nota: llega como mensaje al chat con su autor. Devuelve el id del chat. Sin
+        responder_nota en el servidor lanza el ErrorNube de «todavía no está activa» (ver falta_en_servidor)."""
+        r = _mapa(self._rpc("responder_nota", p_nota=int(nota_id), p_texto=limpiar_respuesta_nota(texto)))
+        return _s((r or {}).get("chat"))
 
     # ---- guardar lo mío
     def guardar(self, cambios):

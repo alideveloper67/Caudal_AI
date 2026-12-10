@@ -6,6 +6,7 @@
 import 'package:flutter/material.dart';
 
 import '../../nucleo/historias.dart';
+import '../../nucleo/mi_foto.dart';
 import '../../nucleo/perfil_social.dart';
 import '../comunes.dart';
 import '../servicios.dart';
@@ -167,7 +168,8 @@ class _FilaNotasState extends State<FilaNotas> {
         children: [
           _Persona(
             nombre: 'Tu nota',
-            foto: mia?.autor?.fotoUrl ?? miGrupo?.persona.fotoUrl ?? widget.miFoto,
+            // mi foto (también GIF): la de «Editar perfil» guardada en el teléfono; sin ella, la del servidor
+            foto: [widget.miFoto, MiFoto.valor.value.$1, mia?.autor?.fotoUrl, miGrupo?.persona.fotoUrl].firstWhere((f) => f != null && f.isNotEmpty, orElse: () => '')!,
             iniciales: widget.miNombre,
             nota: mia,
             invitar: mia == null,
@@ -249,8 +251,9 @@ class _Persona extends StatelessWidget {
               // margen alrededor de la foto para que el «+» quede dentro (y reciba el toque)
               child: Stack(clipBehavior: Clip.none, children: [
                 Padding(padding: const EdgeInsets.all(6), child: avatar),
-                if (nota != null && nota!.miReaccion != null)
-                  Positioned(right: 2, bottom: 4, child: Text(nota!.miReaccion!, style: const TextStyle(fontSize: 18))),
+                if (nota != null && nota!.meGusta && !nota!.esMia)
+                  const Positioned(right: 2, bottom: 4,
+                      child: Icon(Icons.favorite_rounded, size: 18, color: Color(0xFFFF3B5C), semanticLabel: 'Te gusta')),
                 if (alCrearHistoria != null)
                   Positioned(right: 0, bottom: 0, child: BotonNuevaHistoria(alPulsar: alCrearHistoria!, lado: 26, latir: !hay)),
               ]),

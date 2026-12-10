@@ -210,6 +210,9 @@ class BarraReproduccion(QFrame):
         self.bt_vinilo.clicked.connect(self.pidio_vinilo.emit)
         self.bt_mini = mas(FichaMas("mini", "Mini reproductor", "Mini reproductor (siempre encima)"))
         self.bt_mini.clicked.connect(self.pidio_mini.emit)
+        self.bt_widget = mas(FichaMas("cuadricula", "Widget", "Widget en el escritorio, con tu mascotita"))
+        self.bt_widget.clicked.connect(lambda: getattr(self.ctx, "ventana", None) is not None
+                                       and self.ctx.ventana.alternar_widget())
         self.bt_eq = mas(FichaMas("ecualizador", "Ecualizador", "Ecualizador y sonido"))
         self.bt_eq.clicked.connect(self.pidio_ecualizador.emit)
         self.bt_super = mas(FichaMas("altavoz_fuerte", "Volumen máximo", cierra=False))

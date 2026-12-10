@@ -240,3 +240,57 @@ def elegir(candidatos, pista, texto_bueno=""):
         if texto is None and texto_de(c).strip():
             texto = c
     return con, texto, otra
+
+
+DIFERENCIA_SUBIDA = 45.0      # otra subida de la misma canción: el videoclip con intro sí; la extendida, no
+
+
+def _segundos(x):
+    try:
+        return float(x or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def misma_cancion(a, b):
+    """¿Las pistas del catálogo `a` y `b` son la misma canción? Mismo título y artista (en cualquiera
+    de sus formas: «Solitario - Bastión de lágrimas (Letra)» subida por otro canal vale por
+    «Bastión de lágrimas» de Solitario), la misma versión y, si se sabe, una duración parecida."""
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    v1, v2 = versiones(a.get("titulo")), versiones(b.get("titulo"))
+    if (v1 ^ v2) - {"sesion", "demo"}:
+        return False
+    da, db = _segundos(a.get("duracion")), _segundos(b.get("duracion"))
+    if da > 0 and db > 0 and abs(da - db) > DIFERENCIA_SUBIDA:
+        return False
+    formas_b = consultas(b)
+    for titulo, artista, valen in consultas(a):
+        for titulo_b, artista_b, valen_b in formas_b:
+            if mismo_titulo(titulo, titulo_b) and (mismo_artista(valen, artista_b) or mismo_artista(valen_b, artista)):
+                return True
+    return False
+
+
+def otra_subida(pista, resultados, malo):
+    """Cuando YouTube no deja reproducir el video de `pista` (`malo`), la otra subida de LA MISMA
+    canción entre `resultados` (búsquedas del catálogo, en orden): la de duración más parecida, o "".
+    Nunca la primera que salga: con «Bastión de lágrimas» (restringida por edad) la búsqueda
+    devolvía otra canción del mismo artista y sonaba esa con la portada de la elegida."""
+    seg = _segundos(pista.get("duracion"))
+    vistos, buenas = set(), []
+    for x in resultados or []:
+        if not isinstance(x, dict) or x.get("tipo") != "pista":
+            continue
+        vid = x.get("video_id") or ""
+        if not vid or vid == malo or vid in vistos:
+            continue
+        vistos.add(vid)
+        if misma_cancion(pista, x):
+            buenas.append(x)
+
+    def lejos(x):
+        d = _segundos(x.get("duracion"))
+        return abs(d - seg) if seg > 0 and d > 0 else 0.0
+    buenas.sort(key=lejos)      # estable: a igual duración, la que YouTube puso antes
+    return buenas[0]["video_id"] if buenas else ""

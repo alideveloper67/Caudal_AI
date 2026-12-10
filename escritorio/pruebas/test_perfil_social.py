@@ -501,21 +501,31 @@ def test_reproductor_real_recuerda_y_devuelve_la_cola():
 
 
 # ====================================================================== notas
-def test_ver_nota_reacciona_y_la_mia_se_borra(app):
+def test_ver_nota_me_gusta_responde_y_la_mia_se_borra(app):
     from descargador.ui.paginas import perfil_social_ui as PSU
-    ses = SesionFalsa({"reaccionar_nota": lambda p: dict(NOTA_BEA, mi_reaccion=p["p_emoji"] or None,
-                                                         total_reacciones=3),
+    ses = SesionFalsa({"me_gusta_nota": lambda p: dict(NOTA_BEA, mi_reaccion="💖" if p["p_si"] else None,
+                                                       total_reacciones=3),
+                       "responder_nota": {"chat": "c1", "mensaje": 2},
                        "borrar_nota": None, "registrar_escucha_perfil": True})
     ctx = CtxFalso(ses)
     api = PS.PerfilSocialApi(ses)
-    d = PSU.DialogoVerNota(ctx, api, PS.nota_limpia(NOTA_BEA), "bea", "Bea Luna", puede_reaccionar=True)
+    d = PSU.DialogoVerNota(ctx, api, PS.nota_limpia(dict(NOTA_BEA, mi_reaccion=None)), "bea", "Bea Luna",
+                           puede_reaccionar=True)
     assert "Nota de Bea Luna" in textos(d) and "“Para bailar”" in textos(d)
+    assert not any(b.text() in PS.EMOJIS_NOTA for b in d.findChildren(QPushButton))   # sin emojis
     cambios = []
     d.cambio.connect(cambios.append)
-    d.reaccionar("🔥")
-    assert d.n["mi_reaccion"] == "🔥"                          # al momento, sin esperar
-    esperar(app, lambda: cambios, "reacciona")
-    assert ses.params("reaccionar_nota")[0] == {"p_nota": 7, "p_emoji": "🔥"} and d.n["total_reacciones"] == 3
+    d.dar_me_gusta()
+    assert PS.me_gusta(d.n) and d.bt_me_gusta.toolTip() == "Quitar me gusta"        # al momento
+    esperar(app, lambda: cambios, "da me gusta")
+    assert ses.params("me_gusta_nota")[0] == {"p_nota": 7, "p_si": True} and d.n["total_reacciones"] == 3
+    # responder: llega por el chat
+    d.campo.setText("  Qué buena  ")
+    d.responder()
+    esperar(app, lambda: ses.params("responder_nota"), "responde")
+    assert ses.params("responder_nota")[0] == {"p_nota": 7, "p_texto": "Qué buena"}
+    esperar(app, lambda: any("le llega por el chat" in a for a in ctx.avisos), "avisa")
+    assert d.campo.text() == ""
     d.escuchar()
     assert ctx.reproducidas[-1]["video_id"] == "abc12345678"
     esperar(app, lambda: ("registrar_escucha_perfil", {"p_usuario": "bea", "p_que": "nota"}) in ses.llamadas, "escucha")
@@ -523,7 +533,7 @@ def test_ver_nota_reacciona_y_la_mia_se_borra(app):
     mia = PS.nota_limpia(dict(NOTA_BEA, es_mia=True, reacciones=[
         {"usuario": "cami", "nombre": "Cami", "emoji": "💖"}]))
     d2 = PSU.DialogoVerNota(ctx, api, mia)
-    assert "Tu nota" in textos(d2) and "Reacciones · 1" in textos(d2) and "Cami" in textos(d2)
+    assert "Tu nota" in textos(d2) and "Le gustó a 1 persona" in textos(d2) and "Cami" in textos(d2)
     assert {"Borrar", "Cambiar"} <= set(botones(d2))
     quedo = []
     d2.cambio.connect(quedo.append)
@@ -747,3 +757,38 @@ def test_tarjeta_con_nota_animo_racha_y_aro():
     assert pix_con != pix_sin
     out = os.path.join(tempfile.gettempdir(), "caudal_tarjeta_social_prueba.png")
     assert img.save(out)
+
+
+# ====================================================================== me gusta y respuestas (likes_respuestas.sql)
+def test_me_gusta_nota_con_y_sin_el_sql_nuevo():
+    falta = nube.ErrorNube("Esta función todavía no está activa en el servidor de Caudal.")
+    ses = SesionFalsa({"me_gusta_nota": lambda p: dict(NOTA_BEA, mi_reaccion="💖" if p["p_si"] else None)})
+    api = PS.PerfilSocialApi(ses)
+    assert PS.me_gusta(api.me_gusta_nota(7, True))
+    assert ses.params("me_gusta_nota") == [{"p_nota": 7, "p_si": True}]
+    # sin el SQL nuevo: la reacción de siempre con 💖 (y quitar = vacío)
+    ses2 = SesionFalsa({"me_gusta_nota": falta,
+                        "reaccionar_nota": lambda p: dict(NOTA_BEA, mi_reaccion=p["p_emoji"] or None)})
+    api2 = PS.PerfilSocialApi(ses2)
+    assert PS.me_gusta(api2.me_gusta_nota(7, True)) and ses2.params("reaccionar_nota") == [{"p_nota": 7, "p_emoji": "💖"}]
+    api2.me_gusta_nota(7, False)
+    assert ses2.params("reaccionar_nota")[-1] == {"p_nota": 7, "p_emoji": ""}
+    # otro error no cae a la reacción vieja
+    ses3 = SesionFalsa({"me_gusta_nota": nube.ErrorNube("Esa nota ya no está.")})
+    with pytest.raises(nube.ErrorNube):
+        PS.PerfilSocialApi(ses3).me_gusta_nota(7, True)
+    assert ses3.nombres() == ["me_gusta_nota"]
+    assert PS.falta_en_servidor(falta) and not PS.falta_en_servidor(nube.SinConexion("x"))
+
+
+def test_me_gusta_modelo_y_respuesta():
+    vieja = PS.nota_limpia(dict(NOTA_BEA, mi_reaccion="🔥", total_reacciones=3))
+    assert PS.me_gusta(vieja) and PS.con_me_gusta(vieja, True) is vieja     # una reacción vieja cuenta
+    sin = PS.con_me_gusta(vieja, False)
+    assert not PS.me_gusta(sin) and sin["total_reacciones"] == 2
+    assert PS.con_me_gusta(sin, True)["mi_reaccion"] == "💖"
+    assert PS.limpiar_respuesta_nota("  hola\r\n\n\n\nqué tal ") == "hola\n\nqué tal"
+    assert len(PS.limpiar_respuesta_nota("x" * 400)) == 300
+    ses = SesionFalsa({"responder_nota": {"chat": "c9"}})
+    assert PS.PerfilSocialApi(ses).responder_nota(7, " hola ") == "c9"
+    assert ses.params("responder_nota") == [{"p_nota": 7, "p_texto": "hola"}]

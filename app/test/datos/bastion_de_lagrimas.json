@@ -1,0 +1,492 @@
+{
+ "_nota": "Respuestas reales de YouTube Music (09/12/2026) para el fallo de «bastion de lagrimas»: CKsRImLiLIA está restringido por edad (LOGIN_REQUIRED) y la búsqueda de otra subida devolvía otra canción.",
+ "elegida": {
+  "tipo": "pista",
+  "clave": "yt:CKsRImLiLIA",
+  "video_id": "CKsRImLiLIA",
+  "titulo": "Solitario - Bastión de lágrimas",
+  "artistas": [
+   {
+    "nombre": "Solitario",
+    "id": "UCVdFs1X_DOGWi81Q6XTaBrg"
+   }
+  ],
+  "artista": "Solitario",
+  "album": {},
+  "duracion": 170,
+  "miniatura": "https://i.ytimg.com/vi/CKsRImLiLIA/hqdefault.jpg",
+  "es_video": true,
+  "explicito": false
+ },
+ "consulta": "Bastión de lágrimas Solitario",
+ "canciones": [
+  {
+   "tipo": "pista",
+   "video_id": "uEVfJH8ELKk",
+   "titulo": "Mi Determinación",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 372,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "5Y12MVOnD8E",
+   "titulo": "Eterno (S. I. D. S. Iii)",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 334,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "0Ttcuc1S8z4",
+   "titulo": "Último Café",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 276,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "BQ2OYpFJ3qU",
+   "titulo": "Demasiado Tarde",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 180,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "dN85j8ipu4w",
+   "titulo": "En Cada Carcajada Hay una Lágrima a Cubierto",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 198,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "d_f7a_alMlY",
+   "titulo": "Un Regalo al Mundo Que Nunca Será Suyo",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 711,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "DAGBOQPxVis",
+   "titulo": "Si Supieras",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 185,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "VST2LIL97aU",
+   "titulo": "Asunción, Aniquilación y Colaboración",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 830,
+   "es_video": false
+  }
+ ],
+ "videos": [
+  {
+   "tipo": "pista",
+   "video_id": "CKsRImLiLIA",
+   "titulo": "Solitario - Bastión de lágrimas",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCVdFs1X_DOGWi81Q6XTaBrg"
+    }
+   ],
+   "duracion": 170,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "7MpnxGT13-M",
+   "titulo": "Solitario - Bastión de lágrimas (Letra)",
+   "artista": "Alice Fatale.",
+   "artistas": [
+    {
+     "nombre": "Alice Fatale.",
+     "id": "UCHZ4vtppbBwPoB2Ei3eXGhg"
+    }
+   ],
+   "duracion": 170,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "7mwm1LsZHAU",
+   "titulo": "Solitario - Bastión de lágrimas [Letra]",
+   "artista": "Oron",
+   "artistas": [
+    {
+     "nombre": "Oron",
+     "id": "UCUs1MzdpMucoi69sZCwar4A"
+    }
+   ],
+   "duracion": 170,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "9gIPiY-zwjA",
+   "titulo": "Solitario - Bastión de lágrimas | Letra | AEO Song Lyrics |",
+   "artista": "AEO",
+   "artistas": [
+    {
+     "nombre": "AEO",
+     "id": "UCx4pz6bMKQzoLzbaMh9aDYg"
+    }
+   ],
+   "duracion": 180,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "-Q31AG7B710",
+   "titulo": "Solitario - Bastión de lágrimas |GAROU| [Letra x AMV]",
+   "artista": "MIXTAPEX",
+   "artistas": [
+    {
+     "nombre": "MIXTAPEX",
+     "id": "UCLULB-gd49pm8pmpJEaQBow"
+    }
+   ],
+   "duracion": 188,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "m8MgU6ZHauU",
+   "titulo": "Solitario - Doble temporal",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCVdFs1X_DOGWi81Q6XTaBrg"
+    }
+   ],
+   "duracion": 172,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "Cqm6q_TrIn4",
+   "titulo": "Solitario - Bastión de Lágrimas letra",
+   "artista": "GD Anónimo",
+   "artistas": [
+    {
+     "nombre": "GD Anónimo",
+     "id": "UCEJuwpBD16LhsvyWv0_bwBw"
+    }
+   ],
+   "duracion": 171,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "6nbfnA8LvTQ",
+   "titulo": "Solitario - Bastión de lágrimas  [Letra]",
+   "artista": "Poeta_lyrics",
+   "artistas": [
+    {
+     "nombre": "Poeta_lyrics",
+     "id": "UCOtEPJtt3wwNBeDKkFCn4cQ"
+    }
+   ],
+   "duracion": 170,
+   "es_video": true
+  }
+ ],
+ "canciones_consulta_vieja": [
+  {
+   "tipo": "pista",
+   "video_id": "JaN6SOMQA70",
+   "titulo": "Don't Touch My Hair (feat. Sampha)",
+   "artista": "Solange",
+   "artistas": [
+    {
+     "nombre": "Solange",
+     "id": ""
+    }
+   ],
+   "duracion": 258,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "5Y12MVOnD8E",
+   "titulo": "Eterno (S. I. D. S. Iii)",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 334,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "uEVfJH8ELKk",
+   "titulo": "Mi Determinación",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 372,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "0Ttcuc1S8z4",
+   "titulo": "Último Café",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 276,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "BQ2OYpFJ3qU",
+   "titulo": "Demasiado Tarde",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 180,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "dN85j8ipu4w",
+   "titulo": "En Cada Carcajada Hay una Lágrima a Cubierto",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 198,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "d_f7a_alMlY",
+   "titulo": "Un Regalo al Mundo Que Nunca Será Suyo",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 711,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "cBi0HVcvYzE",
+   "titulo": "Diestro y Siniestro",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 184,
+   "es_video": false
+  },
+  {
+   "tipo": "pista",
+   "video_id": "1blqx2Bc09w",
+   "titulo": "El Más Profundo de los Solipsismos",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCqZccCDuJ8F4up7S302-nKQ"
+    }
+   ],
+   "duracion": 379,
+   "es_video": false
+  }
+ ],
+ "videos_consulta_vieja": [
+  {
+   "tipo": "pista",
+   "video_id": "CKsRImLiLIA",
+   "titulo": "Solitario - Bastión de lágrimas",
+   "artista": "Solitario",
+   "artistas": [
+    {
+     "nombre": "Solitario",
+     "id": "UCVdFs1X_DOGWi81Q6XTaBrg"
+    }
+   ],
+   "duracion": 170,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "7MpnxGT13-M",
+   "titulo": "Solitario - Bastión de lágrimas (Letra)",
+   "artista": "Alice Fatale.",
+   "artistas": [
+    {
+     "nombre": "Alice Fatale.",
+     "id": "UCHZ4vtppbBwPoB2Ei3eXGhg"
+    }
+   ],
+   "duracion": 170,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "bH_daOiSlt8",
+   "titulo": "Solitario - Lágrimas en mi cuaderno",
+   "artista": "Temas eliminados Solitario",
+   "artistas": [
+    {
+     "nombre": "Temas eliminados Solitario",
+     "id": "UCaHlQS16Ciihxv9Ehxr7D0A"
+    }
+   ],
+   "duracion": 298,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "9gIPiY-zwjA",
+   "titulo": "Solitario - Bastión de lágrimas | Letra | AEO Song Lyrics |",
+   "artista": "AEO",
+   "artistas": [
+    {
+     "nombre": "AEO",
+     "id": "UCx4pz6bMKQzoLzbaMh9aDYg"
+    }
+   ],
+   "duracion": 180,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "-Q31AG7B710",
+   "titulo": "Solitario - Bastión de lágrimas |GAROU| [Letra x AMV]",
+   "artista": "MIXTAPEX",
+   "artistas": [
+    {
+     "nombre": "MIXTAPEX",
+     "id": "UCLULB-gd49pm8pmpJEaQBow"
+    }
+   ],
+   "duracion": 188,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "6nbfnA8LvTQ",
+   "titulo": "Solitario - Bastión de lágrimas  [Letra]",
+   "artista": "Poeta_lyrics",
+   "artistas": [
+    {
+     "nombre": "Poeta_lyrics",
+     "id": "UCOtEPJtt3wwNBeDKkFCn4cQ"
+    }
+   ],
+   "duracion": 170,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "JPvPwGnZcbQ",
+   "titulo": "bastión de lágrimas instrumental - solitario",
+   "artista": "Aficionado al rap",
+   "artistas": [
+    {
+     "nombre": "Aficionado al rap",
+     "id": "UCrlURcCemUNsUpMzpZreqbg"
+    }
+   ],
+   "duracion": 168,
+   "es_video": true
+  },
+  {
+   "tipo": "pista",
+   "video_id": "Cqm6q_TrIn4",
+   "titulo": "Solitario - Bastión de Lágrimas letra",
+   "artista": "GD Anónimo",
+   "artistas": [
+    {
+     "nombre": "GD Anónimo",
+     "id": "UCEJuwpBD16LhsvyWv0_bwBw"
+    }
+   ],
+   "duracion": 171,
+   "es_video": true
+  }
+ ]
+}

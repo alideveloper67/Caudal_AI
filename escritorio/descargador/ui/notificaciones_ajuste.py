@@ -21,7 +21,7 @@ DETALLES = {
     "mensajes": "Cuando un amigo te escribe.",
     "amigos": "Cuando alguien quiere ser tu amigo.",
     "likes": "«A Ana le gustó tu perfil».",
-    "reacciones": "Cuando reaccionan a tu nota musical.",
+    "reacciones": "Cuando le dan me gusta a tu nota o a tus historias.",
     "mural": "Cuando un amigo te dedica una canción.",
     "grupos": "Mensajes nuevos y cuando te mencionan (@tuusuario).",
     "resumen": "Los domingos: quién vio y escuchó tu perfil.",

@@ -26,6 +26,26 @@ def _adornos_de_temporada_apagados():
     AT.poner_activos(antes)
 
 
+def pytest_sessionfinish(session, exitstatus):
+    """Al terminar, se cierran y borran las ventanas que dejaron las pruebas mientras Qt sigue vivo.
+    Si no, Python las destruye al apagarse en cualquier orden (después de la QApplication) y el
+    proceso sale con «access violation» aunque todas las pruebas pasaran."""
+    QApplication = sys.modules.get("PySide6.QtWidgets") and sys.modules["PySide6.QtWidgets"].QApplication
+    app = QApplication.instance() if QApplication else None
+    if app is None:
+        return
+    from PySide6.QtCore import QCoreApplication, QEvent
+    for w in list(app.topLevelWidgets()):
+        try:
+            w.close()
+            w.deleteLater()
+        except RuntimeError:
+            pass
+    for _ in range(3):
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        app.processEvents()
+
+
 @pytest.fixture(scope="session")
 def _carpeta_traducciones(tmp_path_factory):
     return tmp_path_factory.mktemp("traducciones")

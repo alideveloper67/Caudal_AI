@@ -1,28 +1,45 @@
-// Modo karaoke (donadores): la letra a pantalla completa, muy grande, con la línea que suena
-// llenándose al cantarse, el fondo animado de la carátula y la mascota «cantando».
+// Modo karaoke (donadores): la letra a pantalla completa al estilo de las letras de Apple Music.
+//  - fondo con los colores de la carátula, vivo y fluido (ver [FondoFluido]);
+//  - versos grandes en negrita, alineados a la izquierda: el que suena en blanco pleno y llenándose
+//    palabra a palabra (o a lo largo del verso si la letra no trae el tiempo de cada palabra); los
+//    demás atenuados y algo desenfocados;
+//  - se desplaza sola y suave para dejar el verso que suena en el tercio de arriba;
+//  - tocar un verso lleva la canción a ese momento;
+//  - «•••» en las pausas instrumentales largas;
+//  - controles mínimos abajo (avance, play/pausa) que se esconden solos y vuelven al tocar.
 //
-// Reutiliza la letra del reproductor (su caché, el desfase de «Sincronía» y la línea de karaoke).
-// «Bajar la voz» solo aparece si el motor puede (ver [Reproductor.puedeBajarVoz]).
+// Fluidez: la posición se interpola con un Ticker (el reproductor avisa 5 veces por segundo) y solo
+// se avisa a la lista cuando cambia el verso; el barrido del verso que suena se repinta en su propia
+// capa ([LineaKaraoke]) sin reconstruir nada. En pausa, con «quitar animaciones» o con el ahorro de
+// batería no queda nada moviéndose y se apagan el desenfoque y el fondo vivo.
+//
+// Reutiliza la letra del reproductor (su caché, el desfase de «Sincronía», la traducción, la
+// pronunciación y el diseño de letra elegido). «Bajar la voz» solo aparece si el motor puede.
 
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/scheduler.dart';
 
+import '../../nucleo/ahorro.dart';
 import '../../nucleo/coleccion.dart' show Json;
 import '../../nucleo/palabras_letra.dart' show absolutas, palabrasDeLetra;
 import '../../nucleo/ritmo.dart';
 import '../../nucleo/ritmo_fondo.dart';
 import '../../nucleo/traductor.dart';
-import '../../reproduccion/frenos.dart';
 import '../../reproduccion/reproductor.dart';
-import '../reproductor/fondo_ambiente.dart';
+import '../comunes.dart' show Portada;
+import '../reproductor/karaoke_piezas.dart';
 import '../reproductor/letra_aspecto.dart';
 import '../reproductor/letra_idiomas.dart';
+import '../reproductor/linea_karaoke.dart';
 import '../reproductor/mascota_vida.dart';
 import '../reproductor/paleta_portada.dart';
 import '../premium/letra_escena.dart';
 import '../servicios.dart';
-import '../tema.dart';
 import 'reproductor_pagina.dart' show BotonDisenoLetra, BotonSincronia, BotonTraducir, avisoDesfaseLetra, desfaseDeLetra, letraCambiada, letraDeCancion, lineasDeLetra, momentoDeVerso;
 
 class KaraokePagina extends StatefulWidget {
@@ -32,6 +49,9 @@ class KaraokePagina extends StatefulWidget {
 
   /// La letra ya cargada (si no, se busca).
   final Map<String, dynamic>? letra;
+
+  /// Tras cuánto sin tocar la pantalla se esconden los controles (mientras suena).
+  static const esconderTras = Duration(seconds: 4);
 
   /// Se abre con un fundido suave (sin él con «quitar animaciones»).
   static Future<void> abrir(BuildContext context, Json pista, {Map<String, dynamic>? letra}) {
@@ -48,24 +68,48 @@ class KaraokePagina extends StatefulWidget {
   State<KaraokePagina> createState() => _KaraokePaginaState();
 }
 
-class _KaraokePaginaState extends State<KaraokePagina> {
+class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProviderStateMixin {
   late Json _pista = widget.pista;
   Map<String, dynamic>? _letra;
   List<(int, String)> _ls = const [];
+  List<ItemKaraoke> _items = const [];
   List<GlobalKey> _llaves = const [];
-  int _actual = -1;
   Reproductor? _r;
   Servicios? _s;
   final _scroll = ScrollController();
-  DateTime _toque = DateTime(2000);
   PaletaPortada _paleta = PaletaPortada.neutra;
   String _urlPaleta = '';
+  bool _quieto = false;
+
+  /// La fila que suena (solo la escucha la lista: cambia unas pocas veces por verso).
+  final _actual = ValueNotifier<int>(-1);
+
+  /// Los ms de la letra que suenan ahora (posición interpolada + adelanto): los usan los «•••».
+  final _ms = ValueNotifier<int>(0);
+
+  /// El reloj que interpola entre los avisos de posición (solo corre mientras suena).
+  late final Ticker _reloj = createTicker(_tic);
+  int _basePos = 0;
+  Duration _baseTic = Duration.zero, _ultimoTic = Duration.zero;
+
+  /// ¿Se ven los controles de abajo? Se esconden solos mientras suena.
+  final _controles = ValueNotifier<bool>(true);
+  Timer? _esconder;
+
+  /// La persona está recorriendo la letra con el dedo: sin desenfoque ni desplazamiento automático.
+  final _explorando = ValueNotifier<bool>(false);
+  Timer? _finExplorar;
 
   /// Lo que va bajo el verso (traducción y pronunciación) y el tiempo de cada palabra, si la letra lo trae.
   List<String> _trad = const [];
   List<String> _pron = const [];
   String _pedidaTrad = '', _pedidaPron = '';
   List<List<(int, int)>?>? _pal;
+
+  String get _clave => '${_pista['clave']}';
+
+  /// Lo que se adelanta la letra: los 250 ms de siempre más lo que movió la persona con «Sincronía».
+  int get _adelanto => 250 + desfaseDeLetra(_clave);
 
   @override
   void initState() {
@@ -77,6 +121,7 @@ class _KaraokePaginaState extends State<KaraokePagina> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _quieto = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (_r == null) {
       _s = Caudal.leer(context);
       _r = _s!.reproductor
@@ -84,8 +129,12 @@ class _KaraokePaginaState extends State<KaraokePagina> {
         ..posicion.addListener(_alAvanzar);
       avisoDesfaseLetra.addListener(_alCorregir);
       _s!.ajustes.addListener(_alCambiarAjustes);
+      Ahorro.i.addListener(_alCambiarAhorro);
       _idiomas();
+      _alAvanzar();
+      _programarEsconder();
     }
+    _sincronizarReloj();
   }
 
   @override
@@ -95,6 +144,10 @@ class _KaraokePaginaState extends State<KaraokePagina> {
     r?.posicion.removeListener(_alAvanzar);
     avisoDesfaseLetra.removeListener(_alCorregir);
     _s?.ajustes.removeListener(_alCambiarAjustes);
+    Ahorro.i.removeListener(_alCambiarAhorro);
+    _esconder?.cancel();
+    _finExplorar?.cancel();
+    _reloj.dispose();
     // la voz vuelve sola al salir: nadie quiere sorpresas en la siguiente canción
     if (r != null) {
       try {
@@ -102,20 +155,32 @@ class _KaraokePaginaState extends State<KaraokePagina> {
       } catch (_) {}
     }
     _scroll.dispose();
+    _actual.dispose();
+    _ms.dispose();
+    _controles.dispose();
+    _explorando.dispose();
     super.dispose();
   }
+
+  bool get _sonando => _r?.estado == EstadoRepro.sonando;
 
   void _poner(Map<String, dynamic>? l) {
     _letra = l;
     _ls = l == null ? const [] : lineasDeLetra(l);
-    _llaves = List.generate(_ls.length, (_) => GlobalKey());
-    _actual = -1;
     _pal = palabrasDeLetra(l);
+    _items = itemsKaraoke(_ls, palabras: _pal);
+    _llaves = List.generate(_items.length, (_) => GlobalKey());
+    _actual.value = -1;
     _trad = const [];
     _pron = const [];
     _pedidaTrad = '';
     _pedidaPron = '';
-    if (_s != null) _idiomas();
+    if (_s != null) {
+      _idiomas();
+      _alAvanzar();
+      _sincronizarReloj();
+      _programarEsconder();
+    }
   }
 
   /// Pide la traducción y la pronunciación según las capas elegidas (como en la letra del reproductor).
@@ -123,7 +188,7 @@ class _KaraokePaginaState extends State<KaraokePagina> {
     final a = _s?.ajustes;
     if (a == null || !mounted) return;
     final textos = [for (final l in _ls) l.$2];
-    final clave = '${_pista['clave']}|${_ls.length}|${'${_letra?['texto'] ?? ''}'.length}';
+    final clave = '$_clave|${_ls.length}|${'${_letra?['texto'] ?? ''}'.length}';
     final destino = destinoTraduccion(a);
     if (textos.isNotEmpty && a.sino(ajTraduccion) && _pedidaTrad != '$clave|$destino') {
       final pedida = _pedidaTrad = '$clave|$destino';
@@ -148,12 +213,16 @@ class _KaraokePaginaState extends State<KaraokePagina> {
     setState(() {});
   }
 
+  void _alCambiarAhorro() {
+    if (mounted) setState(() {});
+  }
+
   void _cargarLetra(Json p) {
     final clave = '${p['clave']}';
     letraDeCancion(p).then((l) {
-      if (mounted && '${_pista['clave']}' == clave) setState(() => _poner(l));
+      if (mounted && _clave == clave) setState(() => _poner(l));
     }).catchError((_) {
-      if (mounted && '${_pista['clave']}' == clave) setState(() => _poner(const {'texto': '', 'lineas': []}));
+      if (mounted && _clave == clave) setState(() => _poner(const {'texto': '', 'lineas': []}));
     });
   }
 
@@ -163,8 +232,16 @@ class _KaraokePaginaState extends State<KaraokePagina> {
       if (mounted && Navigator.of(context).canPop()) Navigator.of(context).maybePop();
       return;
     }
-    if ('${nueva['clave']}' == '${_pista['clave']}') {
-      if (mounted) setState(() {}); // pausa o play: se repinta lo que depende del estado
+    if (!mounted) return;
+    if ('${nueva['clave']}' == _clave) {
+      // pausa o play: el reloj, los controles y lo que depende del estado
+      _sincronizarReloj();
+      if (_sonando) {
+        _programarEsconder();
+      } else {
+        _mostrarControles(programar: false);
+      }
+      setState(() {});
       return;
     }
     setState(() {
@@ -175,40 +252,128 @@ class _KaraokePaginaState extends State<KaraokePagina> {
   }
 
   void _alCorregir() {
-    final l = letraCambiada('${_pista['clave']}', _letra);
+    final l = letraCambiada(_clave, _letra);
     if (l != null && _letra != null && mounted) setState(() => _poner(l));
     _alAvanzar();
     if (mounted) setState(() {});
   }
 
+  // ------------------------------------------------------------ la posición
+
+  /// El reloj corre solo si suena, hay versos y no se pidió quietud (con «quitar animaciones» la
+  /// letra avanza con los avisos del reproductor, sin pedir un cuadro a cada refresco).
+  void _sincronizarReloj() {
+    final debe = mounted && _sonando && _items.isNotEmpty && !_quieto;
+    if (debe && !_reloj.isActive) {
+      _baseTic = _ultimoTic = Duration.zero;
+      _basePos = _r?.posicion.value.inMilliseconds ?? 0;
+      _reloj.start();
+    } else if (!debe && _reloj.isActive) {
+      _reloj.stop();
+      _alAvanzar();
+    }
+  }
+
+  void _tic(Duration t) {
+    _ultimoTic = t;
+    final r = _r;
+    if (r == null) return;
+    final vel = r.velocidad <= 0 ? 1.0 : r.velocidad;
+    // entre aviso y aviso se avanza al ritmo de la canción; si el reproductor se atasca, no se adelanta más de 1 s
+    final extra = ((t - _baseTic).inMicroseconds / 1000 * vel).clamp(0.0, 1000.0).round();
+    _ponerMs(_basePos + extra + _adelanto);
+  }
+
   void _alAvanzar() {
     final r = _r;
-    if (r == null || _ls.isEmpty || !mounted) return;
-    final ms = r.posicion.value.inMilliseconds + 250 + pasoPosicion.inMilliseconds ~/ 2 + desfaseDeLetra('${_pista['clave']}');
-    var i = -1;
-    for (var k = 0; k < _ls.length; k++) {
-      if (_ls[k].$1 <= ms) {
-        i = k;
-      } else {
-        break;
-      }
-    }
-    if (i == _actual) return;
-    setState(() => _actual = i);
-    if (i < 0 || !_scroll.hasClients || DateTime.now().difference(_toque) < const Duration(seconds: 4)) return;
-    final dura = (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? Duration.zero : const Duration(milliseconds: 450);
-    final objeto = _llaves[i].currentContext?.findRenderObject();
-    final pos = _scroll.position;
-    if (objeto != null && objeto.attached) {
-      pos.ensureVisible(objeto, alignment: 0.5, duration: dura, curve: Curves.easeOutCubic);
+    if (r == null || !mounted) return;
+    final pos = r.posicion.value.inMilliseconds;
+    if (_reloj.isActive) {
+      _basePos = pos;
+      _baseTic = _ultimoTic;
+      // un aviso que llega un poco por detrás no hace retroceder la letra (sí un salto de verdad)
+      final ms = pos + _adelanto;
+      if (ms < _ms.value && _ms.value - ms < 250) return;
+      _ponerMs(ms);
     } else {
-      final destino = (i * 84.0 - pos.viewportDimension * 0.4).clamp(pos.minScrollExtent, pos.maxScrollExtent);
-      if (dura == Duration.zero) {
-        pos.jumpTo(destino);
-      } else {
-        pos.animateTo(destino, duration: dura, curve: Curves.easeOutCubic);
-      }
+      // sin interpolar: el medio paso de los avisos que falta
+      _ponerMs(pos + _adelanto + 100);
     }
+  }
+
+  void _ponerMs(int ms) {
+    _ms.value = ms;
+    final i = indiceKaraoke(_items, ms, desde: _actual.value);
+    if (i == _actual.value) return;
+    _actual.value = i;
+    _centrar(i);
+  }
+
+  /// Lleva el verso [i] al tercio de arriba, suave (al terminar el cuadro, con la lista ya al día).
+  void _centrar(int i, {bool forzar = false}) {
+    if (i < 0 || (_explorando.value && !forzar)) return;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients || i >= _llaves.length) return;
+      final dura = _quieto ? Duration.zero : const Duration(milliseconds: 650);
+      final objeto = _llaves[i].currentContext?.findRenderObject();
+      final pos = _scroll.position;
+      if (objeto != null && objeto.attached) {
+        pos.ensureVisible(objeto, alignment: 0.28, duration: dura, curve: Curves.easeOutCubic);
+      } else {
+        // aún no construido (un salto lejos): a ojo, y al llegar se afina
+        final destino = (i * 96.0).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+        if (dura == Duration.zero) {
+          pos.jumpTo(destino);
+        } else {
+          pos.animateTo(destino, duration: dura, curve: Curves.easeOutCubic);
+        }
+      }
+    });
+  }
+
+  bool _alDesplazar(UserScrollNotification n) {
+    if (n.direction == ScrollDirection.idle) {
+      // soltó: un momento para leer y la letra vuelve sola al verso que suena
+      _finExplorar?.cancel();
+      _finExplorar = Timer(const Duration(milliseconds: 2500), () {
+        if (!mounted) return;
+        _explorando.value = false;
+        _centrar(_actual.value);
+      });
+    } else {
+      _finExplorar?.cancel();
+      _explorando.value = true;
+    }
+    return false;
+  }
+
+  void _saltarA(ItemKaraoke it) {
+    final r = _r;
+    if (r == null) return;
+    _finExplorar?.cancel();
+    _explorando.value = false;
+    unawaited(r.buscar(momentoDeVerso(it.inicio, _clave)).catchError((_) {}));
+  }
+
+  // ------------------------------------------------------------ los controles
+
+  void _mostrarControles({bool programar = true}) {
+    _controles.value = true;
+    if (programar) {
+      _programarEsconder();
+    } else {
+      _esconder?.cancel();
+    }
+  }
+
+  void _programarEsconder() {
+    _esconder?.cancel();
+    if (!mounted || !_sonando || _items.isEmpty) return;
+    // con lector de pantalla nunca se esconden
+    if (MediaQuery.maybeAccessibleNavigationOf(context) ?? false) return;
+    _esconder = Timer(KaraokePagina.esconderTras, () {
+      if (mounted && _sonando) _controles.value = false;
+    });
   }
 
   AnalisisRitmo? _ritmo() {
@@ -240,21 +405,36 @@ class _KaraokePaginaState extends State<KaraokePagina> {
     final r = _r!;
     final url = '${_pista['miniatura'] ?? ''}';
     _paletaDe(url);
-    final quieto = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final sonando = r.estado == EstadoRepro.sonando;
-    return TweenAnimationBuilder<PaletaPortada>(
-      tween: PaletaTween(end: _paleta),
-      duration: quieto ? Duration.zero : const Duration(milliseconds: 700),
-      builder: (context, pal, _) => Scaffold(
-        backgroundColor: C.fondo,
-        body: Stack(children: [
-          Positioned.fill(child: FondoAmbiente(url: url, color: pal.fondo, enMovimiento: sonando)),
+    final sonando = _sonando;
+    final ahorro = Ahorro.i.activo;
+    final pal = _paleta;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Listener(
+        // cualquier toque trae los controles de vuelta
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _mostrarControles(programar: sonando),
+        child: Stack(children: [
+          // el fondo: solo él sigue el cambio de color (la lista no se reconstruye con la transición)
+          Positioned.fill(
+            child: TweenAnimationBuilder<PaletaPortada>(
+              tween: PaletaTween(end: pal),
+              duration: _quieto ? Duration.zero : const Duration(milliseconds: 900),
+              builder: (_, p, _) => FondoFluido(
+                colores: [p.fondo, p.acento, p.contraste],
+                enMovimiento: sonando && !_quieto && !ahorro,
+              ),
+            ),
+          ),
           SafeArea(
             child: Column(children: [
-              _cabecera(context, r, pal),
-              if (_ls.isNotEmpty) _herramientas(),
-              Expanded(child: _cuerpo(context, r, pal)),
-              _pie(context, r, pal, sonando),
+              _cabecera(context, url),
+              Expanded(
+                child: Stack(children: [
+                  Positioned.fill(child: _cuerpo(context, r, pal, ahorro)),
+                  Positioned(left: 0, right: 0, bottom: 0, child: _panel(context, r, pal, sonando)),
+                ]),
+              ),
             ]),
           ),
         ]),
@@ -262,21 +442,29 @@ class _KaraokePaginaState extends State<KaraokePagina> {
     );
   }
 
-  Widget _cabecera(BuildContext context, Reproductor r, PaletaPortada pal) {
+  Widget _cabecera(BuildContext context, String url) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 4, 8, 0),
+      padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
       child: Row(children: [
         IconButton(
           tooltip: 'Cerrar',
           icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 10, offset: Offset(0, 3))],
+          ),
+          child: Portada(url: url, lado: 42, radio: 7),
+        ),
+        const SizedBox(width: 12),
         Expanded(
-          child: Column(children: [
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('${_pista['titulo'] ?? ''}',
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
             Text('${_pista['artista'] ?? ''}',
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: Color(0xCCFFFFFF))),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: Color(0xB3FFFFFF))),
           ]),
         ),
         // la letra con efectos: el mismo verso, solo, enorme y con estilos para elegir
@@ -289,7 +477,7 @@ class _KaraokePaginaState extends State<KaraokePagina> {
     );
   }
 
-  /// Corregir la letra y elegir su diseño, sin salir.
+  /// Corregir la letra, traducirla y elegir su diseño, sin salir.
   /// En pantallas angostas (320 px) los tres botones pasan a dos filas en vez de desbordar.
   Widget _herramientas() => Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 6, children: [
         BotonSincronia(pista: _pista, letra: _letra, compacto: true),
@@ -297,11 +485,11 @@ class _KaraokePaginaState extends State<KaraokePagina> {
         const BotonDisenoLetra(compacto: true),
       ]);
 
-  Widget _cuerpo(BuildContext context, Reproductor r, PaletaPortada pal) {
+  Widget _cuerpo(BuildContext context, Reproductor r, PaletaPortada pal, bool ahorro) {
     final l = _letra;
     if (l == null) return const Center(child: CircularProgressIndicator(color: Colors.white));
     final texto = '${l['texto'] ?? ''}';
-    if (_ls.isEmpty) {
+    if (_items.isEmpty) {
       if (texto.isEmpty) {
         return const Center(
             child: Padding(
@@ -311,146 +499,215 @@ class _KaraokePaginaState extends State<KaraokePagina> {
         ));
       }
       return SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-        child: Column(children: [
+        padding: const EdgeInsets.fromLTRB(26, 8, 26, 200),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           _herramientas(),
           const SizedBox(height: 10),
           const Text('Esta letra no trae tiempos, por eso no avanza sola.',
-              textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Color(0xCCFFFFFF))),
+              style: TextStyle(fontSize: 13, color: Color(0xCCFFFFFF))),
           const SizedBox(height: 14),
-          Text(texto, textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, height: 1.4)),
+          Text(texto, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, height: 1.35, letterSpacing: -0.4)),
         ]),
       );
     }
-    final ancho = MediaQuery.sizeOf(context).width;
-    final grande = (ancho * 0.085).clamp(24.0, 40.0);
-    return NotificationListener<UserScrollNotification>(
-      onNotification: (_) {
-        _toque = DateTime.now();
-        return false;
-      },
-      child: ValueListenableBuilder<LetraAspecto>(
-        valueListenable: LetraAspecto.actual,
-        builder: (context, aspecto, _) => LayoutBuilder(
-        builder: (context, c) => ListView.builder(
-          controller: _scroll,
-          padding: EdgeInsets.symmetric(vertical: c.maxHeight * 0.45, horizontal: 20),
-          itemCount: _ls.length,
-          itemBuilder: (_, i) {
-            final d = _actual < 0 ? i + 1 : (i - _actual);
-            final esta = d == 0;
-            final original = _ls[i].$2.trim().isEmpty ? '♪' : _ls[i].$2;
-            // lo grande: el verso (o su pronunciación o traducción si se apagó el original); debajo, lo demás
-            final (texto, debajo) = original == '♪'
-                ? (original, const <(String, String)>[])
-                : elegirCapas(original, i < _pron.length ? _pron[i] : '', i < _trad.length ? _trad[i] : '',
-                    _s!.ajustes);
-            final estilo = TextStyle(
-              fontSize: esta ? grande : grande * 0.72,
-              fontWeight: FontWeight.w900,
-              height: 1.2,
-              letterSpacing: -0.4,
-              color: Colors.white,
-            );
-            final opacidad = esta ? 1.0 : (d.abs() == 1 ? 0.55 : (d.abs() == 2 ? 0.34 : 0.2));
-            Widget linea;
-            if (esta && texto != '♪') {
-              final inicio = _ls[i].$1;
-              final siguiente = i + 1 < _ls.length ? _ls[i + 1].$1 : inicio + 5000;
-              final fin = inicio + (siguiente - inicio).clamp(600, 1500 + texto.length * 85);
-              // palabra a palabra si la letra trae el tiempo de cada una (y se ve el original)
-              final rel = texto == original && _pal != null && i < _pal!.length ? _pal![i] : null;
-              linea = LineaLetraActiva(
-                  aspecto: aspecto, texto: texto, estilo: estilo, inicio: inicio, fin: fin, r: r, acento: pal.acento,
-                  hecho: Color.lerp(Colors.white, pal.acento, 0.55)!, porVenir: const Color(0x99FFFFFF),
-                  adelanto: 250 + desfaseDeLetra('${_pista['clave']}'), alinear: TextAlign.center,
-                  palabras: rel == null ? null : absolutas(inicio, rel));
-            } else {
-              linea = LineaLetra(aspecto: aspecto, texto: texto, estilo: estilo, alinear: TextAlign.center);
-            }
-            if (texto != '♪') {
-              // modo aprender: tocar una palabra enseña qué significa (y no salta la canción)
-              linea = ToqueDePalabra(
-                  texto: texto, estilo: aspecto.conFuente(estilo), alinear: TextAlign.center, child: linea);
-            }
-            if (esta && debajo.isNotEmpty) {
-              linea = Column(mainAxisSize: MainAxisSize.min, children: [
-                linea,
-                const SizedBox(height: 6),
-                DebajoDelVerso(capas: debajo, color: Colors.white, tamano: grande * 0.5, alinear: TextAlign.center),
-              ]);
-            }
-            return GestureDetector(
-              key: _llaves[i],
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                r.buscar(momentoDeVerso(_ls[i].$1, '${_pista['clave']}'));
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 9),
-                child: Center(
-                  child: AnimatedOpacity(
-                    opacity: opacidad,
-                    duration: const Duration(milliseconds: 320),
-                    child: linea,
-                  ),
-                ),
+    return LayoutBuilder(builder: (context, c) {
+      // el texto se lee como en Apple Music: grande y a la izquierda; en tablets, en una columna cómoda
+      final columna = math.min(c.maxWidth, 720.0);
+      final grande = (columna * 0.078).clamp(24.0, 40.0);
+      final lateral = math.max(26.0, (c.maxWidth - columna) / 2 + 26);
+      return NotificationListener<UserScrollNotification>(
+        onNotification: _alDesplazar,
+        child: ValueListenableBuilder<LetraAspecto>(
+          valueListenable: LetraAspecto.actual,
+          builder: (context, aspecto, _) => ValueListenableBuilder<bool>(
+            valueListenable: _explorando,
+            builder: (context, explorando, _) => ValueListenableBuilder<int>(
+              valueListenable: _actual,
+              builder: (context, actual, _) => ListView.builder(
+                controller: _scroll,
+                padding: EdgeInsets.fromLTRB(lateral, c.maxHeight * 0.28, lateral, c.maxHeight * 0.62),
+                itemCount: _items.length,
+                itemBuilder: (_, i) => _fila(i, actual, aspecto, grande, r, pal,
+                    explorando: explorando, desenfocar: !ahorro && !_quieto && !aspecto.simple),
               ),
-            );
-          },
+            ),
+          ),
         ),
+      );
+    });
+  }
+
+  Widget _fila(int i, int actual, LetraAspecto aspecto, double grande, Reproductor r, PaletaPortada pal,
+      {required bool explorando, required bool desenfocar}) {
+    final it = _items[i];
+    final d = actual < 0 ? i + 1 : i - actual;
+    final esta = d == 0;
+    final duracion = _quieto ? Duration.zero : const Duration(milliseconds: 380);
+    Widget fila;
+    if (it.pausa) {
+      fila = PuntosPausa(
+        inicio: it.inicio,
+        fin: it.fin,
+        activa: esta,
+        ms: _ms,
+        tamano: (grande * 0.42).clamp(10.0, 17.0),
+        quieto: _quieto,
+      );
+    } else {
+      final k = it.linea!;
+      final original = _ls[k].$2;
+      // lo grande: el verso (o su pronunciación o traducción si se apagó el original); debajo, lo demás
+      final (texto, debajo) =
+          elegirCapas(original, k < _pron.length ? _pron[k] : '', k < _trad.length ? _trad[k] : '', _s!.ajustes);
+      final tenue = explorando ? 0.62 : (d.abs() == 1 ? 0.42 : (d.abs() <= 3 ? 0.3 : 0.22));
+      final estilo = TextStyle(
+        fontSize: grande,
+        fontWeight: FontWeight.w800,
+        height: 1.18,
+        letterSpacing: -0.6,
+        color: esta ? Colors.white : Colors.white.withValues(alpha: tenue),
+      );
+      Widget linea;
+      if (esta) {
+        final inicio = _ls[k].$1;
+        final siguiente = k + 1 < _ls.length ? _ls[k + 1].$1 : inicio + 5000;
+        final fin = inicio + (siguiente - inicio).clamp(600, 1500 + texto.length * 85);
+        // palabra a palabra si la letra trae el tiempo de cada una (y se ve el original)
+        final rel = texto == original && _pal != null && k < _pal!.length ? _pal![k] : null;
+        final palabras = rel == null ? null : absolutas(inicio, rel);
+        linea = aspecto.estilo == 'clasica'
+            // el de Apple Music: blanco pleno que avanza sobre el mismo blanco, más tenue
+            ? LineaKaraoke(
+                texto: texto,
+                estilo: aspecto.conFuente(estilo),
+                inicio: inicio,
+                fin: fin,
+                r: r,
+                hecho: Colors.white,
+                falta: const Color(0x61FFFFFF),
+                adelanto: _adelanto,
+                alineacion: TextAlign.start,
+                palabras: palabras)
+            // otro diseño elegido en Ajustes › Letra: se respeta
+            : LineaLetraActiva(
+                aspecto: aspecto, texto: texto, estilo: estilo, inicio: inicio, fin: fin, r: r, acento: pal.acento,
+                hecho: Color.lerp(Colors.white, pal.acento, 0.55)!, porVenir: const Color(0x99FFFFFF),
+                adelanto: _adelanto, alinear: TextAlign.start, palabras: palabras);
+      } else {
+        linea = LineaLetra(aspecto: aspecto, texto: texto, estilo: estilo, alinear: TextAlign.start);
+      }
+      // modo aprender: tocar una palabra enseña qué significa (y no salta la canción)
+      linea = ToqueDePalabra(texto: texto, estilo: aspecto.conFuente(estilo), alinear: TextAlign.start, child: linea);
+      if (esta && debajo.isNotEmpty) {
+        linea = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          linea,
+          const SizedBox(height: 6),
+          DebajoDelVerso(capas: debajo, color: Colors.white, tamano: grande * 0.5, alinear: TextAlign.start),
+        ]);
+      }
+      // lo que no suena, algo desenfocado (más cuanto más lejos); se aclara al recorrer la letra
+      // (solo las tres de cada lado: como mucho seis capas con desenfoque, las lejanas ya van muy tenues)
+      final sigma = desenfocar && !esta && !explorando && d.abs() <= 3 ? d.abs() * 0.75 : 0.0;
+      fila = TweenAnimationBuilder<double>(
+        tween: Tween(end: sigma),
+        duration: duracion,
+        curve: Curves.easeOut,
+        child: linea,
+        builder: (_, s, hijo) => ImageFiltered(
+          enabled: s > 0.05,
+          imageFilter: ui.ImageFilter.blur(sigmaX: s, sigmaY: s, tileMode: TileMode.decal),
+          child: hijo,
         ),
+      );
+      fila = AnimatedScale(
+        scale: esta ? 1.0 : 0.965,
+        alignment: Alignment.centerLeft,
+        duration: duracion,
+        curve: Curves.easeOutCubic,
+        child: fila,
+      );
+    }
+    return GestureDetector(
+      key: _llaves[i],
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _saltarA(it),
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: grande * 0.36),
+        child: Align(alignment: Alignment.centerLeft, child: RepaintBoundary(child: fila)),
       ),
     );
   }
 
-  Widget _pie(BuildContext context, Reproductor r, PaletaPortada pal, bool sonando) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        // el avance, finito: solo se repinta con la posición
-        ValueListenableBuilder<Duration>(
-          valueListenable: r.posicion,
-          builder: (_, p, _) {
-            final d = r.duracion.value.inMilliseconds;
-            return ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: d <= 0 ? 0 : (p.inMilliseconds / d).clamp(0.0, 1.0),
-                minHeight: 3,
-                color: pal.acento,
-                backgroundColor: Colors.white24,
+  Widget _panel(BuildContext context, Reproductor r, PaletaPortada pal, bool sonando) {
+    final duracion = _quieto ? Duration.zero : const Duration(milliseconds: 280);
+    // el velo de abajo no atrapa toques: entre botón y botón se puede tocar la letra que hay detrás
+    final panel = Stack(children: [
+      const Positioned.fill(
+        child: IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0x00000000), Color(0x99000000), Color(0xD9000000)],
+                stops: [0, 0.32, 1],
               ),
-            );
-          },
-        ),
-        const SizedBox(height: 6),
-        Row(children: [
-          SizedBox(
-            width: 66,
-            height: 72,
-            child: FittedBox(
-              alignment: Alignment.bottomLeft,
-              fit: BoxFit.scaleDown,
-              child: MascotaSuelta(r: r, alto: 64, animo: AnimoMascota.cantar, colorNotas: pal.acento, ritmoDe: _ritmo),
             ),
           ),
-          Expanded(
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              IconButton(iconSize: 34, tooltip: 'Anterior', icon: const Icon(Icons.skip_previous_rounded), onPressed: r.anterior),
-              IconButton.filled(
-                iconSize: 34,
-                tooltip: sonando ? 'Pausa' : 'Reproducir',
-                style: IconButton.styleFrom(backgroundColor: C.texto, foregroundColor: C.fondo),
-                icon: Icon(sonando ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                onPressed: r.alternar,
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(18, 28, 18, 8),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_items.isNotEmpty) ...[_herramientas(), const SizedBox(height: 10)],
+          RepaintBoundary(child: _BarraKaraoke(r: r)),
+          const SizedBox(height: 2),
+          Row(children: [
+            SizedBox(
+              width: 66,
+              height: 64,
+              child: FittedBox(
+                alignment: Alignment.bottomLeft,
+                fit: BoxFit.scaleDown,
+                child: MascotaSuelta(r: r, alto: 64, animo: AnimoMascota.cantar, colorNotas: pal.acento, ritmoDe: _ritmo),
               ),
-              IconButton(iconSize: 34, tooltip: 'Siguiente', icon: const Icon(Icons.skip_next_rounded), onPressed: r.siguiente),
-            ]),
-          ),
-          SizedBox(width: 66, child: _bajarVoz(r, pal)),
+            ),
+            Expanded(
+              // en 320 px los tres botones se achican un poco en vez de desbordar
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(iconSize: 32, tooltip: 'Anterior', icon: const Icon(Icons.skip_previous_rounded), onPressed: r.anterior),
+                const SizedBox(width: 6),
+                IconButton.filled(
+                  iconSize: 34,
+                  tooltip: sonando ? 'Pausa' : 'Reproducir',
+                  style: IconButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
+                  icon: Icon(sonando ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                  onPressed: r.alternar,
+                ),
+                const SizedBox(width: 6),
+                IconButton(iconSize: 32, tooltip: 'Siguiente', icon: const Icon(Icons.skip_next_rounded), onPressed: r.siguiente),
+                ]),
+              ),
+            ),
+            SizedBox(width: 66, child: _bajarVoz(r, pal)),
+          ]),
         ]),
-      ]),
+      ),
+    ]);
+    return ValueListenableBuilder<bool>(
+      valueListenable: _controles,
+      child: panel,
+      builder: (_, ver, hijo) => IgnorePointer(
+        ignoring: !ver,
+        child: AnimatedSlide(
+          offset: ver ? Offset.zero : const Offset(0, 0.12),
+          duration: duracion,
+          curve: Curves.easeOutCubic,
+          child: AnimatedOpacity(opacity: ver ? 1 : 0, duration: duracion, child: hijo),
+        ),
+      ),
     );
   }
 
@@ -466,7 +723,7 @@ class _KaraokePaginaState extends State<KaraokePagina> {
           if (mounted) setState(() {});
         },
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(activa ? Icons.mic_off_rounded : Icons.mic_rounded, size: 28, color: activa ? pal.acento : Colors.white),
+          Icon(activa ? Icons.mic_off_rounded : Icons.mic_rounded, size: 26, color: activa ? pal.acento : Colors.white),
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text('Bajar la voz',
@@ -475,5 +732,96 @@ class _KaraokePaginaState extends State<KaraokePagina> {
         ]),
       ),
     );
+  }
+}
+
+/// La barra de avance del karaoke: fina, con los tiempos debajo; se arrastra o se toca para ir a
+/// otro momento. Solo ella escucha la posición.
+class _BarraKaraoke extends StatefulWidget {
+  const _BarraKaraoke({required this.r});
+  final Reproductor r;
+
+  @override
+  State<_BarraKaraoke> createState() => _BarraKaraokeState();
+}
+
+class _BarraKaraokeState extends State<_BarraKaraoke> {
+  double? _arrastre;
+
+  static String _mmss(int ms) {
+    final s = (ms / 1000).floor().clamp(0, 1 << 30);
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+
+  void _ir(double f) {
+    final total = widget.r.duracion.value.inMilliseconds;
+    if (total <= 0) return;
+    unawaited(widget.r.buscar(Duration(milliseconds: (f.clamp(0.0, 1.0) * total).round())).catchError((_) {}));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, c) {
+      final ancho = c.maxWidth;
+      double fDe(double x) => ancho <= 0 ? 0 : (x / ancho).clamp(0.0, 1.0);
+      return Semantics(
+        label: 'Avance de la canción',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (d) => _ir(fDe(d.localPosition.dx)),
+          onHorizontalDragStart: (d) => setState(() => _arrastre = fDe(d.localPosition.dx)),
+          onHorizontalDragUpdate: (d) => setState(() => _arrastre = fDe(d.localPosition.dx)),
+          onHorizontalDragEnd: (_) {
+            final f = _arrastre;
+            setState(() => _arrastre = null);
+            if (f != null) _ir(f);
+          },
+          onHorizontalDragCancel: () => setState(() => _arrastre = null),
+          child: ValueListenableBuilder<Duration>(
+            valueListenable: widget.r.posicion,
+            builder: (_, p, _) {
+              final total = widget.r.duracion.value.inMilliseconds;
+              final f = _arrastre ?? (total <= 0 ? 0.0 : (p.inMilliseconds / total).clamp(0.0, 1.0));
+              final ms = _arrastre != null ? (f * total).round() : p.inMilliseconds;
+              final tiempo = TextStyle(
+                  fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white.withValues(alpha: 0.6),
+                  fontFeatures: const [ui.FontFeature.tabularFigures()]);
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  SizedBox(
+                    height: 6,
+                    width: double.infinity,
+                    child: Stack(children: [
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.22), borderRadius: BorderRadius.circular(3)),
+                        ),
+                      ),
+                      FractionallySizedBox(
+                        widthFactor: f,
+                        heightFactor: 1,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: _arrastre != null ? 1 : 0.85),
+                              borderRadius: BorderRadius.circular(3)),
+                        ),
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 5),
+                  Row(children: [
+                    Text(_mmss(ms), style: tiempo),
+                    const Spacer(),
+                    Text(total <= 0 ? '' : '-${_mmss(total - ms)}', style: tiempo),
+                  ]),
+                ]),
+              );
+            },
+          ),
+        ),
+      );
+    });
   }
 }

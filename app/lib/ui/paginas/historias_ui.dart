@@ -19,6 +19,7 @@ import '../../nucleo/coleccion.dart' show Json;
 import '../../nucleo/historias.dart';
 import '../../nucleo/letras_cache.dart';
 import '../../nucleo/nube.dart' show Sesion;
+import '../../nucleo/perfil_social.dart' show RespuestaNota;
 import '../../nucleo/social.dart';
 import '../../reproduccion/reproductor.dart';
 import '../comunes.dart';
@@ -30,7 +31,7 @@ import '../servicios.dart';
 import '../tema.dart';
 import 'compartir_letra.dart';
 import 'perfil_comun.dart';
-import 'perfil_social_ui.dart' show haceCuanto, animacionesActivas;
+import 'perfil_social_ui.dart' show haceCuanto, animacionesActivas, BotonMeGusta, colorMeGusta;
 import '../../nucleo/duracion_segura.dart';
 
 // ============================================================ el reproductor de la app
@@ -844,6 +845,7 @@ class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProvide
       ..duration = h.largo
       ..value = 0;
     if (!h.esMia && !h.vista) unawaited(widget.api?.ver(h.id));
+    _cargarLikes(h.id);
     sec.marcarVista();
     setState(() {
       cargando = _sonido != null;
@@ -925,6 +927,52 @@ class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProvide
       _ocupado = false;
       if (mounted) _seguir();
     }
+  }
+
+  /// Los me gusta de cada historia (null = el servidor no los tiene o no se pueden ver: sin corazón).
+  final Map<int, MeGustaHistoria?> likes = {};
+  final Set<int> _dandoLike = {};
+
+  void _cargarLikes(int id) {
+    final api = widget.api;
+    if (api == null || likes.containsKey(id)) return;
+    likes[id] = null;
+    unawaited(api.likes(id).then((l) {
+      if (mounted && l != null) setState(() => likes[id] = l);
+    }));
+  }
+
+  /// El corazón: se pinta al momento; si el servidor no lo acepta, vuelve como estaba (sin avisos).
+  Future<void> _meGusta() async {
+    final api = widget.api;
+    final h = actual;
+    final antes = likes[h.id];
+    if (api == null || antes == null || _dandoLike.contains(h.id)) return;
+    final si = !antes.meGusta;
+    _dandoLike.add(h.id);
+    setState(() => likes[h.id] = antes.con(si));
+    try {
+      final r = await api.meGusta(h.id, si);
+      if (mounted && r != null) setState(() => likes[h.id] = r);
+    } catch (_) {
+      if (mounted) setState(() => likes[h.id] = antes);
+    } finally {
+      _dandoLike.remove(h.id);
+    }
+  }
+
+  Future<void> _verLikes() async {
+    final api = widget.api;
+    if (api == null) return;
+    final h = actual;
+    await _conPausa(() => showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          backgroundColor: C.panel,
+          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+          builder: (_) => HojaMeGusta(cargar: () => api.likes(h.id)),
+        ));
   }
 
   Future<void> _responder(String texto) async {
@@ -1178,7 +1226,7 @@ class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProvide
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(12, 0, 12, abajo + 10 + MediaQuery.viewInsetsOf(context).bottom),
                       child: g.esMio
-                          ? _PieMio(historia: h, alVistas: _verVistas)
+                          ? _PieMio(historia: h, alVistas: _verVistas, likes: likes[h.id], alLikes: _verLikes)
                           : responder
                               ? _PieResponder(
                                   campo: _campo,
@@ -1186,8 +1234,10 @@ class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProvide
                                   nombre: g.persona.visible,
                                   escribiendo: _escribiendo,
                                   alEnviar: _responder,
+                                  likes: likes[h.id],
+                                  alMeGusta: _meGusta,
                                 )
-                              : _PieCancion(historia: h),
+                              : _PieCancion(historia: h, likes: likes[h.id], alMeGusta: _meGusta),
                     ),
                   ),
                 ),
@@ -1236,8 +1286,10 @@ class BarrasProgreso extends StatelessWidget {
 
 /// Lo que suena (para quien no puede responder: un perfil público que no es su amigo).
 class _PieCancion extends StatelessWidget {
-  const _PieCancion({required this.historia});
+  const _PieCancion({required this.historia, this.likes, this.alMeGusta});
   final Historia historia;
+  final MeGustaHistoria? likes;
+  final VoidCallback? alMeGusta;
 
   @override
   Widget build(BuildContext context) => Row(children: [
@@ -1249,19 +1301,44 @@ class _PieCancion extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, shadows: [Shadow(color: Colors.black54, blurRadius: 6)])),
         ),
+        if (likes != null && alMeGusta != null) BotonMeGusta(activo: likes!.meGusta, alPulsar: alMeGusta!),
       ]);
 }
 
 class _PieMio extends StatelessWidget {
-  const _PieMio({required this.historia, required this.alVistas});
+  const _PieMio({required this.historia, required this.alVistas, this.likes, this.alLikes});
   final Historia historia;
   final VoidCallback alVistas;
+  final MeGustaHistoria? likes;
+  final VoidCallback? alLikes;
 
   @override
   Widget build(BuildContext context) {
     final n = historia.vistas ?? 0;
     final horas = historia.horasRestantes();
+    final total = likes?.total;
     return Row(children: [
+      if (total != null) ...[
+        Material(
+          color: Colors.black.withValues(alpha: 0.35),
+          shape: const StadiumBorder(),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: alLikes,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(total > 0 ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                    size: 18, color: total > 0 ? colorMeGusta : Colors.white),
+                const SizedBox(width: 7),
+                Text('$total', semanticsLabel: likes!.resumen,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+              ]),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+      ],
       Material(
         color: Colors.black.withValues(alpha: 0.35),
         shape: const StadiumBorder(),
@@ -1290,36 +1367,19 @@ class _PieMio extends StatelessWidget {
 
 class _PieResponder extends StatelessWidget {
   const _PieResponder({required this.campo, required this.foco, required this.nombre, required this.escribiendo,
-      required this.alEnviar});
+      required this.alEnviar, this.likes, this.alMeGusta});
   final TextEditingController campo;
   final FocusNode foco;
   final String nombre;
   final bool escribiendo;
   final void Function(String) alEnviar;
 
+  /// El estado del corazón (null: el servidor aún no tiene los me gusta, no se enseña).
+  final MeGustaHistoria? likes;
+  final VoidCallback? alMeGusta;
+
   @override
   Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
-        // reacciones rápidas: un toque y se manda
-        SizedBox(
-          height: 44,
-          child: ListView(scrollDirection: Axis.horizontal, children: [
-            for (final e in PaletaHistorias.reacciones)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: Material(
-                  color: Colors.black.withValues(alpha: 0.28),
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => alEnviar(e),
-                    child: SizedBox(
-                        width: 42, height: 42, child: Center(child: Text(e, style: const TextStyle(fontSize: 21)))),
-                  ),
-                ),
-              ),
-          ]),
-        ),
-        const SizedBox(height: 8),
         Row(children: [
           Expanded(
             child: TextField(
@@ -1348,7 +1408,9 @@ class _PieResponder extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 2),
+          if (likes != null && alMeGusta != null && !escribiendo)
+            BotonMeGusta(activo: likes!.meGusta, alPulsar: alMeGusta!),
           IconButton(
             tooltip: 'Enviar',
             onPressed: () => alEnviar(campo.text),
@@ -1356,6 +1418,71 @@ class _PieResponder extends StatelessWidget {
           ),
         ]),
       ]);
+}
+
+// ============================================================ me gusta (las mías)
+
+/// A quién le gustó una historia mía.
+class HojaMeGusta extends StatefulWidget {
+  const HojaMeGusta({super.key, required this.cargar});
+  final Future<MeGustaHistoria?> Function() cargar;
+
+  @override
+  State<HojaMeGusta> createState() => _HojaMeGustaState();
+}
+
+class _HojaMeGustaState extends State<HojaMeGusta> {
+  MeGustaHistoria? _l;
+  bool _cargando = true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.cargar().then((l) {
+      if (!mounted) return;
+      setState(() {
+        _l = l;
+        _cargando = false;
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = _l;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.favorite_rounded, color: colorMeGusta),
+            const SizedBox(width: 8),
+            Text(l?.resumen ?? 'Me gusta', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+          ]),
+          const SizedBox(height: 8),
+          if (_cargando)
+            const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+          else if (l == null)
+            const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Text('Ahora no se pudo ver. Prueba en un momento.', style: TextStyle(color: C.texto2)))
+          else
+            Flexible(
+              child: ListView(shrinkWrap: true, children: [
+                for (final (p, _) in l.personas)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: AvatarPerfil(nombre: p.visible, fotoUrl: p.fotoUrl, radio: 20, marco: p.marco),
+                    title: Text(p.visible, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    trailing: const Icon(Icons.favorite_rounded, size: 18, color: colorMeGusta),
+                  ),
+              ]),
+            ),
+        ]),
+      ),
+    );
+  }
 }
 
 // ============================================================ visto por
@@ -2297,16 +2424,21 @@ class _PintorTramo extends CustomPainter {
 /// La tarjeta de una respuesta a una historia, en el chat: «Respondió a tu historia» con la canción.
 /// Tocarla suena la canción desde el tramo de la historia.
 class RespuestaHistoriaEnChat extends StatelessWidget {
-  const RespuestaHistoriaEnChat({super.key, required this.pista, required this.mio, this.alTocar, this.alMantener});
+  const RespuestaHistoriaEnChat(
+      {super.key, required this.pista, required this.mio, this.alTocar, this.alMantener, this.deNota = false});
   final Json pista;
   final bool mio;
   final VoidCallback? alTocar;
   final VoidCallback? alMantener;
 
+  /// La misma tarjeta para una respuesta a una nota («Respondió a tu nota»).
+  final bool deNota;
+
   @override
   Widget build(BuildContext context) {
     final color = mio ? C.acentoTexto : C.texto;
-    final texto = RespuestaHistoria.texto(pista);
+    final texto = deNota ? RespuestaNota.texto(pista) : RespuestaHistoria.texto(pista);
+    final que = deNota ? 'nota' : 'historia';
     return GestureDetector(
       onTap: alTocar,
       onLongPress: alMantener,
@@ -2317,7 +2449,7 @@ class RespuestaHistoriaEnChat extends StatelessWidget {
             Icon(Icons.reply_rounded, size: 15, color: color.withValues(alpha: 0.75)),
             const SizedBox(width: 4),
             Flexible(
-              child: Text(mio ? 'Respondiste a su historia' : 'Respondió a tu historia',
+              child: Text(mio ? 'Respondiste a su $que' : 'Respondió a tu $que',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color.withValues(alpha: 0.75))),
             ),
           ]),

@@ -2,22 +2,69 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, debugPrint, defaultTargetPlatform;
 import 'package:media_kit/media_kit.dart' show PlayerLog;
 import 'package:media_kit_video/media_kit_video.dart' show VideoController;
 import 'package:web/web.dart' as web;
 
 import '../nucleo/streams.dart';
+import 'audio_youtube_web.dart';
 import 'jugador.dart';
 import 'jugador_audio_web.dart';
 
-/// El reproductor oficial de YouTube incrustado (versión web de Caudal).
+/// El motor de la versión web de Caudal.
 ///
-/// Es la única forma permitida de que suenen canciones de YouTube desde una
-/// web. Se ve en un recuadro en la esquina (YouTube exige que el video se vea)
-/// que se puede agrandar. En la PC sigue sonando con la pantalla bloqueada o en
-/// otra pestaña; en el navegador del teléfono YouTube lo pausa al bloquearlo.
+/// Las canciones de YouTube suenan con un `<audio>` que pide el sonido a
+/// /api/audio (audio_youtube_web.dart): sigue con el teléfono bloqueado y lleva
+/// los controles a la pantalla de bloqueo. Sobre la portada se ve la miniatura
+/// del video con «Ver video», que pasa la canción al reproductor oficial de
+/// YouTube incrustado (un iframe: en el teléfono se pausa al bloquearlo, por
+/// eso al ocultarse la página se vuelve solo al `<audio>`). El iframe es
+/// también el respaldo si /api/audio no puede con una canción.
 
 bool get esJugadorWeb => true;
+
+/// ¿La canción de YouTube que suena va por el `<audio>`? (sesion_medios_web.dart:
+/// entonces lleva título, carátula y botones a la pantalla de bloqueo)
+bool youtubePorAudio = false;
+
+final FusibleAudio _fusible = FusibleAudio();
+
+/// El que quiso ver el video: las siguientes canciones también van en el
+/// reproductor de YouTube (mientras la página se vea), hasta «Solo sonido».
+bool _quiereVideo = false;
+
+bool get _oculta => web.document.hidden;
+
+bool get _esTelefono =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS ||
+    (defaultTargetPlatform == TargetPlatform.macOS && web.window.navigator.maxTouchPoints > 1);
+
+bool get _esApple {
+  final n = web.window.navigator;
+  return n.vendor.contains('Apple') || defaultTargetPlatform == TargetPlatform.iOS;
+}
+
+String? _formato;
+String get _formatoAudio => _formato ??= formatoAudioWeb(
+    apple: _esApple, opus: web.HTMLAudioElement().canPlayType('audio/webm; codecs="opus"'));
+
+final Set<_JugadorWeb> _motores = {};
+bool _vigilandoVista = false;
+
+/// Al bloquear el teléfono el iframe de YouTube se pausa: lo que suene en él
+/// pasa al `<audio>` en el mismo punto.
+void _vigilarVista() {
+  if (_vigilandoVista) return;
+  _vigilandoVista = true;
+  web.document.addEventListener('visibilitychange', ((web.Event _) {
+    if (!_oculta || !_esTelefono) return;
+    for (final m in _motores.toList()) {
+      m._alOcultarse();
+    }
+  }).toJS);
+}
 
 Jugador crearJugador() => _JugadorWeb();
 
@@ -39,6 +86,8 @@ web.HTMLDivElement _contenedor() {
   _estiloCaja(c);
   web.document.body!.append(c);
   _caja = c;
+  c.append(_crearPortada());
+  c.append(_crearBotonSonido());
   // mientras se escribe (chat, buscador...), el recuadro se aparta para no
   // tapar la barra de escribir; la musica sigue sonando
   web.document.addEventListener('focusin', ((web.Event e) {
@@ -115,12 +164,124 @@ void colocarVideo(double? x, double? y, double? ancho, double? alto) {
   _hueco = x == null ? null : (x, y!, ancho!, alto!);
   final c = _caja;
   if (c != null) _estiloCaja(c);
+  _pintarModo();
+}
+
+// ------------------------------------------------------------ qué enseña el recuadro
+
+enum _Caja { nada, video, portada }
+
+_Caja _modoCaja = _Caja.nada;
+
+/// El motor que manda en el recuadro (a quien le hablan sus botones).
+_JugadorWeb? _duenoCaja;
+
+/// Miniatura del video + «Ver video»: lo que se ve sobre la portada cuando la
+/// canción de YouTube suena por el `<audio>` (no hay video que enseñar).
+web.HTMLDivElement? _portada;
+web.HTMLButtonElement? _botonSonido;
+String _idPortada = '';
+
+web.HTMLDivElement _crearPortada() {
+  final p = web.document.createElement('div') as web.HTMLDivElement;
+  p.id = 'caudal-portada-yt';
+  final s = p.style;
+  s.position = 'absolute';
+  s.inset = '0';
+  s.display = 'none';
+  s.alignItems = 'center';
+  s.justifyContent = 'center';
+  s.backgroundColor = '#000';
+  s.backgroundSize = 'cover';
+  s.backgroundPosition = 'center';
+  s.zIndex = '2';
+  final b = web.document.createElement('button') as web.HTMLButtonElement;
+  b.textContent = '▶  Ver video';
+  b.setAttribute('aria-label', 'Ver el video de esta canción');
+  _estiloBoton(b);
+  b.addEventListener('click', ((web.Event e) {
+    e.stopPropagation();
+    _duenoCaja?._aVideo();
+  }).toJS);
+  p.append(b);
+  _portada = p;
+  return p;
+}
+
+web.HTMLButtonElement _crearBotonSonido() {
+  final b = web.document.createElement('button') as web.HTMLButtonElement;
+  b.textContent = '♪ Solo sonido';
+  b.title = 'Sigue sonando con la pantalla bloqueada';
+  b.setAttribute('aria-label', 'Escuchar solo el sonido (sigue con la pantalla bloqueada)');
+  _estiloBoton(b);
+  final s = b.style;
+  s.position = 'absolute';
+  s.left = '6px';
+  s.top = '6px';
+  s.padding = '4px 10px';
+  s.fontSize = '12px';
+  s.zIndex = '3';
+  s.display = 'none';
+  b.addEventListener('click', ((web.Event e) {
+    e.stopPropagation();
+    _duenoCaja?._aSonido(porToque: true);
+  }).toJS);
+  _botonSonido = b;
+  return b;
+}
+
+void _estiloBoton(web.HTMLButtonElement b) {
+  final s = b.style;
+  s.border = '0';
+  s.borderRadius = '999px';
+  s.padding = '9px 18px';
+  s.background = 'rgba(6,7,10,.78)';
+  s.color = '#F3F5F9';
+  s.fontFamily = 'system-ui, sans-serif';
+  s.fontSize = '14px';
+  s.fontWeight = '600';
+  s.cursor = 'pointer';
+  s.boxShadow = '0 6px 18px rgba(0,0,0,.45)';
+}
+
+void _pintarModo() {
+  final c = _caja;
+  if (c == null) return;
+  final p = _portada;
+  final b = _botonSonido;
+  switch (_modoCaja) {
+    case _Caja.nada:
+      c.style.display = 'none';
+    case _Caja.video:
+      c.style.display = 'block';
+      p?.style.display = 'none';
+      b?.style.display = _fusible.abierto ? 'none' : 'block';
+    case _Caja.portada:
+      // sin hueco (fuera del reproductor) no hay nada que enseñar
+      c.style.display = _hueco != null && !_grande ? 'block' : 'none';
+      p?.style.display = 'flex';
+      b?.style.display = 'none';
+  }
+}
+
+void _mostrarPortada(_JugadorWeb dueno, String id) {
+  _contenedor();
+  _duenoCaja = dueno;
+  _modoCaja = _Caja.portada;
+  if (id != _idPortada) {
+    _idPortada = id;
+    _portada?.style.backgroundImage = 'url("https://i.ytimg.com/vi/$id/hqdefault.jpg")';
+  }
+  _pintarModo();
 }
 
 void mostrarVideoGrande(bool grande) {
   _grande = grande;
+  // «Ver el video en grande» mientras suena solo el sonido: primero el video
+  if (grande && _modoCaja == _Caja.portada) _duenoCaja?._aVideo();
   final c = _caja;
   if (c != null) _estiloCaja(c);
+  _pintarModo();
 }
 
 void ocultarVideo(bool oculto) {
@@ -152,21 +313,53 @@ Future<void> _api() {
 
 int _contador = 0;
 
-/// El motor de la web: cada canción suena con el que le toca. Las de YouTube, con
-/// su recuadro oficial; las demás (Comunidad, tu música), con el audio del navegador.
+/// El motor de la web: todo suena con el `<audio>` del navegador (las de YouTube
+/// pidiendo el sonido a /api/audio); el reproductor oficial de YouTube solo para
+/// ver el video o si /api/audio no puede con la canción.
 class _JugadorWeb implements Jugador {
   _JugadorWeb() {
     _unir(_yt);
     _unir(_audio);
     _audio.stream.playing.listen((s) {
-      // suena lo propio: no hay video que enseñar
-      if (s && identical(_activo, _audio)) _caja?.style.display = 'none';
+      if (!s || !identical(_activo, _audio)) return;
+      if (_idYt.isNotEmpty) {
+        // YouTube por el <audio>: sobre la portada, su miniatura y «Ver video»
+        _sono = true;
+        _fusible.bien();
+        youtubePorAudio = true;
+        _mostrarPortada(this, _idYt);
+      } else {
+        // suena lo propio: no hay video que enseñar
+        _duenoCaja = this;
+        youtubePorAudio = false;
+        _modoCaja = _Caja.nada;
+        _pintarModo();
+      }
     });
+    _yt.stream.playing.listen((s) {
+      if (s && identical(_activo, _yt)) {
+        _duenoCaja = this;
+        youtubePorAudio = false;
+      }
+    });
+    _motores.add(this);
+    _vigilarVista();
   }
 
-  final Jugador _yt = _JugadorYouTube();
-  final Jugador _audio = JugadorAudio();
+  final _JugadorYouTube _yt = _JugadorYouTube();
+  final JugadorAudio _audio = JugadorAudio();
   late Jugador _activo = _yt;
+
+  /// El video de YouTube que suena por el <audio> ('' si lo que suena no es de YouTube
+  /// o va por el reproductor oficial).
+  String _idYt = '';
+  int _reintentos = 0;
+  bool _sono = false;
+  bool _quierePlay = true;
+
+  /// Cambia con cada canción y cada cambio de motor: lo que llega tarde se descarta.
+  int _vuelta = 0;
+  Timer? _vigia;
 
   final _pos = StreamController<Duration>.broadcast();
   final _dur = StreamController<Duration>.broadcast();
@@ -186,8 +379,13 @@ class _JugadorWeb implements Jugador {
     pasar(j.stream.playing, _sonando);
     pasar(j.stream.buffering, _esperando);
     pasar(j.stream.completed, _fin);
-    pasar(j.stream.error, _error);
     pasar(j.stream.log, _log);
+    j.stream.error.listen((e) {
+      if (!identical(j, _activo) || _error.isClosed) return;
+      // los fallos del <audio> se intentan arreglar aquí antes de contárselos al reproductor
+      if (identical(j, _audio) && _arreglar(e)) return;
+      _error.add(e);
+    });
   }
 
   @override
@@ -202,23 +400,185 @@ class _JugadorWeb implements Jugador {
   @override
   VideoController? get video => null;
 
-  @override
-  Future<void> open(Fuente f, {Duration? inicio, bool play = true}) async {
-    final nuevo = f.url.startsWith('yt:') ? _yt : _audio;
-    if (!identical(nuevo, _activo)) {
-      final viejo = _activo;
-      _activo = nuevo;
-      unawaited(viejo.stop());
-    }
-    await nuevo.open(f, inicio: inicio, play: play);
+  void _cambiarA(Jugador nuevo) {
+    if (identical(nuevo, _activo)) return;
+    final viejo = _activo;
+    _activo = nuevo;
+    unawaited(viejo.stop());
   }
 
   @override
-  Future<void> play() => _activo.play();
+  Future<void> open(Fuente f, {Duration? inicio, bool play = true}) async {
+    _vuelta++;
+    _vigia?.cancel();
+    _reintentos = 0;
+    _sono = false;
+    _quierePlay = play;
+    final id = idDeFuenteWeb(f.url);
+    if (id.isEmpty) {
+      _idYt = '';
+      _cambiarA(_audio);
+      await _audio.open(f, inicio: inicio, play: play);
+      return;
+    }
+    // el video solo si se pidió y la página se ve (oculta, el iframe del teléfono no suena)
+    final iframe = _fusible.abierto || (_quiereVideo && !_oculta);
+    if (iframe) {
+      _idYt = '';
+      _cambiarA(_yt);
+      _verRecuadro();
+      await _yt.open(f, inicio: inicio, play: play);
+      return;
+    }
+    await _abrirPorAudio(id, inicio, play);
+  }
+
+  Future<void> _abrirPorAudio(String id, Duration? inicio, bool play) async {
+    final v = ++_vuelta;
+    _idYt = id;
+    _quierePlay = play;
+    _cambiarA(_audio);
+    youtubePorAudio = true;
+    _mostrarPortada(this, id);
+    await _audio.open(Fuente(url: urlAudioWeb(id, _formatoAudio), videoId: id), inicio: inicio, play: play);
+    if (play) _vigilarArranque(v);
+  }
+
+  /// Si en un buen rato no llega nada que sonar (el servidor no contesta), la canción
+  /// pasa al reproductor oficial en vez de quedarse cargando.
+  void _vigilarArranque(int v) {
+    _vigia?.cancel();
+    _vigia = Timer(const Duration(seconds: 14), () {
+      if (v != _vuelta || _idYt.isEmpty || _audio.conDatos || !_quierePlay) return;
+      debugPrint('Caudal web: /api/audio no contestó a tiempo; sigue con el reproductor de YouTube');
+      unawaited(_comprobarServidor(_idYt));
+      _aIframe();
+    });
+  }
+
+  /// Un fallo del <audio>: true si se arregla aquí (el reproductor no se entera).
+  bool _arreglar(String e) {
+    final codigo = _audio.ultimoError;
+    if (_idYt.isEmpty) {
+      // Comunidad, Audius...: un corte de red a mitad se retoma donde iba (enlace nuevo)
+      final url = _audio.direccion;
+      if (codigo == 2 && url.startsWith('http') && _reintentos < 2) {
+        final v = _vuelta;
+        final donde = _audio.state.position;
+        final sonaba = _quierePlay;
+        Timer(esperaReintento(_reintentos++), () {
+          if (v == _vuelta) unawaited(_audio.open(Fuente(url: url, archivo: url), inicio: donde, play: sonaba));
+        });
+        return true;
+      }
+      return false;
+    }
+    final id = _idYt;
+    final accion = decidirFallo(codigo: codigo, sono: _sono, reintentos: _reintentos);
+    debugPrint('Caudal web: el sonido de $id falló ($codigo, $e) → ${accion.name}');
+    if (accion == AccionFallo.reintentar) {
+      final v = _vuelta;
+      final donde = _audio.state.position;
+      final espera = esperaReintento(_reintentos++);
+      _esperando.add(true);
+      Timer(espera, () async {
+        if (v != _vuelta || _idYt != id) return;
+        final n = ++_vuelta;
+        await _audio.open(Fuente(url: urlAudioWeb(id, _formatoAudio), videoId: id), inicio: donde, play: _quierePlay);
+        if (_quierePlay) _vigilarArranque(n);
+      });
+      return true;
+    }
+    if (!_sono) unawaited(_comprobarServidor(id));
+    _aIframe();
+    return true;
+  }
+
+  /// ¿Falló el servidor o solo esa canción? Si es el servidor, un rato sin pedirle nada.
+  Future<void> _comprobarServidor(String id) async {
+    int? estado;
+    try {
+      final cab = JSObject()..['range'] = 'bytes=0-1'.toJS;
+      final init = web.RequestInit(headers: cab, cache: 'no-store');
+      final r = await web.window.fetch(urlAudioWeb(id, _formatoAudio).toJS, init).toDart
+          .timeout(const Duration(seconds: 10));
+      estado = r.status;
+    } catch (_) {}
+    if (estado == 206 || estado == 200) return;
+    if (falloDelServidor(estado)) {
+      debugPrint('Caudal web: /api/audio no responde ($estado); 10 min con el reproductor de YouTube');
+      _fusible.saltar();
+    }
+  }
+
+  /// La canción sigue en el reproductor oficial de YouTube, en el mismo punto.
+  void _aIframe() {
+    final id = _idYt;
+    if (id.isEmpty) return;
+    _vuelta++;
+    _vigia?.cancel();
+    final donde = _audio.state.position;
+    _idYt = '';
+    youtubePorAudio = false;
+    _esperando.add(true);
+    _cambiarA(_yt);
+    _verRecuadro();
+    unawaited(_yt.open(Fuente(url: 'yt:$id'), inicio: donde, play: _quierePlay));
+  }
+
+  /// El reproductor de YouTube se crea y suena a la vista (como siempre): dentro de
+  /// un recuadro oculto el navegador puede no dejarlo arrancar.
+  void _verRecuadro() {
+    _contenedor();
+    _duenoCaja = this;
+    _modoCaja = _Caja.video;
+    _pintarModo();
+  }
+
+  /// «Ver video»: del <audio> al reproductor de YouTube (lo pidió con un toque).
+  void _aVideo() {
+    if (_idYt.isEmpty) return;
+    _quiereVideo = true;
+    _quierePlay = _audio.state.playing || _quierePlay;
+    _aIframe();
+  }
+
+  /// Del reproductor de YouTube al <audio>, en el mismo punto.
+  void _aSonido({bool porToque = false}) {
+    if (!identical(_activo, _yt) || _fusible.abierto) return;
+    final id = _yt.idActual;
+    if (id.isEmpty) return;
+    if (porToque) _quiereVideo = false;
+    final donde = _yt.state.position;
+    final sonaba = _yt.state.playing || _yt.state.buffering;
+    _esperando.add(true);
+    unawaited(_abrirPorAudio(id, donde, sonaba));
+  }
+
+  /// La página se ocultó en el teléfono (pantalla bloqueada, otra app): lo que suena en
+  /// el iframe pasa al <audio>, que sí sigue.
+  void _alOcultarse() {
+    if (!identical(_activo, _yt) || _fusible.abierto) return;
+    if (!_yt.state.playing && !_yt.state.buffering) return;
+    debugPrint('Caudal web: página oculta; YouTube pasa al <audio>');
+    _aSonido();
+  }
+
   @override
-  Future<void> pause() => _activo.pause();
+  Future<void> play() async {
+    _quierePlay = true;
+    if (identical(_activo, _audio) && _idYt.isNotEmpty && !_audio.conDatos) _vigilarArranque(_vuelta);
+    await _activo.play();
+  }
+
   @override
-  Future<void> playOrPause() => _activo.playOrPause();
+  Future<void> pause() async {
+    _quierePlay = false;
+    await _activo.pause();
+  }
+
+  @override
+  Future<void> playOrPause() => _activo.state.playing ? pause() : play();
   @override
   Future<void> seek(Duration d) => _activo.seek(d);
 
@@ -235,10 +595,18 @@ class _JugadorWeb implements Jugador {
   }
 
   @override
-  Future<void> stop() => _activo.stop();
+  Future<void> stop() async {
+    _vuelta++;
+    _vigia?.cancel();
+    _idYt = '';
+    await _activo.stop();
+  }
 
   @override
   Future<void> dispose() async {
+    _motores.remove(this);
+    _vigia?.cancel();
+    if (identical(_duenoCaja, this)) _duenoCaja = null;
     await _yt.dispose();
     await _audio.dispose();
     for (final c in [_pos, _dur, _sonando, _esperando, _fin, _error, _log]) {
@@ -386,10 +754,13 @@ class _JugadorYouTube implements Jugador {
     final caja = _caja;
     if (caja == null) return;
     for (var i = 0; i < caja.children.length; i++) {
-      (caja.children.item(i) as web.HTMLElement?)?.style.visibility = 'hidden';
+      final hijo = caja.children.item(i) as web.HTMLElement?;
+      // solo los reproductores (la portada y el botón los lleva _pintarModo)
+      if (hijo != null && hijo.id.startsWith('caudal-yt-')) hijo.style.visibility = 'hidden';
     }
     _div?.style.visibility = 'visible';
-    caja.style.display = 'block';
+    _modoCaja = _Caja.video;
+    _pintarModo();
   }
 
   @override

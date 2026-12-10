@@ -225,8 +225,11 @@ int _semilla(String t) {
 List<(Json, Json)> ordenarPares(List<(Json, Json)> pares,
     {String campo = 'agregada', String sentido = 'desc', String? semilla}) {
   if (campo == 'azar') {
+    // el orden al azar cambia cada día (antes la semilla era solo el id de la lista: el mismo orden para
+    // siempre); el mismo día se mantiene, para que no se reordene mientras la escuchas
     final hoy = DateTime.now();
-    final rng = Random(_semilla(semilla ?? '${hoy.year}${hoy.month}${hoy.day}'));
+    final dia = '${hoy.year}${hoy.month}${hoy.day}';
+    final rng = Random(_semilla(semilla == null ? dia : '$semilla|$dia'));
     return List.of(pares)..shuffle(rng);
   }
   final conocidos = [for (final x in pares) if (_claveOrden(campo, x.$2).$1 == 0) x];

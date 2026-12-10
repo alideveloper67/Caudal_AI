@@ -6,8 +6,10 @@
 // audio y respetar lo que el artista restringió (ver [permitida]).
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
+import '../ui/imagen_candidatos_web.dart' show AlternativasImagen;
 import 'coleccion.dart' show Json;
 
 class MusicaLibre {
@@ -68,6 +70,8 @@ class MusicaLibre {
     final fotos = t['artwork'] is Map ? t['artwork'] as Map : const {};
     final url = '$_base/tracks/$id/stream?$_app';
     final camino = '${t['permalink'] ?? ''}';
+    // web: si el nodo de la carátula está caído, la misma está en sus espejos
+    if (kIsWeb) _apuntarEspejos(fotos);
     return {
       'tipo': 'pista',
       'clave': 'aud:$id',
@@ -84,6 +88,17 @@ class MusicaLibre {
       'audius_genero': '${t['genre'] ?? ''}',
       'enlace': camino.startsWith('/') ? 'https://audius.co$camino' : 'https://audius.co',
     };
+  }
+
+  static void _apuntarEspejos(Map fotos) {
+    final espejos = fotos['mirrors'];
+    final url = '${fotos['480x480'] ?? fotos['150x150'] ?? ''}';
+    final u = Uri.tryParse(url);
+    if (espejos is! List || u == null || !url.startsWith('https://')) return;
+    AlternativasImagen.apuntar(url, [
+      for (final e in espejos)
+        if (e is String && e.startsWith('https://') && Uri.tryParse(e)?.host != u.host) '$e${u.path}',
+    ]);
   }
 
   static bool es(Json? p) => '${p?['audius_id'] ?? ''}'.isNotEmpty;

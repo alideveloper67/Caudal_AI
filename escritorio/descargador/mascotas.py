@@ -60,14 +60,121 @@ def _catalogo_vivo():
     return c
 
 
+# ---------------------------------------------------------------- mascotitas propias
+# Las que el equipo de Caudal (la cuenta que revisa la música) crea con sus imágenes desde la app del
+# teléfono: viven en la nube (supabase/mascotas_propias.sql) y aquí se bajan a la carpeta de la cuenta
+# (hoja + personaje grande) para verse sin red. Mismas claves que en el teléfono: «propia_<id>».
+_PROPIAS = {"lista": [], "indice": {}, "version": 0}
+
+
+def _carpeta_propias():
+    c = carpeta_perfil() / "mascotas_propias"
+    try:
+        c.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return c
+
+
+def ficha_propia(fila):
+    """La ficha de catálogo de una fila de `mascotas_propias_ver` (None si no sirve)."""
+    if not isinstance(fila, dict) or not fila.get("id") or not fila.get("hoja"):
+        return None
+    def entero(k, defecto):
+        try:
+            return int(fila.get(k) or defecto)
+        except (TypeError, ValueError):
+            return defecto
+    para_todos = fila.get("para_todos") is True
+    return {
+        "clave": "propia_%s" % fila["id"],
+        "nombre": str(fila.get("nombre") or "Mi mascotita"),
+        "origen": "Hecha por el equipo de Caudal",
+        "ancho": entero("ancho", 48), "alto": entero("alto", 50),
+        "cuadros": max(2, entero("cuadros", 4)), "densidad": max(1, entero("densidad", 4)),
+        "arcoiris": False, "estela": "",
+        "solo_cuentas": [] if para_todos else [str(fila.get("user_id") or "")],
+        "propia": True, "mia": fila.get("mia") is True, "para_todos": para_todos,
+        "hoja": str(fila["hoja"]), "grande": str(fila.get("grande") or ""),
+    }
+
+
+def poner_propias(fichas):
+    """Cambia la lista de propias (las de la nube) y avisa al catálogo."""
+    lista = [f for f in fichas if f]
+    _PROPIAS.update(lista=lista, indice={m["clave"]: m for m in lista}, version=_PROPIAS["version"] + 1)
+    for m in lista:
+        _PIXMAPS.pop(m["clave"], None)
+
+
+def ruta_hoja(clave):
+    """El PNG de la hoja: el de la app o, si es propia, el bajado a la carpeta de la cuenta."""
+    if clave in _PROPIAS["indice"]:
+        return _carpeta_propias() / f"{clave}.png"
+    return ARTE / f"{clave}.png"
+
+
+def ruta_grande(clave):
+    """El personaje grande (para el fondo) de una propia ya bajada, o None."""
+    if clave not in _PROPIAS["indice"]:
+        return None
+    p = _carpeta_propias() / f"{clave}_grande.png"
+    return p if p.exists() else None
+
+
+def _leer_propias_guardadas():
+    try:
+        datos = json.loads((_carpeta_propias() / "propias.json").read_text(encoding="utf-8"))
+        poner_propias([ficha_propia(f) for f in datos if isinstance(f, dict)])
+    except Exception:  # noqa: BLE001 - sin copia: se queda vacío hasta que llegue la nube
+        poner_propias([])
+
+
+def traer_propias(sesion, descargar=None):
+    """(Bloquea; va en segundo plano) Trae de la nube las propias, baja las imágenes que falten y
+    guarda la copia local. Devuelve la lista de filas, o None si no hay red o el servidor aún no
+    tiene la tabla (entonces se queda lo guardado)."""
+    from . import social as S
+    try:
+        filas = sesion.rpc("mascotas_propias_ver") or []
+    except Exception:  # noqa: BLE001
+        return None
+    if descargar is None:
+        import requests
+
+        def descargar(url):
+            r = requests.get(url, timeout=20)
+            r.raise_for_status()
+            return r.content
+    carpeta = _carpeta_propias()
+    buenas = []
+    for f in filas:
+        m = ficha_propia(f)
+        if m is None:
+            continue
+        try:
+            for ruta, nombre in ((m["hoja"], f"{m['clave']}.png"), (m["grande"], f"{m['clave']}_grande.png")):
+                destino = carpeta / nombre
+                if ruta and not destino.exists():
+                    destino.write_bytes(descargar(S.url_publica("avatares", ruta)))
+            buenas.append(f)
+        except Exception:  # noqa: BLE001 - la que no se pudo bajar se intenta la próxima vez
+            continue
+    try:
+        (carpeta / "propias.json").write_text(json.dumps(buenas, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return buenas
+
+
 def olvidar_catalogo():
     """Fuerza a releer el catálogo en la próxima consulta."""
     _CATALOGO.update(ruta=None, huella=None, mirado=0.0)
 
 
 def catalogo():
-    """Las mascotas disponibles: [{clave, nombre, origen, ancho, alto, arcoiris}]."""
-    return list(_catalogo_vivo()["lista"])
+    """Las mascotas disponibles: [{clave, nombre, origen, ancho, alto, arcoiris}] (las propias primero)."""
+    return list(_PROPIAS["lista"]) + list(_catalogo_vivo()["lista"])
 
 
 def cuenta_id(ctx):
@@ -114,7 +221,7 @@ def catalogo_de(ctx):
 def por_clave(clave):
     if not clave:
         return None
-    return _catalogo_vivo()["indice"].get(clave)
+    return _PROPIAS["indice"].get(clave) or _catalogo_vivo()["indice"].get(clave)
 
 
 def estela_hoja(clave):
@@ -148,9 +255,10 @@ def cuadros(clave):
     """Los cuadros de la animación como QPixmap (2 o más, lado a lado en la hoja), o None si no existe el dibujo."""
     if clave in _PIXMAPS:
         return _PIXMAPS[clave]
-    hoja = QPixmap(str(ARTE / f"{clave}.png"))
+    hoja = QPixmap(str(ruta_hoja(clave)))
     if hoja.isNull():
-        _PIXMAPS[clave] = None
+        if clave not in _PROPIAS["indice"]:      # una propia que aún se baja: no se recuerda el fallo
+            _PIXMAPS[clave] = None
         return None
     n = num_cuadros(por_clave(clave))
     ancho = hoja.width() // n
@@ -166,6 +274,8 @@ class GestorMascota(QObject):
         super().__init__(padre)
         self.ctx = ctx
         self.clave = ""
+        self.en_fondo = True
+        _leer_propias_guardadas()
         self._cargar()
         fondo = getattr(ctx, "fondo", None)
         if fondo is not None:
@@ -179,13 +289,16 @@ class GestorMascota(QObject):
         try:
             datos = json.loads(self._archivo().read_text(encoding="utf-8"))
             clave = str(datos.get("clave") or "")
+            self.en_fondo = datos.get("en_fondo", True) is not False
         except Exception:  # noqa: BLE001
             clave = ""
-        self.clave = clave if por_clave(clave) else ""
+        # una propia aún sin bajar se recuerda igual (llega con la nube)
+        self.clave = clave if (por_clave(clave) or clave.startswith("propia_")) else ""
 
     def _guardar(self):
         try:
-            self._archivo().write_text(json.dumps({"clave": self.clave}, ensure_ascii=False), encoding="utf-8")
+            self._archivo().write_text(json.dumps({"clave": self.clave, "en_fondo": self.en_fondo},
+                                                  ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass
 
@@ -223,11 +336,37 @@ class GestorMascota(QObject):
         self.cambiada.emit()
         return True
 
+    def sincronizar_propias(self):
+        """Trae las mascotitas propias de la nube sin frenar la ventana; al llegar, se repinta."""
+        sesion = (getattr(self.ctx, "cuenta", None) or {}).get("sesion")
+        if sesion is None:
+            return
+        from .hilos import en_segundo_plano
+
+        def listo(filas):
+            if filas is None:
+                return
+            poner_propias([ficha_propia(f) for f in filas])
+            self._datos_cache = None
+            self.cambiada.emit()
+        en_segundo_plano(traer_propias, sesion, ok=listo, error=lambda _e: None, lento=True)
+
+    def poner_en_fondo(self, si):
+        self.en_fondo = bool(si)
+        self._guardar()
+        self.cambiada.emit()
+
+    def personaje_fondo(self):
+        """La imagen grande de la mascotita propia elegida, para el personaje del fondo (o None)."""
+        if not self.en_fondo or not self.activa or not self.clave.startswith("propia_"):
+            return None
+        return ruta_grande(self.clave)
+
     def datos(self):
         """La mascota activa (o None). Se recuerda mientras no cambie nada de lo que la decide:
         la barra la pide en cada cuadro."""
         clave_cache = (self.clave, self.puede, cuenta_id(self.ctx), cuenta_usuario(self.ctx),
-                       _catalogo_vivo()["version"])
+                       _catalogo_vivo()["version"], _PROPIAS["version"])
         cache = getattr(self, "_datos_cache", None)
         if cache is not None and cache[0] == clave_cache:
             return cache[1]
@@ -257,7 +396,7 @@ def preparar_reducidas(datos, ancho, alto):
         try:
             from PySide6.QtCore import Qt
             from PySide6.QtGui import QImage
-            hoja = QImage(str(ARTE / f"{clave}.png"))
+            hoja = QImage(str(ruta_hoja(clave)))
             if hoja.isNull() or hoja.height() <= alto * 2:
                 return
             n = num_cuadros(por_clave(clave))

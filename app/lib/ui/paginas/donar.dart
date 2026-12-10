@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../premium/canje_pase.dart';
+import '../premium/estilo_premium.dart';
 import '../servicios.dart';
 import '../tema.dart';
 
@@ -13,7 +14,6 @@ import '../tema.dart';
 /// El QR es la imagen `assets/donar/yape_qr.png`: para cambiarlo basta reemplazar ese archivo.
 const numeroComprobante = '902464984';
 const _qrAsset = 'assets/donar/yape_qr.png';
-const _oro = Color(0xFFFFC857);
 
 /// Abre el QR de Yape con las instrucciones.
 Future<void> mostrarDonar(BuildContext context) => showDialog<void>(
@@ -35,7 +35,7 @@ class AvisoDonar extends StatelessWidget {
           Text(texto, style: estiloSecundario),
           TextButton.icon(
             onPressed: () => mostrarDonar(context),
-            icon: const Icon(Icons.favorite_rounded, size: 16, color: _oro),
+            icon: Icon(Icons.favorite_border_rounded, size: 16, color: C.acento),
             label: const Text('Donar aquí'),
             style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
           ),
@@ -68,17 +68,18 @@ class _DonarDialogo extends StatelessWidget {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.favorite_rounded, size: 40, color: _oro),
-            const SizedBox(height: 10),
+            const IconoPremium(Icons.favorite_border_rounded),
+            const SizedBox(height: 12),
             const Text('Apoya a Caudal con Yape',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 8),
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.3)),
+            const SizedBox(height: 6),
             const Text(
-              'Caudal es gratis. Si lo apoyas, tu cuenta pasa a ser «Donador de Caudal»: fondo propio en toda la app, '
-              'GIF en tu perfil y una mascotita en la barra de la canción.',
+              'Caudal es gratis. Si lo apoyas, tu cuenta pasa a ser «Donador de Caudal»:',
               textAlign: TextAlign.center,
               style: estiloSecundario,
             ),
+            const SizedBox(height: 12),
+            const _Beneficios(),
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.all(10),
@@ -133,4 +134,37 @@ class _DonarDialogo extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Lo que se desbloquea, en filas cortas: ícono lineal, título y qué hace.
+class _Beneficios extends StatelessWidget {
+  const _Beneficios();
+
+  static const _lista = [
+    (Icons.wallpaper_outlined, 'Fondo propio', 'Una imagen tuya detrás de toda la app.'),
+    (Icons.gif_box_outlined, 'GIF en tu perfil', 'Una imagen animada en tu perfil.'),
+    (Icons.pets_outlined, 'Mascotita', 'Camina por la barra de la canción.'),
+    (Icons.tune_rounded, 'Personalizar', 'Marcos, efectos del nombre y temas de color.'),
+  ];
+
+  @override
+  Widget build(BuildContext context) => TarjetaPremium(
+        padding: const EdgeInsets.symmetric(horizontal: Esp.m, vertical: Esp.s),
+        child: Column(children: [
+          for (final (icono, titulo, texto) in _lista)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(children: [
+                Icon(icono, size: 20, color: C.acento),
+                const SizedBox(width: Esp.m),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(titulo, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                    Text(texto, style: estiloSubTarjeta),
+                  ]),
+                ),
+              ]),
+            ),
+        ]),
+      );
 }

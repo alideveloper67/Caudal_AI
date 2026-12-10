@@ -239,6 +239,8 @@ class Ventana(QWidget):
         self._celebracion = None
         QTimer.singleShot(2000, self, lambda: self._con_calma(self._iniciar_cumple))
         QTimer.singleShot(1500, self.fondo.sincronizar)
+        # las mascotitas que crea el equipo de Caudal con sus imágenes (se bajan a la carpeta de la cuenta)
+        QTimer.singleShot(4000, ctx.mascota.sincronizar_propias)
         QTimer.singleShot(6000, lambda: self.buscar_version(True))
         QTimer.singleShot(9000, self, lambda: self._con_calma(self._buscar_avisos))
         QTimer.singleShot(25000, self._cuentas_al_dia)
@@ -309,6 +311,8 @@ class Ventana(QWidget):
         from .video import MiniReproductor
         self.mini = MiniReproductor(self.ctx)
         self.mini.expandir.connect(self._mini_expandir)
+        # el widget del reproductor en el escritorio: vuelve si la persona lo dejó abierto (nunca frena el arranque)
+        QTimer.singleShot(2500, self, self._widget_al_arrancar)
         # Modo gamer: atajos globales, ahorro al jugar, XP... (todo apagado hasta que se active)
         from ..modo_gamer import GestorGamer
         self.gamer = GestorGamer(self.ctx, self)
@@ -371,10 +375,11 @@ class Ventana(QWidget):
         self.bt_mensajes = BotonIcono("chat", 20, "Mensajes", 42)
         self.bt_mensajes.clicked.connect(lambda: self.navegar({"pagina": "mensajes"}))
         h.addWidget(self.bt_mensajes)
-        # cuántos mensajes sin leer (se mira cada minuto)
+        # cuántos mensajes sin leer (chats y grupos): globito rojo, se mira cada 30 s, al llegar un
+        # aviso de mensaje y al salir de Mensajes
         self._sin_leer = 0
         self._reloj_mensajes = QTimer(self)
-        self._reloj_mensajes.setInterval(60000)
+        self._reloj_mensajes.setInterval(30000)
         self._reloj_mensajes.timeout.connect(self._mirar_mensajes)
         self._reloj_mensajes.start()
         QTimer.singleShot(4000, self._mirar_mensajes)
@@ -736,7 +741,12 @@ class Ventana(QWidget):
         self.bt_adelante.setEnabled(self.indice < len(self.historia) - 1)
         self.bt_resumen.set_activo(pag == "resumen", punto=False)
         self.bt_perfil.set_activo(pag == "perfil" and not destino.get("usuario"), punto=False)
-        self.bt_mensajes.set_activo(pag in ("mensajes", "grupos") or self._sin_leer > 0, punto=self._sin_leer > 0)
+        self.bt_mensajes.set_activo(pag in ("mensajes", "grupos") or self._sin_leer > 0, punto=False)
+        # al entrar o salir de Mensajes/Grupos (se leyó algo): el número se pone al día enseguida
+        estaba = getattr(self, "_pag_mensajes", False)
+        self._pag_mensajes = pag in ("mensajes", "grupos")
+        if estaba or self._pag_mensajes:
+            QTimer.singleShot(1500, self, self._mirar_mensajes)
         self.bt_descargas.set_activo(pag == "descargas", punto=False)
         self.bt_ajustes.set_activo(pag == "ajustes", punto=False)
         if hasattr(self, "barra") and hasattr(self, "panel_der"):
@@ -772,14 +782,30 @@ class Ventana(QWidget):
             return
 
         def contar():
-            from .. import chat          # en su hilo: la página de Mensajes no hace falta para contar
-            return chat.Chat(sesion).sin_leer()
+            # en su hilo: la página de Mensajes no hace falta para contar. Chats privados + grupos; lo
+            # que no se pudo saber no cuenta (y si no se supo nada, el número se queda como estaba).
+            from .. import chat, grupos
+            from ..insignia_mensajes import total_sin_leer
+            de_chats = de_grupos = None
+            try:
+                de_chats = chat.Chat(sesion).sin_leer()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                de_grupos = grupos.Grupos(sesion).sin_leer()
+            except Exception:  # noqa: BLE001
+                pass
+            if de_chats is None and de_grupos is None:
+                raise RuntimeError("sin datos")
+            return total_sin_leer(de_chats, de_grupos)
 
         def listo(n):
+            from ..insignia_mensajes import descripcion_insignia, texto_insignia
             self._sin_leer = int(n or 0)
-            en_mensajes = bool(self.historia) and self.historia[self.indice][0].get("pagina") == "mensajes"
-            self.bt_mensajes.set_activo(en_mensajes or self._sin_leer > 0, punto=self._sin_leer > 0)
-            self.bt_mensajes.setToolTip(f"Mensajes ({self._sin_leer} sin leer)" if self._sin_leer else "Mensajes")
+            en_mensajes = bool(self.historia) and self.historia[self.indice][0].get("pagina") in ("mensajes", "grupos")
+            self.bt_mensajes.set_activo(en_mensajes or self._sin_leer > 0, punto=False)
+            self.bt_mensajes.set_insignia(texto_insignia(self._sin_leer))
+            self.bt_mensajes.setToolTip(descripcion_insignia(self._sin_leer))
 
         en_segundo_plano(contar, ok=listo, error=lambda _e: None, dueno=self, urgente=True)
 
@@ -1170,6 +1196,21 @@ class Ventana(QWidget):
                 self.alternar_completa()
             self.mini.abrir()
 
+    def alternar_widget(self):
+        """El widget del reproductor en el escritorio (ui/widget_escritorio.py): lo abre o lo cierra."""
+        try:
+            from . import widget_escritorio
+            widget_escritorio.alternar(self.ctx)
+        except Exception as e:  # noqa: BLE001 - el widget nunca tumba Caudal
+            print("widget:", e)
+
+    def _widget_al_arrancar(self):
+        try:
+            from . import widget_escritorio
+            widget_escritorio.abrir_si_estaba(self.ctx)
+        except Exception as e:  # noqa: BLE001
+            print("widget:", e)
+
     def _mini_expandir(self):
         self.mini.close()
         self.traer_al_frente()
@@ -1362,6 +1403,7 @@ class Ventana(QWidget):
         menu.addAction(iconos.icono("anterior", 16, C["texto2"]), "Anterior", self.r.anterior)
         menu.addSeparator()
         menu.addAction(iconos.icono("mini", 16, C["texto2"]), "Mini reproductor", self.alternar_mini)
+        menu.addAction(iconos.icono("cuadricula", 16, C["texto2"]), "Widget en el escritorio", self.alternar_widget)
         menu.addAction("Mostrar Caudal", self.traer_al_frente)
         menu.addSeparator()
         menu.addAction("Salir", self.salir)
@@ -1623,6 +1665,8 @@ class Ventana(QWidget):
         self.personaje_fondo = PersonajeEsquina(self, getattr(self, "barra", None),
                                                 getattr(self.ctx, "reproductor", None))
         self.personaje_fondo.colocar()
+        # una mascotita propia elegida también puede ser el personaje del fondo
+        self.ctx.mascota.cambiada.connect(self.personaje_fondo.colocar)
         self.fondo.antes_de_cambiar.connect(self._fondo_antes)
         self.fondo.cambiado.connect(self._fondo_cambiado)
 

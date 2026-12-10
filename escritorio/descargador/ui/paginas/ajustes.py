@@ -419,6 +419,36 @@ class PaginaAjustes(Pagina):
         self.cuerpo.addWidget(s)
         yield
 
+        # ---------------- widget del reproductor en el escritorio
+        s = Seccion("Widget en el escritorio")
+        caja_widget = QWidget()
+        hw = QHBoxLayout(caja_widget)
+        hw.setContentsMargins(0, 0, 0, 0)
+        hw.setSpacing(8)
+        bt_widget = QPushButton("  Mostrar")
+        bt_widget.setIcon(iconos.icono("cuadricula", 16, C["texto"]))
+        bt_widget.setCursor(Qt.PointingHandCursor)
+        bt_widget.clicked.connect(lambda: self._widget("abrir"))
+        bt_widget_no = QPushButton("Quitar")
+        bt_widget_no.setCursor(Qt.PointingHandCursor)
+        bt_widget_no.clicked.connect(lambda: self._widget("cerrar"))
+        hw.addWidget(bt_widget)
+        hw.addWidget(bt_widget_no)
+        s.fila("Widget del reproductor", "Una tarjetita con la carátula, los controles, lo que sigue en tu "
+               "cola y tu mascotita bailando. Se arrastra a donde quieras; con clic derecho cambias su "
+               "tamaño o dónde se queda.", caja_widget)
+        self.widget_capa = _combo([("Como una ventana más", "normal"), ("Siempre encima", "encima"),
+                                   ("Pegado al escritorio", "escritorio")], a["widget_capa"])
+        self.widget_capa.currentIndexChanged.connect(
+            lambda _i: self._widget("capa", self.widget_capa.currentData()))
+        s.fila("Dónde se queda", "«Pegado al escritorio» lo deja por debajo de tus ventanas, como parte "
+               "del fondo.", self.widget_capa)
+        self.widget_compacto = _interruptor(a["widget_compacto"])
+        self.widget_compacto.toggled.connect(lambda si: self._widget("compacto", bool(si)))
+        s.fila("Versión pequeña", "Una sola fila: carátula, título y controles.", self.widget_compacto)
+        self.cuerpo.addWidget(s)
+        yield
+
         # ---------------- letra de las canciones
         self._seccion_letra()
 
@@ -783,6 +813,27 @@ class PaginaAjustes(Pagina):
         elif isinstance(widget, QComboBox):
             widget.currentIndexChanged.connect(
                 lambda _i: (self._poner(clave, widget.currentData()), despues and despues()))
+
+    def _widget(self, que, valor=None):
+        """Abre, quita o ajusta el widget del reproductor; si falla, Caudal sigue igual."""
+        try:
+            from .. import widget_escritorio as W
+            if que == "abrir":
+                W.abrir(self.ctx)
+            elif que == "cerrar":
+                W.cerrar(self.ctx)
+            elif que == "capa":
+                self._poner("widget_capa", valor)
+                w = getattr(self.ctx, "widget_reproductor", None)
+                if w is not None:
+                    w.poner_capa(valor)
+            elif que == "compacto":
+                self._poner("widget_compacto", bool(valor))
+                w = getattr(self.ctx, "widget_reproductor", None)
+                if w is not None:
+                    w.poner_compacto(bool(valor))
+        except Exception as e:  # noqa: BLE001
+            print("widget:", e)
 
     def _refrescar_colores_caratula(self):
         g = getattr(self.ctx, "colores_caratula", None)

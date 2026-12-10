@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'catalogo.dart';
 import 'coleccion.dart';
+import 'frescura_gustos.dart';
 import 'gustos.dart';
 import 'mixes.dart';
 
@@ -55,7 +56,8 @@ class Gusto {
   final Map<String, int> saltosArtista;
 
   static Gusto desde(List<Escucha> historial, Map<String, dynamic> saltosGuardados,
-      {DateTime? ahora, List<ArtistaGusto> elegidos = const [], List<Json> megusta = const []}) {
+      {DateTime? ahora, List<ArtistaGusto> elegidos = const [], List<Json> megusta = const [],
+      bool conRasgos = true}) {
     final hoy = ahora ?? DateTime.now();
     final peso = <String, double>{};
     final oidas = <String>{};
@@ -63,9 +65,13 @@ class Gusto {
     final rasgos = <String, double>{};
     for (final e in historial) {
       // una escucha (contada a los 30 s) pesa más cuanto más reciente es
-      final wr = pow(0.5, max(0.0, hoy.difference(e.fecha).inHours / 24.0) / 45).toDouble();
-      for (final r in Rasgos.de(e.pista)) {
-        rasgos[r] = (rasgos[r] ?? 0) + wr;
+      // los rasgos (escritura, idioma, ánimo) cuestan expresiones regulares por escucha: quien no los usa
+      // (los mixes) se los ahorra
+      if (conRasgos) {
+        final wr = pow(0.5, max(0.0, hoy.difference(e.fecha).inHours / 24.0) / 45).toDouble();
+        for (final r in Rasgos.de(e.pista)) {
+          rasgos[r] = (rasgos[r] ?? 0) + wr;
+        }
       }
       final vid = e.videoId;
       if (vid.isNotEmpty) {
@@ -79,7 +85,7 @@ class Gusto {
       }
     }
     // el ánimo de lo último que sonó pesa más: si vienes oyendo tristes, la radio sigue ahí
-    for (final e in historial.reversed.take(8)) {
+    for (final e in conRasgos ? historial.reversed.take(8) : const <Escucha>[]) {
       for (final r in Rasgos.de(e.pista)) {
         if (r.startsWith('animo:')) rasgos[r] = (rasgos[r] ?? 0) + 1.5;
       }
@@ -266,7 +272,7 @@ class Recomendador {
     await c.guardarEstado(_claveSaltos, {...Map<String, dynamic>.from(g), 'canciones': canciones});
   }
 
-  static Future<Gusto> gusto(Coleccion c) async {
+  static Future<Gusto> gusto(Coleccion c, {bool conRasgos = true}) async {
     final historial = await Historial.leer(c,
         desde: DateTime.now().subtract(const Duration(days: 180)), limite: 8000);
     final s = await c.estado(_claveSaltos);
@@ -275,7 +281,7 @@ class Recomendador {
       gustan = await c.meGustaRecientes(300);
     } catch (_) {}
     return Gusto.desde(historial, s is Map ? Map<String, dynamic>.from(s) : {},
-        elegidos: Gustos.actuales, megusta: gustan);
+        elegidos: Gustos.actuales, megusta: gustan, conRasgos: conRasgos);
   }
 
   // ------------------------------------------------------------ lógica pura
@@ -324,15 +330,19 @@ class Recomendador {
 
   /// Ordena candidatas para "Descubre": nada que ya oíste ni que saltas; los
   /// artistas que te gustan suben, pero se deja sitio a artistas nuevos.
-  static List<Json> puntuarDescubre(List<(Json, double)> candidatas, Gusto g, {int largo = 30}) {
+  ///
+  /// [anteriores]: las que ya salían en el «Descubre» anterior y no escuchaste; bajan para que la lista
+  /// nueva no repita siempre las mismas (siguen ahí si no hay con qué llenar).
+  static List<Json> puntuarDescubre(List<(Json, double)> candidatas, Gusto g,
+      {int largo = 30, Set<String> anteriores = const {}}) {
     final puntuadas = <(Json, double)>[];
     for (final (p, base) in candidatas) {
       final vid = '${p['video_id'] ?? ''}';
-      if (g.oidas.contains(vid) || g.descartada(p)) continue;
+      if (g.oidas.contains(vid) || g.descartada(p) || g.saltadasHoy.contains(vid)) continue;
       if (p['es_video'] == true && '${p['artista'] ?? ''}'.isEmpty) continue;
       final af = g.afinidad(p);
       // un artista conocido suma, pero no tanto como para tapar lo nuevo
-      puntuadas.add((p, base * (1 + 0.6 * af)));
+      puntuadas.add((p, base * (1 + 0.6 * af) * (anteriores.contains(vid) ? 0.45 : 1)));
     }
     puntuadas.sort((a, b) => b.$2.compareTo(a.$2));
     final conocidas = <Json>[];
@@ -525,6 +535,35 @@ class Recomendador {
     return salida;
   }
 
+  /// Las semillas de «Descubre para ti»: tus 3 canciones más tuyas de siempre, otras de tu top elegidas
+  /// según [variante] (cambia cuando cambia tu gusto: así no se pide siempre la misma radio) y hasta 2 de tus
+  /// últimos me gusta. Una por artista; [n] como mucho.
+  static List<String> semillasVariadas(List<Escucha> historial,
+      {List<Json> megusta = const [], int n = 6, int variante = 0, DateTime? ahora}) {
+    final top = semillas(historial, n: n * 2, ahora: ahora);
+    final salida = <String>[...top.take(3)];
+    final deGusta = <String>[];
+    for (final p in megusta) {
+      final vid = '${p['video_id'] ?? ''}';
+      if (vid.length != 11 || salida.contains(vid) || deGusta.contains(vid)) continue;
+      deGusta.add(vid);
+      if (deGusta.length == 2) break;
+    }
+    final resto = top.skip(3).toList()..shuffle(Random(variante));
+    final huecos = max(0, n - salida.length - deGusta.length);
+    salida.addAll(resto.take(huecos));
+    for (final v in deGusta) {
+      if (salida.length >= n) break;
+      salida.add(v);
+    }
+    // si faltan me gusta, se completa con el resto del top
+    for (final v in resto.skip(huecos)) {
+      if (salida.length >= n) break;
+      if (!salida.contains(v)) salida.add(v);
+    }
+    return salida;
+  }
+
   // ------------------------------------------------------------ con red
 
   static Future<List<Json>> _radio(String videoId) async {
@@ -611,14 +650,45 @@ class Recomendador {
     };
   }
 
-  /// "Descubre para ti": se arma una vez al día.
+  static const idDescubre = 'descubre_para_ti';
+
+  /// Lo último que se armó de «Descubre para ti» (de cualquier día), sin red ni cálculo: para enseñarlo al
+  /// instante mientras se rehace. null si nunca se armó o algo falla.
+  static Future<Json?> descubreGuardado(Coleccion c) async {
+    try {
+      final g = await c.estado(_claveDescubre);
+      if (g is Map && g['mix'] is Map) return Map<String, dynamic>.from(g['mix'] as Map);
+    } catch (_) {}
+    return null;
+  }
+
+  /// "Descubre para ti". Se rehace cuando cambia tu gusto (escuchas, me gusta, saltos: ver
+  /// [FrescuraGustos.hayQueRehacer]) o el día; mientras suena, no se toca. Sin red, o ante cualquier fallo,
+  /// queda el último que se armó.
   static Future<Json?> descubrir(Coleccion c, {DateTime? ahora}) async {
     final hoy = ahora ?? DateTime.now();
     final dia = claveDia(hoy);
-    final guardado = await c.estado(_claveDescubre);
-    if (guardado is Map && guardado['dia'] == dia && guardado['mix'] is Map) {
-      return Map<String, dynamic>.from(guardado['mix'] as Map);
+    Object? guardado;
+    try {
+      guardado = await c.estado(_claveDescubre);
+    } catch (_) {}
+    final anterior = guardado is Map && guardado['mix'] is Map ? Map<String, dynamic>.from(guardado['mix'] as Map) : null;
+    if (anterior != null && FrescuraGustos.sonando(const [idDescubre, 'novedades_para_ti'])) return anterior;
+    final huella = await HuellaGustos.leer(c);
+    if (anterior != null && !FrescuraGustos.hayQueRehacerGuardado(guardado, huella, hoy, dia)) return anterior;
+    try {
+      final mix = await _armarDescubre(c, hoy, huella, anterior);
+      if (mix == null) return anterior;
+      await c.guardarEstado(_claveDescubre,
+          {'dia': dia, 'mix': mix, 'huella': huella.aJson(), 'cuando': hoy.millisecondsSinceEpoch});
+      return mix;
+    } catch (_) {
+      return anterior;
     }
+  }
+
+  static Future<Json?> _armarDescubre(Coleccion c, DateTime hoy, HuellaGustos huella, Json? anterior) async {
+    final dia = claveDia(hoy);
     final historial = await Historial.leer(c, desde: hoy.subtract(const Duration(days: 180)), limite: 8000);
     if (historial.length < 5) return null;
     final s = await c.estado(_claveSaltos);
@@ -628,15 +698,19 @@ class Recomendador {
     } catch (_) {}
     final g = Gusto.desde(historial, s is Map ? Map<String, dynamic>.from(s) : {},
         ahora: hoy, elegidos: Gustos.actuales, megusta: gustan);
-    final sem = semillas(historial, ahora: hoy);
+    final sem = semillasVariadas(historial, megusta: gustan, variante: huella.variante, ahora: hoy);
     if (sem.isEmpty) return null;
     final listas = await Future.wait([for (final v in sem) _radio(v)]);
-    if (listas.every((l) => l.isEmpty)) return null; // sin red: se intenta luego
-    final pistas = puntuarDescubre(combinar(listas), g);
+    if (listas.every((l) => l.isEmpty)) return null; // sin red: queda el anterior y se intenta luego
+    final previas = <String>{
+      for (final p in (anterior?['pistas'] is List ? anterior!['pistas'] as List : const []))
+        if (p is Map) '${p['video_id'] ?? ''}'
+    };
+    final pistas = puntuarDescubre(combinar(listas), g, anteriores: previas);
     if (pistas.length < 5) return null;
-    final mix = {
+    return {
       'tipo': 'mix',
-      'id': 'descubre_para_ti',
+      'id': idDescubre,
       'titulo': 'Descubre para ti',
       'subtitulo': 'Canciones que aún no has oído, elegidas por lo que escuchas',
       'miniatura': '${pistas.first['miniatura'] ?? ''}',
@@ -646,8 +720,6 @@ class Recomendador {
       'total': pistas.length,
       'dia': dia,
     };
-    await c.guardarEstado(_claveDescubre, {'dia': dia, 'mix': mix});
-    return mix;
   }
 
   // ------------------------------------------------------------ artistas parecidos

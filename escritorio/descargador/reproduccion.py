@@ -25,6 +25,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import karaoke_audio
 from . import catalogo, eq_avanzado, mezcla_dj, mpv_carga, sonoridad, soundcloud
+from . import elegir_letra
 from .hilos import en_segundo_plano
 
 FRECUENCIAS_EQ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
@@ -1927,14 +1928,27 @@ class Reproductor(QObject):
 
     @staticmethod
     def _buscar_alterno(pista, malo):
-        """Otra subida de la misma cancion (distinta del video que falla), o ''."""
-        texto = f"{pista.get('titulo') or ''} {pista.get('artista') or ''}".strip()
+        """Otra subida de LA MISMA cancion (distinta del video que falla), o ''.
+
+        Mismo titulo, artista, version y duracion parecida (elegir_letra.otra_subida): antes valia el
+        primer resultado y sonaba otra cancion con la portada y el titulo de la elegida."""
+        formas = elegir_letra.consultas(pista)
+        if formas:
+            texto = f"{formas[0][0]} {formas[0][1]}".strip()
+        else:
+            texto = f"{pista.get('titulo') or ''} {pista.get('artista') or ''}".strip()
         if not texto:
             return ""
-        for x in catalogo.buscar(texto, "canciones", 8):
-            vid = x.get("video_id") or ""
-            if x.get("tipo") == "pista" and vid and vid != malo:
-                return vid
+        vistos = []
+        # primero la version «cancion» de YouTube Music; si no la hay, otro video de esa cancion
+        for filtro in ("canciones", "videos"):
+            try:
+                vistos.extend(catalogo.buscar(texto, filtro, 8) or [])
+            except Exception:
+                continue
+            otro = elegir_letra.otra_subida(pista, vistos, malo)
+            if otro:
+                return otro
         return ""
 
     def _titulo_medio(self, pista):

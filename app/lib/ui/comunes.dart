@@ -16,6 +16,7 @@ import '../reproduccion/reproductor.dart';
 import 'plataforma.dart';
 import 'servicios.dart';
 import 'tema.dart';
+import 'imagen_red.dart';
 
 // ---------------------------------------------------------------- portada
 
@@ -54,6 +55,15 @@ class Portada extends StatelessWidget {
     } else if (!url.startsWith('http')) {
       img = Image.file(File(url), fit: BoxFit.cover, cacheWidth: ancho, gaplessPlayback: true,
           errorBuilder: (_, _, _) => relleno);
+    } else if (kIsWeb) {
+      img = ImagenRedWeb(
+        url: url,
+        fit: BoxFit.cover,
+        anchoCache: ancho,
+        fundido: const Duration(milliseconds: 140),
+        cargando: (_) => Container(color: C.superficie3),
+        fallo: (_) => relleno,
+      );
     } else {
       img = CachedNetworkImage(
         imageUrl: url,
@@ -84,7 +94,7 @@ Future<Color> colorDominante(String url, {Color defecto = const Color(0xFF2A3240
     final ImageProvider proveedor = mem != null
         ? ResizeImage(MemoryImage(mem), width: 24, height: 24)
         : url.startsWith('http')
-            ? ResizeImage(CachedNetworkImageProvider(url), width: 24, height: 24)
+            ? ResizeImage(imagenDeRed(url), width: 24, height: 24)
             : ResizeImage(FileImage(File(url)), width: 24, height: 24);
     final completer = Completer<ImageInfo>();
     final stream = proveedor.resolve(ImageConfiguration.empty);

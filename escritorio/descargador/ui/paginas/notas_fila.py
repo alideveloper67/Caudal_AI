@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollA
 from ... import historias as H
 from ... import perfil_social as PS
 from ...hilos import en_segundo_plano
+from ...mi_foto import MI_FOTO
 from .. import iconos
 from ..estilos import C
 from . import perfil_comun as PC
@@ -43,7 +44,7 @@ class _Persona(QWidget):
         self.foto.setFocusPolicy(Qt.NoFocus)
         self.foto.setStyleSheet("QPushButton{background:transparent;border:none;}")
         av = PC.Avatar(64, iniciales or nombre, None, foto, anillo=C["acento"] if nota is not None else None, padre=self.foto,
-                       marco=marco)
+                       marco=marco, animar=animar)       # un GIF de perfil se mueve, como en el perfil
         av.move(borde, borde)
         self.aro = None
         if con_historias:
@@ -51,10 +52,14 @@ class _Persona(QWidget):
             self.aro = AroHistorias(64, hay, hay and (H.hay_sin_ver(historias) or historias["es_mio"]),
                                     grosor=3.0, separacion=2, animar=animar, padre=self.foto)
             self.aro.centrar_en(av)
-        if nota is not None and nota.get("mi_reaccion"):
-            r = QLabel(nota["mi_reaccion"], self.foto)
-            r.setStyleSheet("background:transparent;font-size:17px;")
-            r.move(44 + borde, 42 + borde)
+        if nota is not None and nota.get("mi_reaccion") and not nota.get("es_mia"):
+            # le di me gusta: un corazón rojo (ya no el emoji)
+            from .. import iconos
+            r = QLabel(self.foto)
+            r.setPixmap(iconos.pixmap("corazon_lleno", 18, "#FF3B5C"))
+            r.setToolTip("Te gusta")
+            r.setStyleSheet("background:transparent;")
+            r.move(46 + borde, 44 + borde)
         self.mas = None
         if crear_historia:
             self.mas = BotonNuevaHistoria(22, self.foto)
@@ -136,7 +141,8 @@ class FilaNotas(QWidget):
         h.setSpacing(4)
         animar = not quieto(self.ctx)
         self.personas = []
-        foto = ((mia or {}).get("autor") or {}).get("foto_url") or self.mi_foto
+        # mi foto (también GIF): la de «Editar perfil» guardada en el equipo; sin ella, la de la nube
+        foto = self.mi_foto or MI_FOTO.ruta or ((mia or {}).get("autor") or {}).get("foto_url") or ((mis_h or {}).get("persona") or {}).get("foto_url")
         yo = _Persona("Tu nota", foto, mia, invitar=mia is None, animar=animar, iniciales=self.mi_nombre or None,
                       historias=mis_h, con_historias=con_h, crear_historia=self.h_api is not None)
         yo.burbuja.pulsado.connect(self.publicar if mia is None else (lambda n=mia: self.ver(n)))

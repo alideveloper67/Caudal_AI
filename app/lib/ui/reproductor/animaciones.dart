@@ -6,11 +6,11 @@
 import 'dart:io';
 import 'dart:ui' show lerpDouble;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../comunes.dart';
 import '../tema.dart';
+import '../imagen_red.dart';
 
 /// Etiqueta del Hero que une la portada del mini con la del reproductor.
 const etiquetaPortada = 'portada-actual';
@@ -44,7 +44,7 @@ HeroFlightShuttleBuilder vueloPortada(String url, double ladoGrande) =>
 void precargarPortadaGrande(BuildContext context, String url, double lado) {
   if (url.isEmpty) return;
   final ancho = (lado * MediaQuery.devicePixelRatioOf(context)).round();
-  final ImageProvider base = url.startsWith('http') ? CachedNetworkImageProvider(url) : FileImage(File(url));
+  final ImageProvider base = url.startsWith('http') ? imagenDeRed(url) : FileImage(File(url));
   precacheImage(ResizeImage.resizeIfNeeded(ancho, null, base), context, onError: (_, _) {});
 }
 

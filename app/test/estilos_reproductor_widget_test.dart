@@ -19,6 +19,7 @@ import 'package:caudal/ui/paginas/reproductor_pagina.dart';
 import 'package:caudal/ui/reproductor/estilos_portada.dart';
 import 'package:caudal/ui/reproductor/fondo_ambiente.dart';
 import 'package:caudal/ui/reproductor/insignia_calidad.dart';
+import 'package:caudal/ui/reproductor/karaoke_piezas.dart';
 import 'package:caudal/ui/reproductor/linea_karaoke.dart';
 import 'package:caudal/ui/reproductor/mascota_vida.dart';
 import 'package:caudal/ui/reproductor/paleta_portada.dart';
@@ -488,7 +489,8 @@ void main() {
 
     testWidgets('muestra la letra grande, sigue a la canción y no se desborda a 320x568', (t) async {
       await abrir(t);
-      expect(find.byType(FondoAmbiente), findsOneWidget);
+      // el fondo vivo con los colores de la carátula (como las letras de Apple Music)
+      expect(find.byType(FondoFluido), findsOneWidget);
       expect(find.text('Canción de prueba con un título bien largo para el ancho'), findsOneWidget);
       // al empezar suena la primera línea: la usa LineaKaraoke
       _r.posicion.value = const Duration(milliseconds: 500);

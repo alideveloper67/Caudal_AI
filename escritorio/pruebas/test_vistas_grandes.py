@@ -253,7 +253,13 @@ def test_la_barra_toma_los_colores_de_la_caratula_con_transicion(app, ventana):
     # apagarlo devuelve la barra de siempre
     ventana.ajustes["colores_caratula"] = False
     barra._colores.refrescar()
-    pausa(app, 1.2)
+    # se asienta cuando la fuerza baja de 0,01: ≈1,07 s de reloj con SEGUNDOS_TRANSICION = 0,7. Con la PC
+    # cargada un tirón del bucle de eventos (>0,2 s, el tope por paso) lo retrasa: se espera a que termine
+    # (hasta 5 s) en vez de mirar justo a los 1,2 s.
+    fin = time.time() + 5
+    while barra._colores.animando and time.time() < fin:
+        pausa(app, 0.05)
+    assert not barra._colores.animando
     assert barra.barra.color_relleno is None and barra._colores.fuerza == 0
 
 

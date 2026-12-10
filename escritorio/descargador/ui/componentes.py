@@ -5,7 +5,7 @@ import json
 
 from PySide6.QtCore import (QEasingCurve, QEvent, QMimeData, QObject, QPoint, QPointF,
                             QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import (QColor, QCursor, QDrag, QFont, QFontMetrics, QLinearGradient,
+from PySide6.QtGui import (QColor, QCursor, QDrag, QFont, QFontMetrics, QFontMetricsF, QLinearGradient,
                            QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QSizePolicy, QVBoxLayout, QWidget)
@@ -143,6 +143,14 @@ class BotonIcono(QPushButton):
         self.setFocusPolicy(Qt.NoFocus)
         self.setStyleSheet("QPushButton{background:transparent;border:none;}")
         self._encima = False
+        self._insignia = None
+
+    def set_insignia(self, texto):
+        """Un globito rojo con un número arriba a la derecha («3», «+99»); None lo quita."""
+        texto = str(texto) if texto else None
+        if texto != self._insignia:
+            self._insignia = texto
+            self.update()
 
     def set_icono(self, icono):
         self._icono = icono
@@ -192,6 +200,25 @@ class BotonIcono(QPushButton):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(color))
             p.drawEllipse(QPointF(self.width() / 2, self.height() - 4), 2, 2)
+        if self._insignia:
+            pintar_insignia(p, self._insignia, x + self._tam + 2, y - 2, self.width())
+
+
+def pintar_insignia(p, texto, derecha, arriba, ancho_max):
+    """El globito rojo con el número de lo que hay sin leer (lo usa el botón de mensajes)."""
+    f = QFont(p.font())
+    f.setPixelSize(10)
+    f.setBold(True)
+    p.setFont(f)
+    alto = 16.0
+    ancho = max(alto, QFontMetricsF(f).horizontalAdvance(texto) + 8)
+    x = min(float(derecha) - ancho / 2 - 2, float(ancho_max) - ancho)
+    caja = QRectF(max(0.0, x), max(0.0, float(arriba) - alto / 2 + 4), ancho, alto)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#E53935"))
+    p.drawRoundedRect(caja, alto / 2, alto / 2)
+    p.setPen(QColor("#FFFFFF"))
+    p.drawText(caja, int(Qt.AlignCenter), texto)
 
 
 class BotonPlay(QPushButton):

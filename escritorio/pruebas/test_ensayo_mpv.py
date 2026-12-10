@@ -4,7 +4,13 @@
 Comprueba que las cadenas de `ensayo_audio` son válidas para este mpv, que el FLAC de 8 canales de `separacion`
 se mezcla por partes, que `af-command` cambia una parte al momento y que el tono sube sin cambiar la duración."""
 
-import os
+import faulthandler
+
+# libmpv lanza por dentro excepciones que él mismo gestiona (0xe24c4a02). El faulthandler de pytest
+# vuelca TODOS los hilos a mitad de ellas y eso a veces tumba el proceso (la salida queda cortada,
+# sin resumen). Se apaga, como en test_platos_audio.py y test_calidad_y_nivel.py.
+faulthandler.disable()
+import os  # noqa: E402
 import subprocess
 import sys
 import time

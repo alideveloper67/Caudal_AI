@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' show min;
 import 'dart:ui' as ui;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -66,6 +65,7 @@ import 'mezclador_pagina.dart';
 import 'segundo_plano_hoja.dart';
 import 'sonido.dart';
 import '../../nucleo/duracion_segura.dart';
+import '../imagen_red.dart';
 
 class ReproductorPagina extends StatefulWidget {
   const ReproductorPagina({super.key});
@@ -607,7 +607,9 @@ class _ReproductorPaginaState extends State<ReproductorPagina> with SingleTicker
                       const SizedBox(height: 12),
             ];
             final pestanas = PestanasReproductor(
-                letra: _letraAbajo, detalle: '${r.contexto?['titulo'] ?? ''}', alCambiar: _ponerAbajo);
+                letra: _letraAbajo, detalle: '${r.contexto?['titulo'] ?? ''}', alCambiar: _ponerAbajo,
+                // junto a «Letra»: la letra a pantalla completa, al estilo de Apple Music (la caché ya la tiene)
+                alKaraoke: () => abrirModoKaraoke(context, p, letra: LetrasCache.i.de(clave)));
             // ---- lo que sigue o la letra
             final abajo = <Widget>[
               SliverToBoxAdapter(child: pestanas),
@@ -888,7 +890,7 @@ class _ReproductorPaginaState extends State<ReproductorPagina> with SingleTicker
     if (grande == url || !grande.startsWith('http')) return url;
     var bien = true;
     try {
-      await precacheImage(CachedNetworkImageProvider(grande), context, onError: (_, _) => bien = false)
+      await precacheImage(imagenDeRed(grande), context, onError: (_, _) => bien = false)
           .timeout(const Duration(seconds: 4));
     } catch (_) {
       bien = false;
@@ -1082,6 +1084,16 @@ class _PortadaDeEstilo extends StatelessWidget {
   }
 }
 
+/// Abre el modo karaoke (donadores); sin los beneficios avisa de que es de donadores.
+/// [letra]: la ya cargada, si la hay (si no, la busca el karaoke).
+void abrirModoKaraoke(BuildContext context, Json pista, {Map<String, dynamic>? letra}) {
+  if (!esPremiumLetras()) {
+    Caudal.leer(context).avisar('El modo karaoke es para donadores de Caudal');
+    return;
+  }
+  KaraokePagina.abrir(context, pista, letra: letra);
+}
+
 /// El botoncito del modo karaoke (donadores). Sin los beneficios avisa de que es de donadores.
 class BotonKaraoke extends StatelessWidget {
   const BotonKaraoke({super.key, required this.pista, required this.letra, this.grande = false});
@@ -1092,13 +1104,7 @@ class BotonKaraoke extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    void abrir() {
-      if (!esPremiumLetras()) {
-        Caudal.leer(context).avisar('El modo karaoke es para donadores de Caudal');
-        return;
-      }
-      KaraokePagina.abrir(context, pista, letra: letra);
-    }
+    void abrir() => abrirModoKaraoke(context, pista, letra: letra);
 
     if (grande) {
       return IconButton(tooltip: 'Modo karaoke', icon: const Icon(Icons.mic_external_on_rounded), onPressed: abrir);

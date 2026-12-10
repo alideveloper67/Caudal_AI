@@ -85,11 +85,35 @@ Future<void> main() => AvisoErrores.enZona(() async {
   };
   // el aviso de errores encadena los ganchos de arriba (no los quita)
   AvisoErrores.instalar();
+  // REGLA DEL ARRANQUE: entre aquí y runApp no hay NINGÚN await y cada paso va en su try. En Android
+  // el motor puede arrancar sin pantalla (lo despierta el servicio de música): ahí los canales del
+  // sistema no contestan nunca, y un await colgado o un error antes de runApp dejaba el motor sin app
+  // y Caudal en negro hasta forzar el cierre (nucleo/vida_app.dart, «ventana»).
+  void paso(void Function() f) {
+    try {
+      f();
+    } catch (e, pila) {
+      Diagnostico.anotarError(e, pila);
+    }
+  }
+
+  VidaApp.montar = () => runApp(const CaudalApp());
   // por qué se cerró Caudal la vez anterior (fallo nativo, memoria, ahorro de batería...): al informe
-  unawaited(Future.delayed(const Duration(seconds: 12), SalidasAndroid.revisar));
-  MediaKit.ensureInitialized();
+  paso(() => unawaited(Future.delayed(const Duration(seconds: 12), SalidasAndroid.revisar)));
+  paso(MediaKit.ensureInitialized);
   // primer plano / segundo plano: los sondeos y la posicion se frenan al salir
-  VidaApp.iniciar();
+  paso(VidaApp.iniciar);
+  // barras y orientación son de la pantalla (la actividad): se mandan cuando la hay y al volver
+  paso(() => VidaApp.alHaberVentana(_barrasYOrientacion));
+  paso(_medirPantalla);
+  paso(() => unawaited(Red.iniciar()));
+  paso(() => portadaGeneroAsync = (el) => Catalogo.portadaGenero('${el['id']}', el['params'] as String?));
+  runApp(const CaudalApp());
+  VidaApp.appMontada = true;
+});
+
+/// Barras del sistema transparentes y solo vertical. Sin esperar respuesta: sin pantalla no llega.
+void _barrasYOrientacion() {
   SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
@@ -99,14 +123,17 @@ Future<void> main() => AvisoErrores.enZona(() async {
     systemNavigationBarColor: C.fondo,
     systemNavigationBarIconBrightness: Brightness.light,
   ));
-  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-  final vista = WidgetsBinding.instance.platformDispatcher.views.first;
-  final lados = vista.physicalSize;
-  Streams.altoPantalla = (lados.width < lados.height ? lados.width : lados.height).round();
-  unawaited(Red.iniciar());
-  portadaGeneroAsync = (el) => Catalogo.portadaGenero('${el['id']}', el['params'] as String?);
-  runApp(const CaudalApp());
-});
+  unawaited(SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]).catchError((_) {}));
+}
+
+/// El lado corto de la pantalla (calidad del video). Sin pantalla mide 0: se vuelve a medir al tenerla.
+void _medirPantalla() {
+  final vistas = WidgetsBinding.instance.platformDispatcher.views;
+  if (vistas.isEmpty) return;
+  final lados = vistas.first.physicalSize;
+  final corto = (lados.width < lados.height ? lados.width : lados.height).round();
+  if (corto > 0) Streams.altoPantalla = corto;
+}
 
 class CaudalApp extends StatefulWidget {
   const CaudalApp({super.key});
@@ -188,6 +215,13 @@ class _CaudalAppState extends State<CaudalApp> {
   }
 
   Future<void> _arrancar() async {
+    // Sin pantalla (el servicio de música despertó el motor) no se carga nada: ni la cuenta (no se
+    // renueva la sesión en segundo plano) ni el diagnóstico (no cuenta como arranque trabado). En cuanto
+    // la pantalla se engancha, sigue desde aquí con el logo ya a la vista.
+    if (!VidaApp.hayVentana) await VidaApp.ventanaLista();
+    try {
+      _medirPantalla(); // sin pantalla medía 0 y se quedó el valor por defecto: ahora ya se puede medir
+    } catch (_) {}
     await Diagnostico.iniciar();
     final d = Diagnostico.detalle;
     if (d != null && mounted) {
@@ -435,7 +469,9 @@ class _CaudalAppState extends State<CaudalApp> {
     unawaited(FondoApp.i
         .iniciar(c.id, c.sesion != null && c.sesion!.acceso.isNotEmpty ? Social(c.sesion!) : null)
         .catchError((_) {}));
-    unawaited(MascotaApp.i.iniciar(c.id).catchError((_) {}));
+    unawaited(MascotaApp.i
+        .iniciar(c.id, social: c.sesion != null && c.sesion!.acceso.isNotEmpty ? Social(c.sesion!) : null)
+        .catchError((_) {}));
     // «Feliz cumpleaños»: mi fecha y qué amigos cumplen hoy (la celebración la lanza el armazón)
     unawaited(Cumpleanos.i.iniciar(c.id, c.sesion).catchError((_) {}));
     // temporadas (Navidad, Halloween...): cuenta lo que suena para sus insignias y lee los marcos
@@ -698,11 +734,15 @@ class _CaudalAppState extends State<CaudalApp> {
         // Todo lo que se abre (pantallas, dialogos, hojas) cuelga de aqui.
         return Caudal(s: s, child: ValueListenableBuilder<bool>(
           valueListenable: Pip.enVentana,
-          builder: (_, enVentana, _) => Stack(children: [
+          // también cuando cambia la mascotita (puede ser el personaje del fondo)
+          builder: (_, enVentana, _) => ListenableBuilder(listenable: MascotaApp.i, builder: (_, _) => Stack(children: [
             const CapaFondoApp(),
             contenido,
             // el personaje del fondo con personaje, encima, en su esquina (se agranda pellizcándolo)
-            if (Aspecto.patron != null && !enVentana && !ModoGamerControl.mascotasOcultas.value)
+            // (o la mascotita propia elegida, si se pidió también en el fondo)
+            if ((Aspecto.patron != null || MascotaApp.i.personajeFondo != null) &&
+                !enVentana &&
+                !ModoGamerControl.mascotasOcultas.value)
               Positioned.fill(
                 child: PersonajeEncima(
                   alto: s.ajustes.entero('tamano_personaje').toDouble(),
@@ -728,7 +768,7 @@ class _CaudalAppState extends State<CaudalApp> {
                       pauseUponEnteringBackgroundMode: false),
                 ),
               ),
-          ]),
+          ])),
         ));
       },
     );

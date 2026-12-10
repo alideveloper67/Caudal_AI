@@ -392,14 +392,15 @@ def test_visor_responder_y_lo_mio(app, monkeypatch):
     api = H.HistoriasApi(ses)
     d = HU.VisorHistorias(ctx, grupos(), api, puede_responder=lambda _g: True, con_sonido=False, con_paleta=False)
     d.reloj.stop()
-    d.botones_emoji[0].click()
-    esperar(app, lambda: d.aviso_texto is not None, "avisa")
-    assert ses.params("responder_historia") == [{"p_id": 1, "p_texto": "💖"}]
-    assert d.aviso_texto == "Enviado. A Carla le llega por el chat."
+    assert not hasattr(d, "botones_emoji")              # ya no hay emojis de reacción
     d.campo.setText("Qué temazo")
     d.bt_enviar.click()
-    esperar(app, lambda: len(ses.params("responder_historia")) == 2, "manda el texto")
-    assert ses.params("responder_historia")[1]["p_texto"] == "Qué temazo" and d.campo.text() == ""
+    esperar(app, lambda: d.aviso_texto is not None, "avisa")
+    assert ses.params("responder_historia") == [{"p_id": 1, "p_texto": "Qué temazo"}] and d.campo.text() == ""
+    assert d.aviso_texto == "Enviado. A Carla le llega por el chat."
+    # sin likes_respuestas.sql (la sesión falsa no sabe likes_historia): no sale el corazón
+    dejar_correr(app, 0.1)
+    assert d.bt_me_gusta.isHidden() and d.pie_like.isHidden()
     d.reject()
     # quien no es amigo no ve dónde responder
     d2 = HU.VisorHistorias(ctx, grupos(), api, con_sonido=False, con_paleta=False)
@@ -555,3 +556,82 @@ def test_respuesta_en_el_chat_del_escritorio():
     import inspect
     from descargador.ui.paginas import mensajes
     assert "H.es_respuesta(p)" in inspect.getsource(mensajes)
+
+
+# ====================================================================== me gusta (likes_respuestas.sql)
+def test_me_gusta_a_una_historia(app):
+    from descargador.ui.paginas import historias_ui as HU
+    estado = {"me_gusta": False}
+
+    def me_gusta(p):
+        estado["me_gusta"] = p["p_si"]
+        return {"id": p["p_id"], "es_mia": False, "me_gusta": p["p_si"]}
+    ses = SesionFalsa({"likes_historia": lambda p: {"id": p["p_id"], "es_mia": False, "me_gusta": estado["me_gusta"]},
+                       "me_gusta_historia": me_gusta})
+    ctx = CtxFalso(ses)
+    api = H.HistoriasApi(ses)
+    d = HU.VisorHistorias(ctx, grupos(), api, puede_responder=lambda _g: True, con_sonido=False, con_paleta=False)
+    d.reloj.stop()
+    esperar(app, lambda: not d.bt_me_gusta.isHidden(), "sale el corazón")
+    assert d.bt_me_gusta.toolTip() == "Me gusta"
+    d.bt_me_gusta.click()
+    assert d.bt_me_gusta.toolTip() == "Quitar me gusta"            # al momento
+    esperar(app, lambda: ses.params("me_gusta_historia"), "lo manda")
+    assert ses.params("me_gusta_historia") == [{"p_id": 1, "p_si": True}]
+    # si el servidor falla, vuelve como estaba y sin avisos
+    ses.datos["me_gusta_historia"] = nube.ErrorNube("Esa historia ya no está.")
+    dejar_correr(app, 0.2)
+    d.bt_me_gusta.click()
+    esperar(app, lambda: len(ses.params("me_gusta_historia")) == 2, "lo intenta")
+    esperar(app, lambda: d.bt_me_gusta.toolTip() == "Quitar me gusta", "vuelve como estaba")
+    assert d.aviso_texto is None and not ctx.avisos
+    d.reject()
+    # quien no puede responder (no es su amigo) ve solo el corazón
+    d2 = HU.VisorHistorias(ctx, grupos(), api, con_sonido=False, con_paleta=False)
+    d2.reloj.stop()
+    esperar(app, lambda: not d2.pie_like.isHidden(), "corazón suelto")
+    assert d2.pie_responder.isHidden()
+    d2.reject()
+
+
+def test_me_gusta_en_las_mias(app):
+    from descargador.ui.paginas import historias_ui as HU
+    ses = SesionFalsa({"likes_historia": {"id": 5, "es_mia": True, "me_gusta": False, "total": 2,
+                                          "personas": [{"usuario": "beto", "nombre": "Beto"},
+                                                       {"usuario": "dani", "nombre": "Dani"}]}})
+    ctx = CtxFalso(ses)
+    api = H.HistoriasApi(ses)
+    mias = [H.grupo_limpio(_g("yo", [_h(5, mia=True)], mio=True))]
+    d = HU.VisorHistorias(ctx, mias, api, con_sonido=False, con_paleta=False)
+    d.reloj.stop()
+    esperar(app, lambda: not d.bt_likes.isHidden(), "sale el contador")
+    assert d.bt_likes.text().strip() == "2" and d.bt_likes.toolTip() == "Le gustó a 2 personas"
+    assert d.bt_me_gusta.isHidden() and d.pie_like.isHidden()       # a lo mío no se le da me gusta
+    v = HU.DialogoMeGusta(ctx, lambda: api.likes(5))
+    esperar(app, lambda: v.likes is not None, "carga quién")
+    t = textos(v)
+    assert "Le gustó a 2 personas" in t and "Beto" in t and "Dani" in t
+    d.reject()
+
+
+def test_respuesta_a_una_nota_en_el_chat_del_escritorio():
+    import inspect
+    from descargador import perfil_social as PS
+    from descargador.ui.paginas import mensajes
+    assert "PSN.es_respuesta_nota(p)" in inspect.getsource(mensajes)
+    nota = PS.nota_limpia({"id": 7, "cancion": {"video_id": "abc12345678", "titulo": "T", "artista": "A"},
+                           "texto": "Para bailar"})
+    t = PS.tarjeta_respuesta_nota(nota)
+    assert PS.es_respuesta_nota(t) and PS.texto_respuesta_nota(t) == "Para bailar"
+    assert not H.es_respuesta(t) and "nota" not in PS.pista_sin_nota(t)
+
+
+def test_modelo_me_gusta():
+    assert H.me_gusta_limpio(None) is None
+    otra = H.me_gusta_limpio({"id": 1, "me_gusta": True})
+    assert otra["total"] is None and otra["me_gusta"] is True and otra["personas"] == []
+    mia = H.me_gusta_limpio({"id": 1, "es_mia": True, "total": "3", "personas": [{"usuario": "x"}, {"nombre": "sin"}]})
+    assert mia["total"] == 3 and len(mia["personas"]) == 1
+    assert H.resumen_me_gusta({"total": 0}) == "A nadie le gustó todavía"
+    assert H.resumen_me_gusta({"total": 1}) == "Le gustó a 1 persona"
+    assert H.HistoriasApi(SesionFalsa({"likes_historia": nube.ErrorNube("x")})).likes(1) is None

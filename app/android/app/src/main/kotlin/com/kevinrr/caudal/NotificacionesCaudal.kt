@@ -33,7 +33,7 @@ object NotificacionesCaudal : PresentadorNovedades {
     private val canales = listOf(
         Canal(CANAL_MENSAJES, "Mensajes", "Cuando un amigo te escribe", NotificationManager.IMPORTANCE_HIGH),
         Canal(CANAL_AMIGOS, "Amigos", "Solicitudes de amistad", NotificationManager.IMPORTANCE_DEFAULT),
-        Canal(CANAL_PERFIL, "Tu perfil", "Me gusta, reacciones a tu nota, tu mural y tu resumen semanal",
+        Canal(CANAL_PERFIL, "Tu perfil", "Me gusta a tu perfil, tu nota y tus historias, tu mural y tu resumen semanal",
             NotificationManager.IMPORTANCE_DEFAULT),
         Canal(CANAL_GRUPOS, "Grupos", "Mensajes y menciones en tus grupos", NotificationManager.IMPORTANCE_DEFAULT),
         Canal(CANAL_AVISOS, "Avisos de Caudal", "Novedades del equipo de Caudal", NotificationManager.IMPORTANCE_DEFAULT),

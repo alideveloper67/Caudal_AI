@@ -31,6 +31,7 @@ from ...hilos import en_segundo_plano
 from .. import iconos, imagenes
 from ..estilos import C
 from . import perfil_comun as PC
+from . import perfil_social_ui as PSU
 from .perfil_social_ui import _FilaCancion, _Vivo, _dialogo_base, elegir_cancion, qc, quieto, secundario, \
     titulo_dialogo
 
@@ -537,22 +538,8 @@ class VisorHistorias(QDialog):
         pr = QVBoxLayout(self.pie_responder)
         pr.setContentsMargins(0, 0, 0, 0)
         pr.setSpacing(8)
-        fila_emojis = QHBoxLayout()
-        fila_emojis.setSpacing(4)
-        self.botones_emoji = []
-        for e in H.REACCIONES:
-            b = QPushButton(e)
-            b.setFixedSize(36, 36)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setFocusPolicy(Qt.NoFocus)
-            b.setToolTip(f"Responder con {e}")
-            b.setStyleSheet("QPushButton{background:rgba(0,0,0,0.25);border:none;border-radius:18px;"
-                            "font-size:18px;}QPushButton:hover{background:rgba(255,255,255,0.22);}")
-            b.clicked.connect(lambda _=False, x=e: self.responder(x))
-            fila_emojis.addWidget(b)
-            self.botones_emoji.append(b)
-        fila_emojis.addStretch(1)
-        pr.addLayout(fila_emojis)
+        # (ya no hay fila de emojis: me gusta con el corazón y responder con un mensaje)
+        self.likes = {}
         fila = QHBoxLayout()
         fila.setSpacing(8)
         self.campo = QLineEdit()
@@ -564,6 +551,9 @@ class VisorHistorias(QDialog):
         self.campo.focusInEvent = self._foco_entra
         self.campo.focusOutEvent = self._foco_sale
         fila.addWidget(self.campo, 1)
+        self.bt_me_gusta = PSU.BotonMeGusta(False, self.dar_me_gusta, "#FFFFFF")
+        self.bt_me_gusta.hide()
+        fila.addWidget(self.bt_me_gusta)
         self.bt_enviar = QPushButton("Enviar")
         self.bt_enviar.setCursor(Qt.PointingHandCursor)
         self.bt_enviar.setToolTip("Enviar")
@@ -572,6 +562,16 @@ class VisorHistorias(QDialog):
         fila.addWidget(self.bt_enviar)
         pr.addLayout(fila)
         v.addWidget(self.pie_responder)
+        # quien no puede responder (perfil público que no es su amigo) solo ve el corazón
+        self.pie_like = QWidget()
+        self.pie_like.setStyleSheet("background:transparent;")
+        pl = QHBoxLayout(self.pie_like)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.addStretch(1)
+        self.bt_me_gusta_solo = PSU.BotonMeGusta(False, self.dar_me_gusta, "#FFFFFF")
+        pl.addWidget(self.bt_me_gusta_solo)
+        self.pie_like.hide()
+        v.addWidget(self.pie_like)
         self.pie_mio = QWidget()
         self.pie_mio.setStyleSheet("background:transparent;")
         pm = QHBoxLayout(self.pie_mio)
@@ -581,6 +581,13 @@ class VisorHistorias(QDialog):
         self.bt_vistas.setStyleSheet(_BOTON_CLARO)
         self.bt_vistas.clicked.connect(lambda _=False: self.ver_vistas())
         pm.addWidget(self.bt_vistas)
+        self.bt_likes = QPushButton()
+        self.bt_likes.setCursor(Qt.PointingHandCursor)
+        self.bt_likes.setStyleSheet(_BOTON_CLARO)
+        self.bt_likes.setIcon(iconos.icono("corazon_lleno", 16, PSU.COLOR_ME_GUSTA))
+        self.bt_likes.clicked.connect(lambda _=False: self.ver_likes())
+        self.bt_likes.hide()
+        pm.addWidget(self.bt_likes)
         pm.addStretch(1)
         self.et_quedan = QLabel()
         self.et_quedan.setStyleSheet("color:rgba(255,255,255,0.75);font-weight:700;font-size:12px;"
@@ -642,6 +649,8 @@ class VisorHistorias(QDialog):
             n = h.get("vistas")
             self.bt_vistas.setText("Visto por " + str(n or 0))
             self.et_quedan.setText(PS.texto_horas(H.horas_restantes(h)))
+        self._pintar_like()
+        self._cargar_likes(h["id"])
         self._barras()
         if not mio and not h["vista"]:
             self.sec.marcar_vista()
@@ -789,6 +798,74 @@ class VisorHistorias(QDialog):
         self.aviso_texto = None
         self.et_aviso.hide()
 
+    # ---- me gusta (likes_respuestas.sql). Sin la función en el servidor, el corazón no sale.
+    def _cargar_likes(self, hid):
+        if self.api is None or hid in self.likes or not hasattr(self.api, "likes"):
+            return
+        self.likes[hid] = None
+
+        def ok(r, hid=hid):
+            if r is not None:
+                self.likes[hid] = r
+                self._pintar_like()
+        en_segundo_plano(self.api.likes, hid, ok=ok, error=lambda _e: None, dueno=self)
+
+    def _pintar_like(self):
+        """Pone el corazón (en las de otros) o el contador (en las mías) según lo que se sabe."""
+        h = self.actual
+        if h is None:
+            return
+        g = self.sec.actual_grupo
+        mio = g["es_mio"] or h["es_mia"]
+        estado = self.likes.get(h["id"])
+        responder = not mio and bool(self.puede_responder(g))
+        hay = estado is not None and not mio
+        self.bt_me_gusta.setVisible(hay and responder)
+        self.pie_like.setVisible(hay and not responder)
+        if hay:
+            self.bt_me_gusta.poner(estado["me_gusta"])
+            self.bt_me_gusta_solo.poner(estado["me_gusta"])
+        total = (estado or {}).get("total") if mio else None
+        self.bt_likes.setVisible(total is not None)
+        if total is not None:
+            self.bt_likes.setText(f"  {total}")
+            self.bt_likes.setToolTip(H.resumen_me_gusta(estado))
+
+    def dar_me_gusta(self):
+        """El corazón: se pinta al momento; si el servidor no lo acepta, vuelve como estaba (sin avisos)."""
+        h = self.actual
+        if h is None or self.api is None:
+            return
+        hid = h["id"]
+        antes = self.likes.get(hid)
+        if antes is None or getattr(self, "_dando_like", False):
+            return
+        si = not antes["me_gusta"]
+        self._dando_like = True
+        self.likes[hid] = dict(antes, me_gusta=si)
+        self._pintar_like()
+
+        def ok(r):
+            self._dando_like = False
+            if r is not None:
+                self.likes[hid] = r
+            self._pintar_like()
+
+        def fallo(_e):
+            self._dando_like = False
+            self.likes[hid] = antes
+            self._pintar_like()
+        en_segundo_plano(self.api.me_gusta, hid, si, ok=ok, error=fallo, dueno=self, urgente=True)
+
+    def ver_likes(self):
+        h = self.actual
+        if h is None or self.api is None:
+            return
+        self.pausar(True, "ventana")
+        d = DialogoMeGusta(self.ctx, lambda: self.api.likes(h["id"]), self)
+        d.exec()
+        self.pausar(False, "ventana")
+
     # ---- responder, vistas, borrar
     def responder(self, texto):
         h = self.actual
@@ -849,6 +926,43 @@ class VisorHistorias(QDialog):
             self.sonido.cerrar()
             self.sonido = None
         super().done(r)
+
+
+class DialogoMeGusta(QDialog):
+    """A quién le gustó una historia mía."""
+
+    def __init__(self, ctx, cargar, padre=None):
+        super().__init__(padre)
+        _dialogo_base(self, "Me gusta", 440)
+        self.ctx = ctx
+        self.likes = None
+        self.v = QVBoxLayout(self)
+        self.v.setContentsMargins(24, 20, 24, 18)
+        self.v.setSpacing(8)
+        self.v.addWidget(titulo_dialogo("Me gusta"))
+        self.et_resumen = secundario("Cargando…")
+        self.v.addWidget(self.et_resumen)
+        self.lista = QVBoxLayout()
+        self.lista.setSpacing(2)
+        self.v.addLayout(self.lista)
+        self.v.addWidget(PC.boton("Cerrar", "contorno", al_pulsar=self.accept), 0, Qt.AlignRight)
+        en_segundo_plano(cargar, ok=self.poner, error=lambda _e: self.poner(None), dueno=self, urgente=True)
+
+    def poner(self, likes):
+        self.likes = likes
+        if likes is None:
+            self.et_resumen.setText("Ahora no se pudo ver. Prueba en un momento.")
+            return
+        self.et_resumen.setText(H.resumen_me_gusta(likes))
+        for pe in likes["personas"][:100]:
+            f = QHBoxLayout()
+            f.setSpacing(10)
+            f.addWidget(PC.Avatar(36, PS.visible(pe), None, pe.get("foto_url"), marco=pe.get("marco")))
+            f.addWidget(PC.etiqueta(PS.visible(pe), "font-weight:800;", False), 1)
+            corazon = QLabel()
+            corazon.setPixmap(iconos.pixmap("corazon_lleno", 16, PSU.COLOR_ME_GUSTA))
+            f.addWidget(corazon)
+            self.lista.addLayout(f)
 
 
 class DialogoVistoPor(QDialog):

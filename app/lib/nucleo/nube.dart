@@ -50,9 +50,22 @@ class Nube {
   }
 
   /// ¿La respuesta dice que la sesión guardada ya no vale? (la única razón para cerrarla)
+  /// Solo cuenta lo que contesta Supabase de verdad (un JSON): la página HTML de un portal wifi o de un
+  /// proxy que diga «invalid» o «refresh» nunca cierra la sesión.
   static bool sesionInvalida(int estado, String cuerpo) {
     if (estado != 400 && estado != 401 && estado != 403) return false;
-    final t = cuerpo.toLowerCase();
+    Object? d;
+    try {
+      d = jsonDecode(cuerpo);
+    } catch (_) {
+      return false;
+    }
+    if (d is! Map) return false;
+    final m = d;
+    final t = ['error', 'error_code', 'code', 'error_description', 'msg', 'message']
+        .map((k) => '${m[k] ?? ''}')
+        .join(' ')
+        .toLowerCase();
     return t.contains('invalid_grant') || t.contains('refresh_token_not_found') ||
         t.contains('session_not_found') || t.contains('user_not_found') ||
         (t.contains('refresh') && (t.contains('not found') || t.contains('invalid') ||
@@ -273,7 +286,14 @@ class Nube {
     return Sesion.desde(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
-  static Future<Sesion> renovar(String refresh) async {
+  /// Renueva la sesión con su token de renovación. TODAS las renovaciones de la app pasan por
+  /// [renovador]: una a la vez y compartida (ver [Renovador]).
+  static Future<Sesion> renovar(String refresh) => renovador.renovar(refresh);
+
+  /// El único que renueva tokens en este proceso.
+  static Renovador renovador = Renovador(_renovarEnLaNube);
+
+  static Future<Sesion> _renovarEnLaNube(String refresh) async {
     final r = await _peticion('POST', '/auth/v1/token?grant_type=refresh_token',
         cuerpo: {'refresh_token': refresh});
     if (r.statusCode >= 300) {
@@ -282,10 +302,96 @@ class Nube {
       if (sesionInvalida(r.statusCode, r.body)) throw _traducir(r);
       throw const SinConexion();
     }
+    return sesionDeRespuesta(r.body);
+  }
+
+  /// La sesión de una respuesta 200 de Supabase. Si no trae los dos tokens (un portal wifi que contesta
+  /// 200 con su página, un proxy…) es como no tener red: guardar un token vacío o «null» haría que la
+  /// próxima renovación fallara y Caudal pidiera iniciar sesión.
+  static Sesion sesionDeRespuesta(String cuerpo) {
     try {
-      return Sesion.desde(jsonDecode(r.body) as Map<String, dynamic>);
+      final d = jsonDecode(cuerpo);
+      if (d is! Map) throw const SinConexion();
+      final acceso = d['access_token'];
+      final refresh = d['refresh_token'];
+      if (acceso is! String || acceso.isEmpty || refresh is! String || refresh.isEmpty) {
+        throw const SinConexion();
+      }
+      return Sesion.desde(Map<String, dynamic>.from(d));
+    } on SinConexion {
+      rethrow;
     } catch (_) {
-      throw const SinConexion();                // llegó otra cosa (la página de un portal wifi)
+      throw const SinConexion();
+    }
+  }
+}
+
+/// Renueva la sesión de forma segura. Supabase cambia el token de renovación cada vez que se usa
+/// y el viejo deja de valer; si alguien presenta un token viejo (de dos cambios atrás, o el mismo dos
+/// veces separadas por más de unos segundos) Supabase lo toma como un robo y BORRA la sesión entera:
+/// Caudal pedía iniciar sesión «solo». Aquí se garantiza que eso no lo provoque esta app:
+///
+/// * una renovación a la vez: quien llega con el mismo token se suma a la que está en marcha, y
+///   quien llega con otro espera a que termine;
+/// * lo ya renovado se recuerda: si alguna parte de la app (otra copia de la sesión) aún tiene un token
+///   que ESTA app ya cambió, recibe el nuevo sin volver a presentar el viejo al servidor.
+class Renovador {
+  Renovador(this._pedir, {DateTime Function()? reloj}) : _reloj = reloj ?? DateTime.now;
+
+  final Future<Sesion> Function(String refresh) _pedir;
+  final DateTime Function() _reloj;
+
+  Future<Sesion>? _enCurso;
+  String? _enCursoDe;
+
+  /// token viejo -> la sesión que lo reemplazó (copias: nadie las cambia por fuera).
+  final Map<String, Sesion> _reemplazos = {};
+  static const _maxRecordados = 32;
+
+  /// Cuántas veces se fue de verdad al servidor (para las pruebas).
+  int pedidos = 0;
+
+  Future<Sesion> renovar(String refresh) {
+    // 1) ¿este token ya lo cambió esta app? Se sigue la cadena hasta el más nuevo
+    var vigente = refresh;
+    Sesion? ultima;
+    for (var i = 0; i < _maxRecordados; i++) {
+      final r = _reemplazos[vigente];
+      if (r == null || r.refresh == vigente) break;
+      ultima = r;
+      vigente = r.refresh;
+    }
+    if (ultima != null && ultima.expira.isAfter(_reloj().add(const Duration(minutes: 2)))) {
+      return Future<Sesion>.value(ultima.copia());
+    }
+    // 2) una a la vez
+    final enCurso = _enCurso;
+    if (enCurso != null) {
+      if (_enCursoDe == vigente) return enCurso.then((s) => s.copia());
+      return enCurso.then<void>((_) {}, onError: (Object _) {}).then((_) => renovar(refresh));
+    }
+    pedidos++;
+    final pedido = _pedir(vigente).then((nueva) {
+      _anotar(vigente, nueva);
+      return nueva.copia();
+    });
+    _enCurso = pedido;
+    _enCursoDe = vigente;
+    unawaited(pedido.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+      if (identical(_enCurso, pedido)) {
+        _enCurso = null;
+        _enCursoDe = null;
+      }
+    }));
+    return pedido;
+  }
+
+  void _anotar(String viejo, Sesion nueva) {
+    if (nueva.refresh.isEmpty || nueva.refresh == viejo) return;
+    _reemplazos.remove(viejo);
+    _reemplazos[viejo] = nueva.copia();
+    while (_reemplazos.length > _maxRecordados) {
+      _reemplazos.remove(_reemplazos.keys.first);
     }
   }
 }
@@ -303,6 +409,9 @@ class Sesion {
   /// Guardar el token nuevo en cuanto se renueva (lo pone [Cuenta]). El viejo deja de valer: si la app se
   /// cierra antes de guardarlo, la próxima vez pediría iniciar sesión.
   Future<void> Function()? alRenovar;
+
+  /// Una copia independiente (los campos de una sesión cambian al renovarse).
+  Sesion copia() => Sesion(userId, acceso, refresh, expira, metadatos);
 
   factory Sesion.desde(Map<String, dynamic> d) {
     final u = (d['user'] as Map?) ?? {};
@@ -324,6 +433,7 @@ class Sesion {
           acceso = nueva.acceso;
           refresh = nueva.refresh;
           expira = nueva.expira;
+          // el token nuevo se guarda ANTES de seguir: el viejo ya no vale
           try {
             await alRenovar?.call();
           } catch (_) {}
@@ -336,11 +446,24 @@ class Sesion {
     return acceso;
   }
 
+  /// ¿El servidor dice que el token de acceso venció? (p. ej. el reloj del teléfono iba adelantado
+  /// o atrasado y se creyó vigente): se renueva y se reintenta una vez.
+  static bool accesoVencido(int estado, String cuerpo) {
+    if (estado != 401) return false;
+    final t = cuerpo.toLowerCase();
+    return t.contains('jwt expired') || t.contains('token is expired') || t.contains('pgrst303');
+  }
+
   /// Peticion a la API de datos (PostgREST).
   Future<dynamic> pedir(String metodo, String ruta,
       {Object? cuerpo, Map<String, String> cabeceras = const {}}) async {
-    final r = await Nube._peticion(metodo, '/rest/v1/$ruta',
+    var r = await Nube._peticion(metodo, '/rest/v1/$ruta',
         token: await token(), cuerpo: cuerpo, cabeceras: cabeceras);
+    if (accesoVencido(r.statusCode, r.body)) {
+      expira = DateTime(2000);
+      r = await Nube._peticion(metodo, '/rest/v1/$ruta',
+          token: await token(), cuerpo: cuerpo, cabeceras: cabeceras);
+    }
     if (r.statusCode >= 300) throw Nube._traducir(r);
     // las descargas completas al sincronizar pesan: se decodifican aparte
     return r.body.trim().isEmpty ? null : jsonDecodeAparte(r.body);

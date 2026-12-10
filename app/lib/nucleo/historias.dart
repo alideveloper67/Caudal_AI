@@ -33,7 +33,8 @@ class PaletaHistorias {
 
   static const emojis = ['💖', '🔥', '😍', '😂', '😮', '😢', '🙌', '🎶', '✨', '🌙', '🥳', '💫', '🎧', '💜', '😎', '🌈'];
 
-  /// Para responder rápido a una historia (los de las notas).
+  /// Los de las respuestas rápidas de antes. Ya no se enseñan (ahora hay me gusta y mensaje); se
+  /// quedan por si algo de fuera los usa.
   static const reacciones = ['💖', '🔥', '😍', '😂', '😮', '😢', '🙌', '🎶'];
 
   /// «portada» usa los colores de la carátula; los demás son los de las dedicatorias.
@@ -293,6 +294,43 @@ class VistasHistoria {
           : 'Y $sinNombre personas más que no salen con nombre (no son tus amigos o esconden sus visitas).');
 }
 
+/// Los me gusta de una historia como los ve quien pregunta (`likes_historia`): si le di me gusta y,
+/// solo en las mías, cuántos hay y quién los dio.
+class MeGustaHistoria {
+  const MeGustaHistoria({this.id = 0, this.esMia = false, this.meGusta = false, this.total, this.personas = const []});
+  final int id;
+  final bool esMia;
+  final bool meGusta;
+
+  /// Solo en las mías (null en las de otros: no se enseña).
+  final int? total;
+  final List<(PersonaBreve, DateTime?)> personas;
+
+  static MeGustaHistoria? desde(Object? v) {
+    final m = _mapa(v);
+    if (m == null) return null;
+    return MeGustaHistoria(
+      id: _i(m['id']),
+      esMia: _b(m['es_mia']),
+      meGusta: _b(m['me_gusta']),
+      total: m.containsKey('total') ? _i(m['total']).clamp(0, 1 << 30) : null,
+      personas: [
+        for (final x in (m['personas'] is List ? m['personas'] as List : const []))
+          if (PersonaBreve.desde(x) case final p?) (p, _f((x as Map)['creado'])),
+      ],
+    );
+  }
+
+  /// Con mi me gusta cambiado (antes de que conteste el servidor).
+  MeGustaHistoria con(bool si) => MeGustaHistoria(id: id, esMia: esMia, meGusta: si, total: total, personas: personas);
+
+  /// «A nadie le gustó todavía», «Le gustó a 1 persona», «Le gustó a 5 personas».
+  String get resumen {
+    final n = total ?? 0;
+    return n == 0 ? 'A nadie le gustó todavía' : (n == 1 ? 'Le gustó a 1 persona' : 'Le gustó a $n personas');
+  }
+}
+
 /// Una respuesta a una historia que llegó por el chat: la tarjeta de la canción lleva dentro la
 /// clave `historia` (el texto va en el mensaje siguiente).
 class RespuestaHistoria {
@@ -465,7 +503,21 @@ class HistoriasApi {
 
   Future<VistasHistoria?> vistas(int id) async => VistasHistoria.desde(await _leer('vistas_historia', {'p_id': id}));
 
-  /// Responder (un emoji o un mensaje): llega por el chat. Devuelve el id del chat.
+  /// Los me gusta de una historia (likes_respuestas.sql). Null si no se puede ver o si el servidor
+  /// aún no tiene la función: entonces el corazón no se enseña. Nunca lanza.
+  Future<MeGustaHistoria?> likes(int id) async {
+    try {
+      return MeGustaHistoria.desde(await _rpc('likes_historia', {'p_id': id}));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Dar ([si]) o quitar el me gusta. Lanza si no se pudo (la pantalla lo deja como estaba).
+  Future<MeGustaHistoria?> meGusta(int id, bool si) async =>
+      MeGustaHistoria.desde(await _rpc('me_gusta_historia', {'p_id': id, 'p_si': si}));
+
+  /// Responder con un mensaje: llega por el chat. Devuelve el id del chat.
   Future<String> responder(int id, String texto) async {
     final r = _mapa(await _rpc('responder_historia', {'p_id': id, 'p_texto': PaletaHistorias.limpiarRespuesta(texto)}));
     return _s(r?['chat']);

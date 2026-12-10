@@ -11,6 +11,8 @@ import '../premium/marcos.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'perfil_pagina.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import '../imagen_red.dart';
 
 // Piezas que comparten el perfil, el directorio, los amigos y la música de la
 // comunidad: foto, insignias, botones de amistad y me gusta, y la fila de una
@@ -95,7 +97,9 @@ class AvatarPerfil extends StatelessWidget {
         child: SizedBox(
           width: radio * 2,
           height: radio * 2,
-          child: CachedNetworkImage(
+          child: kIsWeb
+              ? ImagenRedWeb(url: url, fit: BoxFit.cover, anchoCache: (radio * 2 * dpr).round(), cargando: (_) => relleno)
+              : CachedNetworkImage(
             imageUrl: url,
             fit: BoxFit.cover,
             memCacheWidth: (radio * 2 * dpr).round(),
@@ -146,6 +150,14 @@ class FondoBanner extends StatelessWidget {
         child: Stack(fit: StackFit.expand, children: [
           if (url.isEmpty)
             degradado
+          else if (kIsWeb)
+            ImagenRedWeb(
+              url: url,
+              fit: BoxFit.cover,
+              anchoCache: (MediaQuery.sizeOf(context).width * dpr).round().clamp(200, 1280),
+              fundido: const Duration(milliseconds: 220),
+              cargando: (_) => degradado,
+            )
           else
             CachedNetworkImage(
               imageUrl: url,
