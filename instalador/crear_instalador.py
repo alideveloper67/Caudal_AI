@@ -16,7 +16,8 @@ import zipfile
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 PROYECTO = os.path.dirname(AQUI)
-APP = os.path.join(PROYECTO, "escritorio", "salida", "Caudal Escritorio")
+# CAUDAL_SALIDA permite compilar en otra carpeta (si la de siempre está en uso por un Caudal abierto)
+APP = os.path.join(os.environ.get("CAUDAL_SALIDA") or os.path.join(PROYECTO, "escritorio", "salida"), "Caudal Escritorio")
 ZIP = os.path.join(AQUI, "caudal_app.zip")
 VERSION_TXT = os.path.join(AQUI, "version.txt")
 

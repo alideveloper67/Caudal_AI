@@ -560,7 +560,7 @@ void main() {
       await _desmontar(t);
     });
 
-    testWidgets('desde la letra del reproductor: un donador entra al karaoke y un no donador recibe un aviso', (t) async {
+    testWidgets('desde la letra del reproductor: un donador entra al karaoke y un no donador lo ve como vista previa', (t) async {
       // el botón del karaoke vive en la tarjeta de letra: se abre con una letra ya cargada
       await _montar(t, Scaffold(body: BotonKaraoke(pista: _pista(), letra: letra)));
       await t.tap(find.byType(BotonKaraoke));
@@ -573,8 +573,9 @@ void main() {
       await t.tap(find.byType(BotonKaraoke));
       await t.pump();
       await t.pump(const Duration(milliseconds: 400));
-      expect(find.byType(KaraokePagina), findsNothing);
-      expect(find.text('El modo karaoke es para donadores de Caudal'), findsOneWidget);
+      // como el resto de beneficios: se puede mirar (con candado en los mandos) antes de donar
+      expect(find.byType(KaraokePagina), findsOneWidget);
+      expect(find.text('Vista previa · para donadores'), findsOneWidget);
       await _desmontar(t);
     });
   });

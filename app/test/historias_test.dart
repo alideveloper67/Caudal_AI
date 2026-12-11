@@ -752,7 +752,13 @@ void main() {
       await t.scrollUntilVisible(find.text('✨'), 200, scrollable: find.byType(Scrollable).first);
       await t.tap(find.text('✨'));
       await t.pump();
-      await t.scrollUntilVisible(find.text('Sakura'), 200, scrollable: find.byType(Scrollable).first);
+      // el selector de diseños es un carrusel: primero se baja hasta él y luego se corre de lado
+      final selector = find.byKey(const ValueKey('selector_disenos_historia'));
+      await t.scrollUntilVisible(selector, 200, scrollable: find.byType(Scrollable).first);
+      Scrollable.ensureVisible(t.element(selector), alignment: 0.4);
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(find.text('Sakura'), 200,
+          scrollable: find.descendant(of: selector, matching: find.byType(Scrollable)).first);
       await t.tap(find.text('Sakura'));
       await t.pump();
       await t.tap(find.text('Compartir'));

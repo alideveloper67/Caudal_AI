@@ -34,6 +34,24 @@ COLORES_ANIMO = [("Rosa", "#FF5C8A"), ("Coral", "#FF7A45"), ("Oro", "#FFC857"), 
 EMOJIS_NOTA = ["💖", "🔥", "😍", "😂", "😮", "😢", "🙌", "🎶"]
 
 MAX_TEXTO_NOTA = 60          # letras del texto de una nota (el servidor corta igual)
+
+# Los diseños de la burbuja de la nota (supabase/disenos_historias_notas.sql, igual que la app).
+ESTILOS_NOTA = ["clasica", "degradado", "neon", "cristal", "vinilo", "pastel", "noche", "fuego", "holograma", "minimal"]
+NOMBRES_ESTILO_NOTA = {"clasica": "Clásica", "degradado": "Degradado", "neon": "Neón", "cristal": "Cristal",
+                       "vinilo": "Vinilo", "pastel": "Pastel", "noche": "Noche", "fuego": "Fuego",
+                       "holograma": "Holograma", "minimal": "Minimal"}
+
+
+# Los exclusivos de donadores (supabase/disenos_donador.sql): aquí se ven con sus colores; quien no dona y
+# los manda, el servidor se los cambia por su pariente de siempre.
+ESTILOS_NOTA_EXCLUSIVOS = ["aurora_boreal", "cosmos", "oro", "prisma"]
+NOMBRES_NOTA_EXCLUSIVOS = {"aurora_boreal": "Aurora boreal", "cosmos": "Galaxia", "oro": "Oro", "prisma": "Prisma"}
+
+
+def estilo_nota_valido(v):
+    """Uno desconocido (de una app más nueva) cae a la clásica; los exclusivos se respetan."""
+    t = ("" if v is None else str(v)).strip().lower()
+    return t if t in ESTILOS_NOTA or t in ESTILOS_NOTA_EXCLUSIVOS else ESTILOS_NOTA[0]
 MAX_MENSAJE_MURAL = 140      # letras del mensaje de una canción en el mural
 DURACION_PRESENTACION = 15   # segundos que suena el fragmento de la canción de presentación
 MAX_INICIO = 600             # segundo máximo donde puede empezar el fragmento
@@ -165,6 +183,25 @@ def persona_breve(v):
             "foto_url": m.get("foto_url") or None, "marco": marco_valido(m.get("marco"))}
 
 
+def etiquetas_limpias(v):
+    """Amigos etiquetados en una historia o nota ([{usuario, nombre, foto_url}]); sin repetidos ni basura."""
+    salida, vistos = [], set()
+    for x in v if isinstance(v, list) else []:
+        p = persona_breve(x)
+        if p is not None and p["usuario"].lower() not in vistos:
+            vistos.add(p["usuario"].lower())
+            salida.append(p)
+    return salida
+
+
+def frase_etiquetas(etiquetas):
+    """«con @beto, @caro y @dani» (vacío si no hay nadie)."""
+    u = [f"@{p['usuario']}" for p in etiquetas or []]
+    if not u:
+        return ""
+    return "con " + (u[0] if len(u) == 1 else ", ".join(u[:-1]) + " y " + u[-1])
+
+
 def visible(persona):
     if not persona:
         return ""
@@ -189,7 +226,9 @@ def nota_limpia(v):
             "creado": fecha(m.get("creado")), "vence": fecha(m.get("vence")),
             "es_mia": _b(m.get("es_mia")), "mi_reaccion": mi or None,
             "total_reacciones": max(0, _i(m.get("total_reacciones"))), "reacciones": reacciones,
-            "autor": persona_breve(m), "autor_id": _s(m.get("user_id"))}
+            "autor": persona_breve(m), "autor_id": _s(m.get("user_id")),
+            "etiquetas": etiquetas_limpias(m.get("etiquetas")),
+            "estilo": estilo_nota_valido(m.get("estilo"))}
 
 
 def horas_restantes(nota, ahora=None):
@@ -601,9 +640,14 @@ class PerfilSocialApi:
         return {"completo": _b(r.get("completo")), "pasos": pasos_limpios(r.get("pasos"))}
 
     # ---- notas
-    def publicar_nota(self, cancion, texto=""):
+    def publicar_nota(self, cancion, texto="", estilo="clasica"):
+        """`p_estilo` solo va si no es la clásica (así sigue sirviendo con un servidor sin los diseños)."""
+        extra = {}
+        est = estilo_nota_valido(estilo)
+        if est != ESTILOS_NOTA[0]:
+            extra["p_estilo"] = est
         return nota_limpia(self._rpc("publicar_nota", p_cancion=cancion_para_enviar(cancion),
-                                     p_texto=limpiar_texto_nota(texto)))
+                                     p_texto=limpiar_texto_nota(texto), **extra))
 
     def borrar_nota(self):
         self._rpc("borrar_nota")

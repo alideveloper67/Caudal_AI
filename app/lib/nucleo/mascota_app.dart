@@ -275,7 +275,8 @@ class MascotaApp extends ChangeNotifier {
   Future<void> actualizarPropias(Social social) async {
     final cuenta = _cuenta;
     try {
-      final equipo = await social.soyModerador();
+      // crear mascotitas para todos es el módulo «Mascotitas» de la moderación
+      final equipo = (await social.miModeracion()).tiene(ModuloModeracion.mascotas);
       final filas = await social.sesion.rpc('mascotas_propias_ver');
       if (cuenta != _cuenta) return;
       soyEquipo = equipo;

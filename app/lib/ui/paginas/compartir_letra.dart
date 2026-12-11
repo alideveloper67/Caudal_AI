@@ -15,22 +15,34 @@ import 'package:share_plus/share_plus.dart';
 import '../../nucleo/coleccion.dart';
 import '../../nucleo/letra_video.dart';
 import '../../nucleo/premium_letras.dart';
+import '../../nucleo/verso_compartido.dart';
 import '../comunes.dart';
 import '../tema.dart';
 import 'donar.dart';
+import 'verso_destinos.dart';
 
 /// "Compartir letra": eliges unas líneas y las compartes como una tarjeta con la
 /// carátula (como en Spotify), como texto o, para donadores, como un video corto
-/// con la letra encendiéndose línea a línea (ideal para estados).
+/// con la letra encendiéndose línea a línea (ideal para estados). Dentro de Caudal, al chat de un amigo
+/// (suena desde el verso) o a tu historia (verso_destinos.dart).
+///
+/// [tiempos]: los ms de cada línea en la canción (con el ajuste de la persona), para empezar en el verso.
+/// [elegidas]: las líneas ya marcadas (mantener pulsado un verso abre la hoja con ese solo).
 Future<void> compartirLetra(BuildContext context,
-    {required Json pista, required List<String> lineas, required Color color, int? lineaActual}) {
+    {required Json pista,
+    required List<String> lineas,
+    required Color color,
+    int? lineaActual,
+    List<int>? tiempos,
+    Set<int>? elegidas}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: C.superficie,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-    builder: (_) => _HojaCompartirLetra(pista: pista, lineas: lineas, color: color, lineaActual: lineaActual),
+    builder: (_) => HojaCompartirLetra(
+        pista: pista, lineas: lineas, color: color, lineaActual: lineaActual, tiempos: tiempos, elegidas: elegidas),
   );
 }
 
@@ -54,18 +66,22 @@ const _estilos = [
 
 const _iEstado = 0, _iColor = 1, _iOscuro = 2, _iClaro = 3, _iNeon = 4, _iCristal = 5, _iPapel = 6, _iAurora = 7;
 
-class _HojaCompartirLetra extends StatefulWidget {
-  const _HojaCompartirLetra({required this.pista, required this.lineas, required this.color, this.lineaActual});
+class HojaCompartirLetra extends StatefulWidget {
+  const HojaCompartirLetra(
+      {super.key, required this.pista, required this.lineas, required this.color, this.lineaActual, this.tiempos,
+      this.elegidas});
   final Json pista;
   final List<String> lineas;
   final Color color;
   final int? lineaActual;
+  final List<int>? tiempos;
+  final Set<int>? elegidas;
 
   @override
-  State<_HojaCompartirLetra> createState() => _HojaCompartirLetraState();
+  State<HojaCompartirLetra> createState() => _HojaCompartirLetraState();
 }
 
-class _HojaCompartirLetraState extends State<_HojaCompartirLetra> {
+class _HojaCompartirLetraState extends State<HojaCompartirLetra> {
   static const _maximo = 8;
   final _clave = GlobalKey();
   final Set<int> _elegidas = {};
@@ -89,6 +105,15 @@ class _HojaCompartirLetraState extends State<_HojaCompartirLetra> {
   @override
   void initState() {
     super.initState();
+    // mantener pulsado un verso: entra ese (o esos) y nada más
+    final dadas = [
+      for (final k in widget.elegidas ?? const <int>{})
+        if (k >= 0 && k < widget.lineas.length && widget.lineas[k].trim().isNotEmpty) k
+    ];
+    if (dadas.isNotEmpty) {
+      _elegidas.addAll(dadas.take(_maximo));
+      return;
+    }
     // de entrada: la línea que suena y las siguientes, o las primeras con texto
     var i = max(0, widget.lineaActual ?? 0);
     while (i < widget.lineas.length && widget.lineas[i].trim().isEmpty) {
@@ -193,6 +218,23 @@ class _HojaCompartirLetraState extends State<_HojaCompartirLetra> {
       }
       await SharePlus.instance.share(ShareParams(files: [adjunto], text: '$_titulo${_artista.isEmpty ? '' : ' — $_artista'}'));
     });
+  }
+
+  /// El segundo de la canción donde empieza el primer verso elegido (null si la letra no tiene tiempos).
+  int? get _segundo => VersoCompartido.segundoDe(widget.tiempos, _elegidas);
+
+  /// Al chat de un amigo: la canción sonando desde el verso, con los versos entre comillas.
+  Future<void> _aChat() async {
+    if (_elegidas.isEmpty || _ocupado) return;
+    await _enviar(() async {
+      await enviarVersoAChat(context, pista: widget.pista, versos: _texto, segundo: _segundo);
+    });
+  }
+
+  /// A tu historia: el compositor de siempre con la canción, el segundo del verso y el verso escrito.
+  Future<void> _aHistoria() async {
+    if (_elegidas.isEmpty || _ocupado) return;
+    await versoAHistoria(context, pista: widget.pista, versos: _texto, segundo: _segundo);
   }
 
   Future<void> _enviar(Future<void> Function() accion) async {
@@ -1031,6 +1073,28 @@ class _HojaCompartirLetraState extends State<_HojaCompartirLetra> {
                         shape: const StadiumBorder()),
                   ),
                 ),
+              ]),
+              const SizedBox(height: 6),
+              // dentro de Caudal: al chat de un amigo o a tu historia
+              Row(children: [
+                for (final (icono, texto, accion) in [
+                  (Icons.chat_bubble_rounded, 'A un chat', _aChat),
+                  (Icons.amp_stories_rounded, 'A tu historia', _aHistoria),
+                ])
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: FilledButton.tonalIcon(
+                        onPressed: _elegidas.isEmpty || _ocupado ? null : accion,
+                        icon: Icon(icono, size: 17),
+                        label: FittedBox(fit: BoxFit.scaleDown, child: Text(texto, maxLines: 1, softWrap: false)),
+                        style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(40),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            shape: const StadiumBorder()),
+                      ),
+                    ),
+                  ),
               ]),
               const SizedBox(height: 6),
               Row(children: [

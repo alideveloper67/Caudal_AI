@@ -3,6 +3,7 @@ import 'dart:ui' show Color;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'cosmeticos.dart';
+import 'disenos.dart';
 import 'nube.dart';
 import 'social.dart';
 
@@ -89,6 +90,46 @@ class PersonaBreve {
       marco: Cosmeticos.marco(m['marco']),
     );
   }
+
+  /// Una lista de personas ([{usuario, nombre, foto_url}]), tolerante: lo que no sea una persona se
+  /// salta, sin repetidos; si no viene nada, vacía. Así llegan las etiquetas de historias y notas.
+  static List<PersonaBreve> lista(Object? v) {
+    final vistos = <String>{};
+    return [
+      for (final x in (v is List ? v : const []))
+        if (PersonaBreve.desde(x) case final p? when vistos.add(p.usuario.toLowerCase())) p,
+    ];
+  }
+}
+
+/// Etiquetar amigos en historias y notas (supabase/etiquetas_y_respuestas.sql). El servidor solo guarda
+/// amigos sin bloqueo y hasta el tope; aquí se limpia la lista antes de mandarla.
+class Etiquetas {
+  Etiquetas._();
+
+  /// Tope de etiquetas por historia y por nota (los mismos que el servidor).
+  static const maxHistoria = 10;
+  static const maxNota = 5;
+
+  /// Nombres de usuario sin «@», en minúsculas, sin vacíos ni repetidos y hasta [tope].
+  static List<String> limpiar(Iterable<String> usuarios, int tope) {
+    final salida = <String>[];
+    for (final u in usuarios) {
+      final x = u.trim().replaceFirst('@', '').toLowerCase();
+      if (x.isEmpty || salida.contains(x)) continue;
+      salida.add(x);
+      if (salida.length >= tope) break;
+    }
+    return salida;
+  }
+
+  /// «con @beto, @caro y @dani» (vacío si no hay nadie).
+  static String frase(List<PersonaBreve> personas) {
+    if (personas.isEmpty) return '';
+    final u = [for (final p in personas) '@${p.usuario}'];
+    final lista = u.length == 1 ? u.first : '${u.sublist(0, u.length - 1).join(', ')} y ${u.last}';
+    return 'con $lista';
+  }
 }
 
 class ReaccionNota {
@@ -111,11 +152,19 @@ class NotaMusical {
     this.reacciones = const [],
     this.autor,
     this.autorId = '',
+    this.etiquetas = const [],
+    this.estilo = DisenosNota.porDefecto,
   });
 
   final int id;
   final CancionFav cancion;
   final String texto;
+
+  /// El diseño de la burbuja (ver [DisenosNota]); uno desconocido cae a «clasica».
+  final String estilo;
+
+  /// Amigos etiquetados (solo los que quien mira puede ver).
+  final List<PersonaBreve> etiquetas;
   final DateTime? creado;
   final DateTime? vence;
   final bool esMia;
@@ -158,12 +207,15 @@ class NotaMusical {
       ],
       autor: PersonaBreve.desde(m),
       autorId: _s(m['user_id']),
+      etiquetas: PersonaBreve.lista(m['etiquetas']),
+      estilo: DisenosNota.valido(m['estilo']),
     );
   }
 
   NotaMusical conReaccion(String? emoji, int total) => NotaMusical(
         id: id, cancion: cancion, texto: texto, creado: creado, vence: vence, esMia: esMia,
         miReaccion: emoji, totalReacciones: total, reacciones: reacciones, autor: autor, autorId: autorId,
+        etiquetas: etiquetas, estilo: estilo,
       );
 
   /// ¿Le di me gusta? (una reacción vieja con cualquier emoji también cuenta).
@@ -585,11 +637,19 @@ class PerfilSocialApi {
     return [for (final x in (r is List ? r : const [])) ?NotaMusical.desde(x)];
   }
 
-  Future<NotaMusical?> publicarNota(CancionFav cancion, String texto) async {
+  /// [etiquetas]: usuarios de amigos. Solo se manda `p_etiquetas` si hay alguna (así sigue
+  /// funcionando contra un servidor sin etiquetas_y_respuestas.sql). Igual con [estilo]: `p_estilo`
+  /// solo va si no es el clásico (disenos_historias_notas.sql).
+  Future<NotaMusical?> publicarNota(CancionFav cancion, String texto,
+      {List<String> etiquetas = const [], String estilo = DisenosNota.porDefecto}) async {
     final limpio = texto.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final et = Etiquetas.limpiar(etiquetas, Etiquetas.maxNota);
+    final est = DisenosNota.valido(estilo);
     return NotaMusical.desde(await _rpc('publicar_nota', {
       'p_cancion': cancion.toJson(),
       'p_texto': limpio.length <= PaletaPerfil.maxTextoNota ? limpio : limpio.substring(0, PaletaPerfil.maxTextoNota),
+      if (et.isNotEmpty) 'p_etiquetas': et,
+      if (est != DisenosNota.porDefecto) 'p_estilo': est,
     }));
   }
 

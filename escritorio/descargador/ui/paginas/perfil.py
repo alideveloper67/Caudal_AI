@@ -143,6 +143,9 @@ class PaginaPerfil(Pagina):
             col.addWidget(self._aviso_privado(p))
             self.cuerpo.addStretch(1)
             return
+        # las historias destacadas (donadores): círculos bajo el encabezado; solas si hay alguna que ver
+        from .historias_ui import FilaDestacadas
+        col.addWidget(FilaDestacadas(self.ctx, p["usuario"], color))
         tarjetas = []
 
         def poner(w):
@@ -165,6 +168,9 @@ class PaginaPerfil(Pagina):
         if not p["es_mio"] and p.get("id"):
             from .chat_musical import LoQueLosDosAman
             col.addWidget(LoQueLosDosAman(self.ctx, p["id"], S.nombre_visible(p)))   # se muestra sola si hay algo
+        # «Su música esta semana» (estadisticas_perfil.sql): sola si se puede ver y hay algo que contar
+        from .estadisticas_perfil_ui import SeccionEstadisticas
+        col.addWidget(SeccionEstadisticas(self.ctx, p["usuario"], p["es_mio"], color, social=self.social))
         if p["bio"] or p["artista_fav"] or p["generos"]:
             poner(self._sobre(p, color))
         elif p["es_mio"]:
@@ -318,6 +324,12 @@ class PaginaPerfil(Pagina):
                 vis = PSU.TarjetaVisitas(self.actividad, color)
                 vis.pulsado.connect(lambda: PSU.DialogoVisitas(self.ctx, self.actividad, self).exec())
                 poner(vis)
+        # la canción de fondo de un donador (sola se oculta si no tiene): con un botón para escucharla
+        self._callar_cancion_perfil()
+        if not mio and self.api is not None:
+            from .cancion_perfil_ui import FranjaCancionPerfil
+            self.franja_cancion = FranjaCancionPerfil(self.ctx, self.api, p["usuario"], color)
+            poner(self.franja_cancion)
         if ps["presentacion"] is not None or mio:
             suena = not self._presentacion_sonada
             self._presentacion_sonada = True       # una vez por cada vez que se abre el perfil
@@ -455,7 +467,16 @@ class PaginaPerfil(Pagina):
                 except RuntimeError:
                     pass
 
+    def _callar_cancion_perfil(self):
+        f = getattr(self, "franja_cancion", None)
+        if f is not None:
+            try:
+                f.salir()
+            except RuntimeError:
+                pass
+
     def _callar_presentacion(self):
+        self._callar_cancion_perfil()
         f = self.franja
         if f is not None:
             try:
@@ -576,9 +597,11 @@ class PaginaPerfil(Pagina):
             fila.addWidget(self._etiqueta_estado(f"Tu perfil es {estado.lower()}", ayuda))
             if p["likes"]:
                 fila.addWidget(self._etiqueta_estado(f"♥ {p['likes']}", "Me gusta que te dieron"))
+            self._seguimiento(p, fila)
             fila.addStretch(1)
             return fila
         self._boton_amistad(p, fila)
+        self._seguimiento(p, fila)
         if not p["privado"]:
             self.bt_like = PC.boton(self._texto_like(p), "contorno", "corazon_lleno" if p["di_like"] else "corazon",
                                     C["acento"] if p["di_like"] else C["texto"], "Dar o quitar me gusta",
@@ -590,6 +613,58 @@ class PaginaPerfil(Pagina):
         fila.addWidget(mas)
         fila.addStretch(1)
         return fila
+
+    def _seguimiento(self, p, fila):
+        """Seguir sin ser amigos (supabase/seguidores.sql): «128 seguidores · 12 seguidos» y, en el perfil
+        ajeno, «Seguir / Siguiendo». Se piden aparte: si la nube aún no lo tiene, no sale nada."""
+        from ... import seguidores as SG
+        if self.social is None or (p["privado"] and not p["es_mio"]):
+            return
+        api = SG.Seguidores(self.social.sesion)
+        et = self._etiqueta_estado("", "Cuántas personas siguen este perfil y a cuántas sigue")
+        et.hide()
+        fila.addWidget(et)
+        bt = None
+        if not p["es_mio"]:
+            bt = PC.boton("Seguir", "contorno", "mas", ayuda="Verás lo que comparte. Seguir no los hace amigos.")
+            bt.hide()
+            fila.addWidget(bt)
+        estado = {"d": None, "ocupado": False}
+
+        def pintar(d):
+            estado["d"] = d
+            et.setVisible(d is not None)
+            if d is not None:
+                et.setText(SG.texto_contadores(d) + ("  ·  Te sigue" if d["me_sigue"] and bt is not None else ""))
+            if bt is not None:
+                bt.setVisible(d is not None and (d["lo_sigo"] or d["puedo_seguir"]))
+                if d is not None:
+                    bt.setText("  " + SG.texto_boton(d))
+                    bt.setIcon(iconos.icono("listo" if d["lo_sigo"] else "mas", 16, C["texto"]))
+
+        def alternar():
+            d = estado["d"]
+            if d is None or estado["ocupado"]:
+                return
+            estado["ocupado"] = True
+            seguir = not d["lo_sigo"]
+
+            def listo(r):
+                estado["ocupado"] = False
+                sigue = r.get("estado") == "siguiendo"
+                if seguir and not sigue:
+                    PC.aviso(self.ctx, SG.aviso_de(r.get("estado")) or "No se pudo seguir a esta persona.")
+                    return
+                pintar(dict(d, lo_sigo=sigue, seguidores=SG._entero(r.get("seguidores"))))
+
+            def fallo(e):
+                estado["ocupado"] = False
+                PC.aviso(self.ctx, S.explicar(e, "seguir a esta persona"))
+            en_segundo_plano(api.seguir if seguir else api.dejar_de_seguir, p["usuario"], ok=listo, error=fallo,
+                             dueno=self, urgente=True)
+        if bt is not None:
+            bt.clicked.connect(lambda _=False: alternar())
+        en_segundo_plano(api.de, p["usuario"], ok=pintar, error=lambda _e: None, dueno=self)
 
     def _boton_compartir(self):
         return PC.boton("Compartir perfil", "contorno", "compartir",

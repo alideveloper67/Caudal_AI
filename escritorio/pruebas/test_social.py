@@ -530,7 +530,8 @@ def _chats():
 
 
 def test_mensajes_pestanas_y_solo_amigos(app):
-    ses = SesionFalsa({"mis_chats": _chats(), "mis_amigos": [{"id": "u2", "usuario": "bea", "nombre": "Bea"}],
+    ses = SesionFalsa({"mis_chats": _chats(), "mis_chats_v2": _chats(),
+                       "mis_amigos": [{"id": "u2", "usuario": "bea", "nombre": "Bea"}],
                        "mis_solicitudes": [{"id": 5, "de": "u9", "usuario": "zoe", "nombre": "Zoe"}],
                        "mis_enviadas": [], "abrir_chat": "c-nuevo", "marcar_leido": None})
     ctx = CtxFalso(ses)
@@ -773,6 +774,54 @@ def test_revision_no_es_para_cualquiera(app):
     R.es_moderador(CtxFalso(ses), lambda *a: res2.append(a))
     esperar(app, lambda: res2, "pregunta no moderador")
     assert res2 == [(False, 0)]
+
+
+def test_moderacion_por_modulos(app):
+    """La revisión de música es solo para quien tiene el módulo «revision» (o es dueño)."""
+    from descargador.ui.paginas import revision as R
+    # con módulos, pero sin «revision»: ni la entrada ni la página
+    solo_grupos = SesionFalsa({"mi_moderacion": {"dueno": False, "modulos": ["grupos", "raro", "grupos"]},
+                               "soy_moderador": True, "revision_contar": 9})
+    soc = S.Social(solo_grupos)
+    assert soc.mi_moderacion() == {"dueno": False, "modulos": ["grupos"]}
+    assert not soc.puede_moderar("revision")
+    res = []
+    R.es_moderador(CtxFalso(solo_grupos), lambda *a: res.append(a))
+    esperar(app, lambda: res, "sin revisión")
+    assert res == [(False, 0)]
+    pag = R.PaginaRevision(CtxFalso(solo_grupos))
+    esperar(app, lambda: "solo para moderación" in textos(pag), "mensaje")
+    assert not any(c[0] == "revision_pendientes" for c in solo_grupos.llamadas)
+    # un dueño tiene todo, mande lo que mande el servidor
+    dueno = S.Social(SesionFalsa({"mi_moderacion": {"dueno": True, "modulos": []}}))
+    assert dueno.mi_moderacion() == {"dueno": True, "modulos": ["revision", "grupos", "mascotas", "retos"]}
+    # servidor viejo (sin mi_moderacion): un moderador de antes lo puede todo
+    viejo = S.Social(SesionFalsa({"soy_moderador": True}))
+    assert viejo.mi_moderacion()["modulos"] == list(S.MODULOS_MODERACION)
+
+    class SinFuncion(SesionFalsa):
+        def rpc(self, nombre, **p):
+            if nombre == "mi_moderacion":
+                raise S.ErrorNube("no existe")
+            return super().rpc(nombre, **p)
+    assert S.Social(SinFuncion({"soy_moderador": False})).mi_moderacion() == {"dueno": False, "modulos": []}
+
+
+def test_panel_moderadores_datos():
+    lista = [{"usuario": "aliceo", "nombre": "Ali", "foto_url": "", "modulos": ["revision"], "dueno": True,
+              "creado": "2026-01-01"},
+             {"usuario": "bea", "nombre": "", "foto_url": "u2/avatar.jpg", "modulos": ["retos", "x", "grupos"],
+              "creado": "2026-02-01"}]
+    ses = SesionFalsa({"moderadores_lista": lista, "moderador_poner": lambda p: lista,
+                       "moderador_quitar": lambda p: lista[:1]})
+    soc = S.Social(ses)
+    l = soc.moderadores_lista()
+    assert l[0]["dueno"] and l[0]["modulos"] == ["revision", "grupos", "mascotas", "retos"]
+    assert l[1]["nombre"] == "bea" and l[1]["modulos"] == ["grupos", "retos"]
+    soc.moderador_poner("  @Bea ", ["retos", "nada", "revision"])
+    assert ses.llamadas[-1] == ("moderador_poner", {"p_usuario": "bea", "p_modulos": ["revision", "retos"]})
+    assert len(soc.moderador_quitar("@bea")) == 1
+    assert ses.llamadas[-1] == ("moderador_quitar", {"p_usuario": "bea"})
 
 
 def test_subida_de_foto_cuerpo_cabeceras_y_errores(monkeypatch):

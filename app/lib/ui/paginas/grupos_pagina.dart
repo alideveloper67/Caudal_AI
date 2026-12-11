@@ -14,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../nucleo/coleccion.dart' show Json;
 import '../../nucleo/grupos.dart';
 import '../../nucleo/nube.dart';
+import '../../nucleo/social.dart' show ModuloModeracion;
 import '../../nucleo/vida_app.dart';
 import '../comunes.dart';
 import '../emojis.dart';
@@ -21,6 +22,7 @@ import '../servicios.dart';
 import '../tema.dart';
 import 'encuesta_grupo.dart';
 import 'perfil_comun.dart';
+import 'visto_ui.dart';
 
 /// Grupos para hablar: la pestaña «Grupos» de Mensajes, explorar, crear, entrar con código, la
 /// conversación (texto, canciones y notas de voz; sin imágenes ni videos) y la moderación.
@@ -633,18 +635,57 @@ class _GrupoPaginaState extends State<GrupoPagina> {
   Timer? _relojGrabacion;
   bool _grabando = false;
 
+  /// Módulo «Grupos» de la moderación de Caudal: puede ocultar, fijar y borrar en cualquier grupo.
+  bool _moderoCaudal = false;
+
   /// Encuestas de los mensajes cargados (por id de mensaje). Si la base todavía no las tiene, el
   /// mensaje se ve como texto, igual que en las versiones viejas.
   final Map<int, Encuesta> _encuestas = {};
   final Set<int> _sinEncuesta = {};
   int _vueltas = 0;
 
+  /// «Visto por N» de mis mensajes (supabase/visto_mensajes.sql). Vacío con una base vieja.
+  Map<int, VistosGrupo> _vistos = {};
+
   late final Sondeo _sondeo = Sondeo(const Duration(seconds: 3), () async {
     if (!mounted || _api == null) return;
     await _nuevos();
     // los votos de las encuestas abiertas, cada 3 vueltas (unos 9 s)
     if (++_vueltas % 3 == 0) await _refrescarEncuestas();
+    // «Visto por N»: cada 6 s mientras a alguno de mis mensajes le falta gente; si no, cada 30 s
+    if (_vueltas % (_faltaVer ? 2 : 10) == 0) await _pedirVistos();
   });
+
+  /// Mis mensajes cargados (los 100 más nuevos), que son los que llevan «Visto por N».
+  List<MensajeGrupo> get _misRecientes {
+    final r = <MensajeGrupo>[];
+    for (var i = _mensajes.length - 1; i >= 0 && r.length < 100; i--) {
+      if (_mensajes[i].mio && _mensajes[i].id > 0) r.add(_mensajes[i]);
+    }
+    return r;
+  }
+
+  bool get _faltaVer => _misRecientes.take(30).any((m) {
+        final v = _vistos[m.id];
+        return v == null || v.vistos < v.total;
+      });
+
+  Future<void> _pedirVistos() async {
+    final api = _api;
+    final mios = _misRecientes;
+    if (api == null || mios.isEmpty) return;
+    final r = await api.vistos(_grupo.id, [for (final m in mios) m.id]);
+    if (!mounted || r.isEmpty) return;
+    final cambia = r.entries.any((e) => _vistos[e.key] != e.value);
+    if (cambia) setState(() => _vistos = {..._vistos, ...r});
+  }
+
+  Future<void> _infoMensaje(MensajeGrupo m) async {
+    final api = _api;
+    if (api == null) return;
+    await hojaInfoMensajeGrupo(context, api: api, mensaje: m);
+    if (mounted) unawaited(_pedirVistos());
+  }
 
   @override
   void initState() {
@@ -657,6 +698,9 @@ class _GrupoPaginaState extends State<GrupoPagina> {
       _api = gruposDe(context);
       _cargar();
       _sondeo.iniciar();
+      socialDe(context)?.miModeracion().then((m) {
+        if (mounted && m.tiene(ModuloModeracion.grupos)) setState(() => _moderoCaudal = true);
+      });
     });
   }
 
@@ -707,6 +751,7 @@ class _GrupoPaginaState extends State<GrupoPagina> {
       });
       api.leido(_grupo.id);
       _pedirEncuestas(l);
+      unawaited(_pedirVistos());
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -745,6 +790,8 @@ class _GrupoPaginaState extends State<GrupoPagina> {
       setState(() => _sumar(l));
       api.leido(_grupo.id);
       _pedirEncuestas(l);
+      // alguien escribió: lo más probable es que también haya visto lo mío
+      if (_misRecientes.isNotEmpty) unawaited(_pedirVistos());
     } catch (_) {}
   }
 
@@ -899,12 +946,16 @@ class _GrupoPaginaState extends State<GrupoPagina> {
     final api = _api;
     final s = Caudal.leer(context);
     if (api == null) return;
-    final modero = _grupo.modero;
+    final modero = _grupo.modero || _moderoCaudal;
     final accion = await showModalBottomSheet<String>(
       context: context,
       useRootNavigator: true,
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (m.mio && m.id > 0)
+            ListTile(leading: const Icon(Icons.info_outline_rounded), title: const Text('Info del mensaje'),
+                subtitle: const Text('Quién lo vio y cuándo'),
+                onTap: () => Navigator.of(ctx).pop('info')),
           if (m.texto.isNotEmpty)
             ListTile(leading: const Icon(Icons.copy_rounded), title: const Text('Copiar texto'),
                 onTap: () => Navigator.of(ctx).pop('copiar')),
@@ -938,6 +989,8 @@ class _GrupoPaginaState extends State<GrupoPagina> {
         case 'copiar':
           await Clipboard.setData(ClipboardData(text: m.texto));
           s.avisar('Texto copiado');
+        case 'info':
+          await _infoMensaje(m);
         case 'perfil':
           await abrirPerfil(context, m.autor.usuario);
         case 'reportar':
@@ -1041,7 +1094,8 @@ class _GrupoPaginaState extends State<GrupoPagina> {
           final anterior = idx > 0 ? _mensajes[idx - 1] : null;
           final conNombre = !m.mio && (anterior == null || anterior.autor.id != m.autor.id);
           return _BurbujaGrupo(mensaje: m, api: _api, conNombre: conNombre, alMantener: () => _opciones(m),
-              encuesta: _encuestas[m.id], alCambiarEncuesta: _ponerEncuesta);
+              encuesta: _encuestas[m.id], alCambiarEncuesta: _ponerEncuesta,
+              vistos: m.mio ? _vistos[m.id] : null, alTocarVistos: m.mio ? () => _infoMensaje(m) : null);
         },
       );
     }
@@ -1204,8 +1258,12 @@ class _GrupoPaginaState extends State<GrupoPagina> {
 
 class _BurbujaGrupo extends StatelessWidget {
   const _BurbujaGrupo({required this.mensaje, this.api, this.conNombre = false, this.estado, this.alTocarEstado, this.alMantener,
-      this.encuesta, this.alCambiarEncuesta});
+      this.encuesta, this.alCambiarEncuesta, this.vistos, this.alTocarVistos});
   final MensajeGrupo mensaje;
+
+  /// «Visto por N» (solo en mis mensajes); tocarlo abre «Info del mensaje».
+  final VistosGrupo? vistos;
+  final VoidCallback? alTocarVistos;
   final Grupos? api;
   final bool conNombre;
   final String? estado;
@@ -1215,6 +1273,30 @@ class _BurbujaGrupo extends StatelessWidget {
   /// Si el mensaje es una encuesta (y la base la mandó), se dibuja la tarjeta en vez del texto.
   final Encuesta? encuesta;
   final ValueChanged<Encuesta>? alCambiarEncuesta;
+
+  /// La hora con «✓✓ Visto por 3» al lado (o un check solo mientras nadie lo ve). Tocable: abre la info.
+  Widget _conVistos(Widget pie, Color color) {
+    final v = vistos;
+    if (v == null || estado != null) return pie;
+    final visto = v.vistos > 0;
+    final c = visto ? color : color.withValues(alpha: 0.6);
+    final fila = Row(mainAxisSize: MainAxisSize.min, children: [
+      pie,
+      const SizedBox(width: 4),
+      MarcaVisto(visto: visto, color: c, tamano: 13),
+      if (visto) ...[
+        const SizedBox(width: 3),
+        Text(v.texto, style: TextStyle(fontSize: 10.5, color: c, fontWeight: FontWeight.w700)),
+      ],
+    ]);
+    return alTocarVistos == null
+        ? fila
+        : Semantics(
+            button: true,
+            label: visto ? '${v.texto}. Ver quién lo vio' : 'Enviado. Ver quién lo vio',
+            child: InkWell(borderRadius: BorderRadius.circular(8), onTap: alTocarVistos, child: fila),
+          );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1290,7 +1372,7 @@ class _BurbujaGrupo extends StatelessWidget {
           alignment: Alignment.centerRight,
           child: alTocarEstado != null
               ? InkWell(onTap: alTocarEstado, child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: pie))
-              : pie,
+              : _conVistos(pie, mio && enc == null ? C.acentoTexto : C.acento),
         ),
       ]),
     );
@@ -1441,13 +1523,40 @@ class _GrupoInfoPaginaState extends State<GrupoInfoPagina> {
   List<(MensajeGrupo, int, List<String>)> _reportados = [];
   Grupos? _api;
 
+  /// Módulo «Grupos» de la moderación de Caudal: puede cerrar y reabrir el grupo entero.
+  bool _moderoCaudal = false;
+  bool _cerrando = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _api = gruposDe(context);
       _cargar();
+      socialDe(context)?.miModeracion().then((m) {
+        if (mounted && m.tiene(ModuloModeracion.grupos)) setState(() => _moderoCaudal = true);
+      });
     });
+  }
+
+  Future<void> _cerrarOReabrir() async {
+    final api = _api;
+    if (api == null || _cerrando) return;
+    final cerrar = !_grupo.cerrado;
+    final ok = cerrar
+        ? await _confirmar(
+            '¿Cerrar «${_grupo.nombre}»?',
+            'Nadie podrá escribir, mandar notas de voz ni crear o votar encuestas, y el grupo dejará de salir en '
+                'Explorar. Quienes están dentro seguirán viendo los mensajes de antes y un aviso de que la '
+                'moderación de Caudal lo cerró. Puedes reabrirlo cuando quieras.',
+            'Cerrar grupo')
+        : await _confirmar('¿Reabrir «${_grupo.nombre}»?',
+            'Se podrá volver a escribir y, si es abierto, volverá a salir en Explorar.', 'Reabrir grupo');
+    if (!ok || !mounted) return;
+    setState(() => _cerrando = true);
+    await _hacer(() => api.cerrar(_grupo.id, cerrado: cerrar),
+        cerrar ? 'Grupo cerrado: ya nadie puede escribir.' : 'Grupo reabierto: ya se puede escribir.');
+    if (mounted) setState(() => _cerrando = false);
   }
 
   Future<void> _cargar() async {
@@ -1679,6 +1788,18 @@ class _GrupoInfoPaginaState extends State<GrupoInfoPagina> {
                   onTap: () => _sobrePersona(m),
                 ),
             const Divider(height: 32),
+            if (_moderoCaudal)
+              ListTile(
+                leading: Icon(_grupo.cerrado ? Icons.lock_open_rounded : Icons.lock_rounded, color: Colors.orange.shade300),
+                title: Text(_grupo.cerrado ? 'Reabrir grupo' : 'Cerrar grupo',
+                    style: TextStyle(color: Colors.orange.shade300, fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                    _grupo.cerrado
+                        ? 'Está cerrado por la moderación de Caudal. Al reabrirlo se podrá volver a escribir.'
+                        : 'Moderación de Caudal: nadie podrá escribir hasta que lo reabras.',
+                    style: estiloSecundario),
+                onTap: api == null || _cerrando ? null : _cerrarOReabrir,
+              ),
             ListTile(
               leading: Icon(Icons.logout_rounded, color: Colors.red.shade300),
               title: Text('Salir del grupo', style: TextStyle(color: Colors.red.shade300)),

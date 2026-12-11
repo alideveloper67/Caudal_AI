@@ -24,10 +24,18 @@ from .nube import ErrorNube, SinConexion
 # Las mismas que el servidor (historia_emojis, historia_estilos) y la app.
 EMOJIS = ["💖", "🔥", "😍", "😂", "😮", "😢", "🙌", "🎶", "✨", "🌙", "🥳", "💫", "🎧", "💜", "😎", "🌈"]
 REACCIONES = ["💖", "🔥", "😍", "😂", "😮", "😢", "🙌", "🎶"]
-ESTILOS = ["portada", "aurora", "atardecer", "sakura", "oceano", "bosque", "medianoche"]
+ESTILOS = ["portada", "aurora", "atardecer", "sakura", "oceano", "bosque", "medianoche",
+           # los diseños con dibujo propio (supabase/disenos_historias_notas.sql)
+           "vinilo", "neon", "cristal", "polaroid", "ecualizador", "cassette", "minimal", "holograma", "revista", "ondas"]
+
+# los que tienen dibujo propio (el visor les pone su adorno encima de los colores)
+ESTILOS_DISENO = ESTILOS[7:]
 
 NOMBRES_ESTILO = {"portada": "Carátula", "aurora": "Aurora", "atardecer": "Atardecer", "sakura": "Sakura",
-                  "oceano": "Océano", "bosque": "Bosque", "medianoche": "Medianoche"}
+                  "oceano": "Océano", "bosque": "Bosque", "medianoche": "Medianoche",
+                  "vinilo": "Vinilo", "neon": "Neón", "cristal": "Cristal", "polaroid": "Polaroid",
+                  "ecualizador": "Ecualizador", "cassette": "Cassette", "minimal": "Minimal", "holograma": "Holograma",
+                  "revista": "Revista", "ondas": "Ondas"}
 
 # los colores de cada estilo: (fondo arriba, fondo abajo, acento). «portada» sale de la carátula.
 COLORES_ESTILO = {
@@ -37,7 +45,40 @@ COLORES_ESTILO = {
     "oceano": ("#0B1E3F", "#0E5A8A", "#4DA8FF"),
     "bosque": ("#0E2A1F", "#245C3A", "#7CFFB2"),
     "medianoche": ("#0B0D1E", "#2A1F5C", "#A78BFA"),
+    # los diseños nuevos: en la app usan los colores de la carátula; aquí, unos fijos de su mismo aire
+    "vinilo": ("#1C1612", "#0B0908", "#FFC56B"),
+    "neon": ("#07060D", "#151024", "#3DF5FF"),
+    "cristal": ("#2B3A5C", "#4A3570", "#D7F3FF"),
+    "polaroid": ("#B98A5E", "#7D5331", "#FFE57A"),
+    "ecualizador": ("#05060A", "#0F2230", "#22D3EE"),
+    "cassette": ("#2A2440", "#14101C", "#FF8A3D"),
+    "minimal": ("#1B1C20", "#111215", "#F5F5F2"),
+    "holograma": ("#2B1E5A", "#0E1838", "#B8A4FF"),
+    "revista": ("#3A2220", "#120C0B", "#FFC857"),
+    "ondas": ("#0E2238", "#060F1C", "#7CFFB2"),
 }
+
+# Los diseños exclusivos de donadores (supabase/disenos_donador.sql). En la app son escenas animadas; aquí
+# se ven con sus colores. El escritorio no los ofrece al crear (no tiene sus dibujos), pero los muestra.
+ESTILOS_EXCLUSIVOS = ["aurora_boreal", "cosmos", "fuego_liquido", "disco_oro", "lluvia_neon", "prisma"]
+NOMBRES_EXCLUSIVOS = {"aurora_boreal": "Aurora boreal", "cosmos": "Galaxia", "fuego_liquido": "Fuego líquido",
+                      "disco_oro": "Disco de oro", "lluvia_neon": "Lluvia de neón", "prisma": "Cristal prisma"}
+COLORES_EXCLUSIVOS = {
+    "aurora_boreal": ("#0B1F3A", "#04261C", "#3DFFB0"),
+    "cosmos": ("#1A0838", "#05010F", "#C77DFF"),
+    "fuego_liquido": ("#7A1204", "#2A0603", "#FF8A1F"),
+    "disco_oro": ("#2A1A06", "#0E0802", "#FFCF5A"),
+    "lluvia_neon": ("#120726", "#04020A", "#FF3DDB"),
+    "prisma": ("#16123A", "#070B1C", "#9BE7FF"),
+}
+# si el servidor viejo no los conoce, o para dibujar el adorno: su pariente de siempre
+RESPALDO_EXCLUSIVO = {"aurora_boreal": "aurora", "cosmos": "medianoche", "fuego_liquido": "atardecer",
+                      "disco_oro": "vinilo", "lluvia_neon": "neon", "prisma": "holograma"}
+
+
+def nombre_estilo(v):
+    return NOMBRES_ESTILO.get(v) or NOMBRES_EXCLUSIVOS.get(v) or NOMBRES_ESTILO["portada"]
+
 
 LARGO = 15             # segundos que dura el fragmento
 MAX_TEXTO = 80
@@ -80,8 +121,9 @@ def _entre(v, a, b):
 
 
 def estilo_valido(v):
+    """Uno desconocido (de una app más nueva) cae a la carátula; los exclusivos se respetan."""
     t = _s(v).strip().lower()
-    return t if t in ESTILOS else ESTILOS[0]
+    return t if t in ESTILOS or t in ESTILOS_EXCLUSIVOS else ESTILOS[0]
 
 
 def emoji_valido(v):
@@ -168,7 +210,8 @@ def historia_limpia(v, ahora=None):
             "estilo": estilo_valido(m.get("estilo")), "letra": letra,
             "creado": PS.fecha(m.get("creado")), "vence": PS.fecha(m.get("vence")),
             "es_mia": mia, "vista": _b(m.get("vista")) or mia,
-            "vistas": _i(m.get("vistas")) if "vistas" in m else None}
+            "vistas": _i(m.get("vistas")) if "vistas" in m else None,
+            "etiquetas": PS.etiquetas_limpias(m.get("etiquetas"))}
 
 
 def caducada(h, ahora=None):

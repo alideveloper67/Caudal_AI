@@ -9,7 +9,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../nucleo/cancion_perfil.dart' show CancionPerfil;
 import '../../nucleo/dedicatorias.dart';
+import '../../nucleo/disenos.dart';
 import '../../nucleo/nube.dart' show ErrorNube;
 import '../../nucleo/perfil_social.dart';
 import 'mensajes_pagina.dart' show chatDe;
@@ -21,8 +23,14 @@ import '../premium/elegir_cancion.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'chat_musical_ui.dart' show InterruptorMostrarEscuchando;
+import 'visto_ui.dart' show InterruptorConfirmacionesLectura;
+import 'etiquetar_amigos.dart';
+import 'notas_disenos.dart';
 import 'perfil_comun.dart';
 import '../../nucleo/duracion_segura.dart';
+import '../premium/distintivos_donador_ui.dart' show TextoNotaDonador;
+import '../../nucleo/premium.dart' show Premium;
+import 'donar.dart' show AvisoDonar;
 
 /// ¿Se pueden mover las cosas? (no con «reducir movimiento» del sistema)
 bool animacionesActivas(BuildContext context) => !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
@@ -91,9 +99,16 @@ mixin _Bucle<T extends StatefulWidget> on State<T>, SingleTickerProviderStateMix
 /// La burbuja de la nota (como las notas de Instagram): carátula que gira, título y el texto. Flota
 /// despacito sobre la foto. Sin [nota] y con [invitar], es la burbuja punteada de «+ Tu nota».
 class BurbujaNota extends StatefulWidget {
-  const BurbujaNota({super.key, this.nota, this.invitar = false, this.alPulsar, this.color, this.ancho = 150, this.animar = true});
+  const BurbujaNota({super.key, this.nota, this.invitar = false, this.alPulsar, this.color, this.ancho = 150, this.animar = true,
+      this.alEtiqueta, this.usuario = ''});
 
   final NotaMusical? nota;
+
+  /// El autor, cuando la nota no lo trae (la del perfil que se mira): para la fuente de donador.
+  final String usuario;
+
+  /// Tocar el «con @x» de la nota (si lleva etiquetas). Sin esto, ese toque abre la nota como el resto.
+  final ValueChanged<String>? alEtiqueta;
   final bool invitar;
   final VoidCallback? alPulsar;
   final Color? color;
@@ -120,6 +135,7 @@ class _BurbujaNotaState extends State<BurbujaNota> with SingleTickerProviderStat
   Widget build(BuildContext context) {
     final n = widget.nota;
     if (n == null && !widget.invitar) return const SizedBox.shrink();
+    if (n != null && n.estilo != DisenosNota.porDefecto) return _disenada(n);
     final tono = widget.color ?? C.acento;
     final k = widget.ancho / 150;
     final cuerpo = n == null
@@ -143,7 +159,9 @@ class _BurbujaNotaState extends State<BurbujaNota> with SingleTickerProviderStat
             SizedBox(width: 6 * k),
             Flexible(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(n.texto.isNotEmpty ? n.texto : n.cancion.titulo,
+                TextoNotaDonador(n.texto.isNotEmpty ? n.texto : n.cancion.titulo,
+                    nota: n,
+                    usuario: widget.usuario,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12 * k, fontWeight: FontWeight.w700, height: 1.15, color: const Color(0xFF111318))),
@@ -151,6 +169,16 @@ class _BurbujaNotaState extends State<BurbujaNota> with SingleTickerProviderStat
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 10 * k, fontWeight: FontWeight.w600, color: const Color(0xFF111318).withValues(alpha: 0.6))),
+                if (n.etiquetas.isNotEmpty)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.alEtiqueta == null ? null : () => widget.alEtiqueta!(n.etiquetas.first.usuario),
+                    child: Text(
+                        'con @${n.etiquetas.first.usuario}${n.etiquetas.length > 1 ? ' +${n.etiquetas.length - 1}' : ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10 * k, fontWeight: FontWeight.w800, color: Color.lerp(tono, const Color(0xFF111318), 0.45))),
+                  ),
               ]),
             ),
           ]);
@@ -184,7 +212,9 @@ class _BurbujaNotaState extends State<BurbujaNota> with SingleTickerProviderStat
     ]);
     return Semantics(
       button: widget.alPulsar != null,
-      label: n == null ? 'Publicar una nota musical' : 'Nota: ${n.texto} · ${n.cancion.titulo}',
+      label: n == null
+          ? 'Publicar una nota musical'
+          : 'Nota: ${n.texto} · ${n.cancion.titulo}${n.etiquetas.isEmpty ? '' : ' · ${Etiquetas.frase(n.etiquetas)}'}',
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -194,6 +224,39 @@ class _BurbujaNotaState extends State<BurbujaNota> with SingleTickerProviderStat
           builder: (_, hijo) =>
               Transform.translate(offset: Offset(0, math.sin(bucle.value * 2 * math.pi) * 2.5 * k), child: hijo),
           child: burbuja,
+        ),
+      ),
+    );
+  }
+}
+
+extension on _BurbujaNotaState {
+  /// Una nota con diseño (notas_disenos.dart): el mismo reloj de 4 s mueve el disco, el fondo y la
+  /// flotación; quieta si no hay animaciones.
+  Widget _disenada(NotaMusical n) {
+    final k = widget.ancho / 150;
+    return Semantics(
+      button: widget.alPulsar != null,
+      label: 'Nota (${DisenosNota.nombre(n.estilo)}): ${n.texto} · ${n.cancion.titulo}'
+          '${n.etiquetas.isEmpty ? '' : ' · ${Etiquetas.frase(n.etiquetas)}'}',
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.alPulsar,
+        child: AnimatedBuilder(
+          animation: bucle,
+          builder: (_, _) => Transform.translate(
+            offset: Offset(0, math.sin(bucle.value * 2 * math.pi) * 2.5 * k),
+            child: BurbujaNotaDisenada(
+              nota: n,
+              ancho: widget.ancho,
+              t: bucle.value * 4,
+              giro: bucle.value,
+              tono: widget.color,
+              alEtiqueta: widget.alEtiqueta,
+              usuario: widget.usuario,
+            ),
+          ),
         ),
       ),
     );
@@ -597,8 +660,19 @@ class _HojaPublicarNota extends StatefulWidget {
 class _HojaPublicarNotaState extends State<_HojaPublicarNota> {
   late CancionFav? _cancion = widget.actual?.cancion;
   late final _texto = TextEditingController(text: widget.actual?.texto ?? '');
+
+  /// Amigos etiquetados (al cambiar la nota se parte de los que ya tenía).
+  late List<PersonaBreve> _etiquetas = [...?widget.actual?.etiquetas.take(Etiquetas.maxNota)];
+
+  /// El diseño de la burbuja (al cambiar la nota se parte del que tenía).
+  late String _estilo = widget.actual?.estilo ?? DisenosNota.porDefecto;
   bool _ocupado = false;
   String? _error;
+
+  /// Un diseño exclusivo sin beneficios: se ve en la vista previa, pero no se publica. (Si ya la tenía
+  /// publicada así y dejó de donar, puede cambiar el texto o la canción sin perderlo: el servidor solo la
+  /// pasaría a su pariente de siempre, así que se avisa igual.)
+  bool get _exclusivoBloqueado => DisenosNota.esExclusivo(_estilo) && !Premium.i.activo;
 
   @override
   void dispose() {
@@ -624,7 +698,7 @@ class _HojaPublicarNotaState extends State<_HojaPublicarNota> {
     if (c == null || _ocupado) return;
     setState(() => _ocupado = true);
     try {
-      final n = await widget.api.publicarNota(c, _texto.text);
+      final n = await widget.api.publicarNota(c, _texto.text, etiquetas: [for (final p in _etiquetas) p.usuario], estilo: _estilo);
       if (mounted) Navigator.of(context).pop(n);
     } catch (e) {
       if (mounted) {
@@ -641,7 +715,8 @@ class _HojaPublicarNotaState extends State<_HojaPublicarNota> {
     final c = _cancion;
     final vista = c == null
         ? null
-        : NotaMusical(id: 1, cancion: c, texto: _texto.text.trim(), vence: DateTime.now().add(const Duration(hours: 24)));
+        : NotaMusical(id: 1, cancion: c, texto: _texto.text.trim(), vence: DateTime.now().add(const Duration(hours: 24)),
+            etiquetas: _etiquetas, estilo: _estilo);
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
@@ -706,6 +781,51 @@ class _HojaPublicarNotaState extends State<_HojaPublicarNota> {
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
               ),
             ),
+            EditorEtiquetas(
+              etiquetas: _etiquetas,
+              tope: Etiquetas.maxNota,
+              activo: !_ocupado,
+              alCambiar: (l) => setState(() => _etiquetas = l),
+            ),
+            const SizedBox(height: 10),
+            Row(children: [
+              const Icon(Icons.auto_awesome_rounded, size: 18, color: C.texto2),
+              const SizedBox(width: 8),
+              const Text('Diseño', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+              const Spacer(),
+              Text(DisenosNota.nombre(_estilo), style: const TextStyle(fontWeight: FontWeight.w700, color: C.texto2)),
+            ]),
+            const SizedBox(height: 8),
+            SelectorDisenoNota(
+              nota: vista == null ? null : NotaMusical(id: 1, cancion: vista.cancion, texto: vista.texto, etiquetas: vista.etiquetas),
+              elegido: _estilo,
+              desbloqueado: Premium.i.activo,
+              alElegir: _ocupado
+                  ? (_) {}
+                  : (e) => setState(() {
+                        _estilo = e;
+                        _error = null;
+                      }),
+              burbuja: (n, animar) => BurbujaNota(nota: n, ancho: 104, animar: animar),
+            ),
+            if (_exclusivoBloqueado)
+              Container(
+                key: const ValueKey('invitacion_nota_exclusiva'),
+                margin: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFCF5A).withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFFFCF5A).withValues(alpha: 0.35)),
+                ),
+                child: Column(children: [
+                  Text('«${DisenosNota.nombre(_estilo)}» es de donadores: arriba ves cómo quedaría tu nota. '
+                      'Para publicarla así, dona o canjea un código de prueba.',
+                      textAlign: TextAlign.center, style: estiloDetalle),
+                  const AvisoDonar(),
+                ]),
+              ),
+            const SizedBox(height: 8),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4, bottom: 6),
@@ -713,7 +833,7 @@ class _HojaPublicarNotaState extends State<_HojaPublicarNota> {
               ),
             const SizedBox(height: 6),
             FilledButton.icon(
-              onPressed: c == null || _ocupado ? null : _publicar,
+              onPressed: c == null || _ocupado || _exclusivoBloqueado ? null : _publicar,
               icon: _ocupado
                   ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: C.acentoTexto))
                   : const Icon(Icons.send_rounded),
@@ -836,6 +956,36 @@ class _HojaNotaState extends State<_HojaNota> with SingleTickerProviderStateMixi
     }
   }
 
+  /// La carátula que gira dentro de un vinilo.
+  Widget _discoNota(NotaMusical n, double lado) => SizedBox(
+        width: lado,
+        height: lado,
+        child: AnimatedBuilder(
+          animation: bucle,
+          builder: (_, hijo) => Transform.rotate(angle: bucle.value * 2 * math.pi, child: hijo),
+          child: RepaintBoundary(
+            child: Stack(alignment: Alignment.center, children: [
+              Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: const RadialGradient(colors: [Color(0xFF2A2D35), Color(0xFF0B0C10)], stops: [0.3, 1]),
+                  boxShadow: [BoxShadow(color: C.acento.withValues(alpha: 0.3), blurRadius: 40 * lado / 190)],
+                ),
+              ),
+              for (final r in [0.92, 0.8, 0.68])
+                FractionallySizedBox(
+                  widthFactor: r,
+                  heightFactor: r,
+                  child: DecoratedBox(
+                      decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white.withValues(alpha: 0.06)))),
+                ),
+              ClipOval(child: Portada(url: n.cancion.miniatura, lado: lado * 104 / 190, circulo: true)),
+              Container(width: 12, height: 12, decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF0B0C10))),
+            ]),
+          ),
+        ),
+      );
+
   Future<void> _cambiar() async {
     final n = await publicarNota(context, widget.api, perfilPublico: widget.publico, actual: _n);
     if (n == null) return;
@@ -858,42 +1008,40 @@ class _HojaNotaState extends State<_HojaNota> with SingleTickerProviderStateMixi
             if (horas > 0)
               Text(horas == 1 ? 'Queda menos de 1 hora' : 'Quedan $horas horas', style: estiloDetalle),
             const SizedBox(height: 18),
-            // el disco: carátula que gira dentro de un vinilo
-            SizedBox(
-              width: 190,
-              height: 190,
-              child: AnimatedBuilder(
+            if (n.estilo == DisenosNota.porDefecto) ...[
+              // el disco: carátula que gira dentro de un vinilo
+              _discoNota(n, 190),
+              const SizedBox(height: 18),
+              if (n.texto.isNotEmpty) ...[
+                Text('“${n.texto}”', textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, fontStyle: FontStyle.italic, height: 1.25)),
+                const SizedBox(height: 10),
+              ],
+            ] else ...[
+              // con diseño: la burbuja en grande sobre su escenario, y el disco debajo
+              AnimatedBuilder(
                 animation: bucle,
-                builder: (_, hijo) => Transform.rotate(angle: bucle.value * 2 * math.pi, child: hijo),
-                child: Stack(alignment: Alignment.center, children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const RadialGradient(colors: [Color(0xFF2A2D35), Color(0xFF0B0C10)], stops: [0.3, 1]),
-                      boxShadow: [BoxShadow(color: C.acento.withValues(alpha: 0.3), blurRadius: 40)],
-                    ),
-                  ),
-                  for (final r in [0.92, 0.8, 0.68])
-                    FractionallySizedBox(
-                      widthFactor: r,
-                      heightFactor: r,
-                      child: DecoratedBox(
-                          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white.withValues(alpha: 0.06)))),
-                    ),
-                  ClipOval(child: Portada(url: n.cancion.miniatura, lado: 104, circulo: true)),
-                  Container(width: 12, height: 12, decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF0B0C10))),
-                ]),
+                builder: (_, hijo) => EscenarioNota(
+                  estilo: n.estilo,
+                  t: bucle.value * 8,
+                  alto: 320,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    BurbujaNotaDisenada(nota: n, ancho: 230, t: bucle.value * 8, giro: bucle.value * 2, lineas: 3),
+                    const SizedBox(height: 6),
+                    hijo!,
+                  ]),
+                ),
+                child: _discoNota(n, 150),
               ),
-            ),
-            const SizedBox(height: 18),
-            if (n.texto.isNotEmpty) ...[
-              Text('“${n.texto}”', textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, fontStyle: FontStyle.italic, height: 1.25)),
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
             ],
             Text(n.cancion.titulo, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             Text(n.cancion.artista, textAlign: TextAlign.center, style: estiloSecundario),
+            if (n.etiquetas.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              LineaEtiquetas(etiquetas: n.etiquetas, alTocar: (u) => abrirPerfil(context, u)),
+            ],
             const SizedBox(height: 14),
             FilledButton.icon(
               onPressed: _escuchar,
@@ -1046,6 +1194,9 @@ class _FranjaPresentacionState extends State<FranjaPresentacion> with SingleTick
     // si ya hay música, solo se muestra
     if (r.estado == EstadoRepro.sonando || r.estado == EstadoRepro.cargando) return;
     if (!await PreferenciasPerfilSocial.presentacionesSuenan() || !mounted) return;
+    // si el perfil tiene canción de donador (cancion_perfil.dart), suena esa y no esta
+    final hayDeDonador = CancionPerfil.tieneCancion(widget.usuario);
+    if (hayDeDonador != null && (await hayDeDonador || !mounted)) return;
     final sonador = SonarFragmento(controlDeReproductor(r), largo: PaletaPerfil.duracionPresentacion);
     _sonador = sonador;
     setState(() => _sonando = true);
@@ -2093,6 +2244,8 @@ class _AjustesPerfilSocialState extends State<AjustesPerfilSocial> {
       ],
       // «Mostrar lo que escucho» (chat_musical_ui.dart): se guarda en la nube, aparte de lo de arriba
       const InterruptorMostrarEscuchando(),
+      // «Confirmaciones de lectura» (visto_ui.dart): el «Visto» de los chats, se guarda en la nube
+      const InterruptorConfirmacionesLectura(),
       _interruptor(
         'Presentaciones que suenan solas',
         'Al abrir un perfil suena unos segundos su canción de presentación (nunca si ya estás escuchando algo).',

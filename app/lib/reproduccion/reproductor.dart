@@ -602,6 +602,49 @@ class Reproductor extends ChangeNotifier {
     if (puedeBajarVoz) await aplicarSonido();
   }
 
+  /// Voz y tono del escenario de karaoke (nucleo/karaoke_audio.dart): van por el trozo del ensayo
+  /// ([afEnsayo]) con lo que sí trae la libmpv de Android (`format`, `aresample`, `equalizer`,
+  /// `scaletempo`). Solo Android con mpv; en iPhone, la web y ExoPlayer no se ofrece.
+  bool get puedeSonidoKaraoke =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android && ensayoConFiltros && !vozKaraokeFallo;
+
+  /// Este teléfono no aceptó los filtros del karaoke: no se vuelven a pedir en esta sesión.
+  bool vozKaraokeFallo = false;
+  bool _karaokeSonando = false;
+
+  /// La velocidad de antes de cambiar el tono (con tono, la velocidad de mpv es la del tono).
+  double _velocidadSinKaraoke = 1;
+
+  /// Pone la voz y el tono del karaoke ([af] y [tasa] de `sonidoKaraokeTelefono`); con [af] vacío y la
+  /// tasa de antes, todo vuelve a como estaba. Nunca lanza.
+  Future<void> fijarKaraoke({String af = '', double? tasa, bool sinCorreccionTono = false}) async {
+    if (af.isNotEmpty && !puedeSonidoKaraoke) return;
+    if (af.isNotEmpty && !_karaokeSonando) _velocidadSinKaraoke = velocidad;
+    _karaokeSonando = af.isNotEmpty;
+    try {
+      if (tasa != null && tasa != velocidad) await fijarVelocidad(tasa, guardar: false);
+      await fijarEnsayo(af: af, sinCorreccionTono: sinCorreccionTono);
+    } catch (_) {}
+    if (af.isEmpty || _activo.fuente == null) return;
+    // mpv no acepta una cadena que no puede montar y se queda con la de antes (aplicarSonido lo calla):
+    // se mira si quedó puesta; si no, este teléfono no puede y la canción sigue como estaba
+    String? puesto;
+    try {
+      puesto = await _activo.player.getProperty('af').timeout(const Duration(seconds: 1));
+    } catch (_) {}
+    final esperado = af.contains('out-channels') ? 'out-channels' : 'speed=pitch';
+    if (puesto != null && !puesto.contains(esperado)) {
+      _karaokeSonando = false;
+      vozKaraokeFallo = true;
+      try {
+        await fijarEnsayo();
+        await fijarVelocidad(_velocidadSinKaraoke, guardar: false);
+      } catch (_) {}
+      _aviso('Este teléfono no puede cambiar la voz ni el tono; la canción sigue normal.');
+      notifyListeners();
+    }
+  }
+
   final _silencioFinal = DetectorSilencio();
   final _silencioEntrada = DetectorSilencio(umbralDb: -50, minimo: const Duration(milliseconds: 300));
   final Set<_Motor> _midiendo = {};
@@ -2310,6 +2353,28 @@ class Reproductor extends ChangeNotifier {
     if (!_esActual(m) || m.fuente == null) return;
     debugPrint('mpv: ${e.length > 160 ? '${e.substring(0, 160)}…' : e}');
     final pista = actual;
+    // los filtros de voz/tono del karaoke no le valen a este teléfono: se quitan SOLO esos (el
+    // ecualizador de siempre sigue) y la canción vuelve a sonar donde iba
+    if (e.toLowerCase().contains('filter') && !_sinFiltros && _karaokeSonando && afEnsayo.isNotEmpty) {
+      _karaokeSonando = false;
+      vozKaraokeFallo = true;
+      afEnsayo = '';
+      velocidad = _velocidadSinKaraoke;
+      _aviso('Este teléfono no puede cambiar la voz ni el tono; la canción sigue normal.');
+      unawaited(() async {
+        for (final x in [_a, _b]) {
+          try {
+            await x.player.setProperty('audio-pitch-correction', 'yes');
+          } catch (_) {}
+        }
+        if (pista != null && identical(pista, actual)) {
+          await _cargar(pista, inicio: posicion.value, mismo: true,
+              pausado: estado == EstadoRepro.pausa, intento: max(1, _guarda.tanda));
+        }
+      }());
+      notifyListeners();
+      return;
+    }
     // un filtro de sonido que este telefono no tiene: mpv calla el audio.
     // Se quitan los filtros y la misma cancion vuelve a sonar donde iba.
     // Si llevaba la cadena del DJ, primero se quita solo esa (el ecualizador de siempre sigue).

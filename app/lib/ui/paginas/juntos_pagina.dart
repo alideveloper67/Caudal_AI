@@ -429,7 +429,7 @@ class _VistaSalaState extends State<_VistaSala> {
         foregroundColor: esAnf ? C.acentoTexto : C.texto,
         child: Text(inicial, style: const TextStyle(fontWeight: FontWeight.w800)),
       ),
-      title: NombreConColor(soyYo ? '${m.nombre} (tú)' : m.nombre, usuario: m.usuario, esMio: soyYo ? true : null),
+      title: NombreConColor(soyYo ? '${m.nombre} (tú)' : m.nombre, usuario: m.usuario, esMio: soyYo ? true : null, insignia: true),
       subtitle: m.usuario.isEmpty ? null : Text('@${m.usuario}', style: estiloSecundario),
       trailing: esAnf
           ? Tooltip(message: 'Pone la música', child: Icon(Icons.workspace_premium_rounded, color: C.acento))

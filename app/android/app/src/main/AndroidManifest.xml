@@ -160,6 +160,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- «Responder» y «Marcar como leído» desde la notificacion de un chat o grupo (RespuestaAviso.kt) -->
+        <receiver
+            android:name=".RespuestaAviso"
+            android:exported="false"/>
+
         <!-- Android Auto: las caratulas guardadas en el telefono (solo imagenes de Caudal, solo lectura) -->
         <provider
             android:name=".CaratulaProveedor"
@@ -237,6 +242,19 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:taskAffinity="com.kevinrr.caudal.letra"
+            android:theme="@android:style/Theme.Material.NoActionBar"/>
+
+        <!-- pantalla de bloqueo de Caudal (donadores): la letra en vivo al encender la pantalla, sin desbloquear
+             (PantallaBloqueoCaudal.kt). No enciende la pantalla por su cuenta. -->
+        <activity
+            android:name=".PantallaBloqueoActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:excludeFromRecents="true"
+            android:noHistory="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.kevinrr.caudal.pantalla_bloqueo"
+            android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Material.NoActionBar"/>
 
         <meta-data

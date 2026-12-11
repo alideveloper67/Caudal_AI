@@ -6,6 +6,7 @@ Cada app lo lee al abrirse y lo muestra una sola vez por dispositivo.
   python herramientas/enviar_aviso.py "Título" "Texto del aviso" --para web
   python herramientas/enviar_aviso.py "Nueva versión" "Ya puedes actualizar" --para android windows \
          --enlace https://caudal-musica.netlify.app/#descargar --etiqueta "Descargar" --dias 14
+  python herramientas/enviar_aviso.py "Hola" "Solo para ti" --usuario yoviquesi --cada-vez
   python herramientas/enviar_aviso.py --lista          # los avisos vigentes
   python herramientas/enviar_aviso.py --quitar 3       # deja de mostrar el aviso 3
 
@@ -52,12 +53,19 @@ def consulta(token, sql):
         sys.exit(f"Supabase rechazó la petición ({e.code}): {e.read().decode('utf-8', 'replace')[:300]}")
 
 
-def sql_insertar(titulo, texto, para, enlace=None, etiqueta=None, dias=None):
+def sql_insertar(titulo, texto, para, enlace=None, etiqueta=None, dias=None, usuario=None, cada_vez=False):
+    """[usuario]: el nombre de usuario de la cuenta (perfiles.usuario) si el aviso es solo para ella.
+    [cada_vez]: le sale cada vez que abre la app (si no, una sola vez por dispositivo)."""
     plat = "array[" + ", ".join(lit(p) for p in para) + "]"
     caduca = f"now() + interval '{int(dias)} days'" if dias else "null"
-    return (f"insert into public.avisos (titulo, texto, plataformas, enlace, etiqueta_enlace, caduca) values "
-            f"({lit(titulo)}, {lit(texto)}, {plat}, {lit(enlace) if enlace else 'null'}, "
-            f"{lit(etiqueta) if etiqueta else 'null'}, {caduca}) returning id")
+    destino = (f"(select id from public.perfiles where lower(usuario) = lower({lit(usuario)}))"
+               if usuario else "null")
+    return (f"insert into public.avisos (titulo, texto, plataformas, enlace, etiqueta_enlace, caduca, para, cada_vez) "
+            f"select {lit(titulo)}, {lit(texto)}, {plat}, {lit(enlace) if enlace else 'null'}, "
+            f"{lit(etiqueta) if etiqueta else 'null'}, {caduca}, {destino}, {'true' if cada_vez else 'false'}"
+            + (f" where exists (select 1 from public.perfiles where lower(usuario) = lower({lit(usuario)}))"
+               if usuario else "")
+            + " returning id")
 
 
 def main(argv=None):
@@ -69,6 +77,8 @@ def main(argv=None):
     ap.add_argument("--enlace", help="un botón que abre esta dirección (https://…)")
     ap.add_argument("--etiqueta", help="texto del botón (por defecto «Abrir»)")
     ap.add_argument("--dias", type=int, help="días que sigue vigente (si no, hasta quitarlo)")
+    ap.add_argument("--usuario", help="solo para esta cuenta (su nombre de usuario)")
+    ap.add_argument("--cada-vez", action="store_true", help="le sale cada vez que abre la app")
     ap.add_argument("--lista", action="store_true", help="muestra los avisos vigentes")
     ap.add_argument("--quitar", type=int, metavar="ID", help="deja de mostrar ese aviso")
     ap.add_argument("--token")
@@ -76,8 +86,10 @@ def main(argv=None):
     token = _token(a.token)
 
     if a.lista:
-        for f in consulta(token, "select id, titulo, plataformas, caduca, activo from public.avisos order by id"):
-            print(f"#{f['id']} [{', '.join(f['plataformas'])}] {f['titulo']}"
+        for f in consulta(token, "select a.id, a.titulo, a.plataformas, a.caduca, a.activo, a.cada_vez, p.usuario "
+                                 "from public.avisos a left join public.perfiles p on p.id = a.para order by a.id"):
+            quien = f" para @{f['usuario']}" if f.get("usuario") else ""
+            print(f"#{f['id']} [{', '.join(f['plataformas'])}]{quien}{' (cada vez)' if f.get('cada_vez') else ''} {f['titulo']}"
                   f"{'' if f['activo'] else ' (quitado)'}{' · caduca ' + f['caduca'] if f['caduca'] else ''}")
         return 0
     if a.quitar:
@@ -90,8 +102,11 @@ def main(argv=None):
         ap.error("el título admite 80 caracteres y el texto 600")
     if a.enlace and not a.enlace.startswith("https://"):
         ap.error("el enlace tiene que empezar por https://")
-    r = consulta(token, sql_insertar(a.titulo, a.texto, a.para, a.enlace, a.etiqueta, a.dias))
-    print(f"Aviso {r[0]['id']} enviado a: {', '.join(a.para)}")
+    r = consulta(token, sql_insertar(a.titulo, a.texto, a.para, a.enlace, a.etiqueta, a.dias, a.usuario, a.cada_vez))
+    if not r:
+        sys.exit(f"No existe la cuenta @{a.usuario}: no se envió nada.")
+    print(f"Aviso {r[0]['id']} enviado a: {', '.join(a.para)}" + (f" · solo @{a.usuario}" if a.usuario else "")
+          + (" · cada vez que abra" if a.cada_vez else ""))
     return 0
 
 

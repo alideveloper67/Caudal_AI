@@ -83,4 +83,35 @@ void main() {
         ]));
     expect(otra, isEmpty);
   });
+
+  group('avisos personales', () {
+    final personales = [
+      {'id': 10, 'titulo': 'Recuerda', 'texto': 'Ali, tu chero por siempre.', 'plataformas': ['todas'], 'cada_vez': true},
+      {'id': 11, 'titulo': 'Una vez', 'texto': 'Solo una vez', 'plataformas': ['todas'], 'cada_vez': false},
+      {'id': 12, 'titulo': 'Solo web', 'texto': 'x', 'plataformas': ['web'], 'cada_vez': true},
+    ];
+
+    test('pide solo los de la cuenta y respeta la plataforma', () async {
+      String? rutaPedida;
+      final l = await Avisos.personales('u-1', (m, ruta) async {
+        rutaPedida = ruta;
+        return personales;
+      }, plat: 'android');
+      expect(rutaPedida, contains('para=eq.u-1'));
+      expect(l.map((a) => a.id), [10, 11]);
+      expect(l.first.cadaVez, isTrue);
+    });
+
+    test('el de «cada vez» vuelve a salir aunque ya se vio; el otro no', () async {
+      await Avisos.marcarVisto(10);
+      await Avisos.marcarVisto(11);
+      final l = await Avisos.personales('u-1', (m, r) async => personales, plat: 'android');
+      expect(l.map((a) => a.id), [10]);
+    });
+
+    test('sin cuenta o con error no sale nada y no lanza', () async {
+      expect(await Avisos.personales('', (m, r) async => personales, plat: 'android'), isEmpty);
+      expect(await Avisos.personales('u-1', (m, r) async => throw Exception('sin red'), plat: 'android'), isEmpty);
+    });
+  });
 }

@@ -72,7 +72,10 @@ object PuenteNovedades {
                             ConexionAtenta.motivo(app, "app", false)
                             app.getSharedPreferences("caudal_novedades", Context.MODE_PRIVATE).edit()
                                 .remove("cursores_v2").remove("likes_avisados").remove("reac_avisadas")
-                                .remove("chats_mostrados").remove("grupos_mostrados").apply()
+                                .remove("chats_mostrados").remove("grupos_mostrados")
+                                .remove("etiquetas_avisadas").remove("seguidores_avisados")
+                                .remove("juegos_avisados").remove("en_vivo_avisados").remove("momento_avisado").apply()
+                            NotificacionesCaudal.olvidarTodo(app)
                         } else {
                             // token nuevo: la conexion y el servicio se ponen al dia
                             ServicioAtento.arrancar(app)
@@ -187,7 +190,14 @@ object PuenteNovedades {
                 return
             }
             val datos = lista.map {
-                mapOf("tipo" to it.tipo, "titulo" to it.titulo, "texto" to it.texto, "enlace" to it.enlace)
+                mapOf(
+                    "tipo" to it.tipo, "titulo" to it.titulo, "texto" to it.texto, "enlace" to it.enlace,
+                    "nombre" to it.nombre, "usuario" to it.usuario, "foto_url" to it.fotoUrl,
+                    "conv_tipo" to it.convTipo, "conv_id" to it.convId, "es_grupo" to it.esGrupo,
+                    "recientes" to it.recientes.map { m ->
+                        mapOf("autor" to m.autor, "foto_url" to m.fotoUrl, "texto" to m.texto, "ms" to m.ms)
+                    },
+                )
             }
             principal.post {
                 try {

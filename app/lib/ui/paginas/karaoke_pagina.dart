@@ -15,23 +15,41 @@
 //
 // Reutiliza la letra del reproductor (su caché, el desfase de «Sincronía», la traducción, la
 // pronunciación y el diseño de letra elegido). «Bajar la voz» solo aparece si el motor puede.
+//
+// Además, como el karaoke del escritorio (karaoke_escenario.dart y karaoke_mandos.dart):
+//  - «Escenario»: el verso enorme palabra por palabra con la bola, luces, 3-2-1 tras las pausas largas;
+//    «Letra entera» es la vista de siempre (se recuerda la elegida);
+//  - «Voz y tono»: Original / Voz baja / Sin voz y el tono de −6 a +6 (solo Android con el motor normal);
+//  - «Micrófono»: puntaje si cantas cuando toca; se pide el permiso al tocarlo, solo se mira el volumen
+//    en memoria (no se graba ni se guarda) y al terminar la canción sale el resultado para compartir;
+//  - gira en horizontal mientras está abierto;
+//  - sin los beneficios de donador se puede mirar un rato (vista previa) y los mandos llevan candado.
 
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 
 import '../../nucleo/ahorro.dart';
 import '../../nucleo/coleccion.dart' show Json;
+import '../../nucleo/karaoke_audio.dart';
+import '../../nucleo/karaoke_microfono.dart';
 import '../../nucleo/palabras_letra.dart' show absolutas, palabrasDeLetra;
+import '../../nucleo/premium_letras.dart';
 import '../../nucleo/ritmo.dart';
 import '../../nucleo/ritmo_fondo.dart';
 import '../../nucleo/traductor.dart';
 import '../../reproduccion/reproductor.dart';
 import '../comunes.dart' show Portada;
+import '../premium/candado_donador.dart';
+import '../reproductor/karaoke_escenario.dart';
+import '../reproductor/karaoke_mandos.dart';
 import '../reproductor/karaoke_piezas.dart';
 import '../reproductor/letra_aspecto.dart';
 import '../reproductor/letra_idiomas.dart';
@@ -52,6 +70,12 @@ class KaraokePagina extends StatefulWidget {
 
   /// Tras cuánto sin tocar la pantalla se esconden los controles (mientras suena).
   static const esconderTras = Duration(seconds: 4);
+
+  /// Lo que dura la vista previa para quien todavía no es donador.
+  static const vistaPrevia = Duration(seconds: 45);
+
+  /// Cada cuánto se mira el micrófono mientras da puntaje.
+  static const oirCada = Duration(milliseconds: 50);
 
   /// Se abre con un fundido suave (sin él con «quitar animaciones»).
   static Future<void> abrir(BuildContext context, Json pista, {Map<String, dynamic>? letra}) {
@@ -111,11 +135,57 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
   /// Lo que se adelanta la letra: los 250 ms de siempre más lo que movió la persona con «Sincronía».
   int get _adelanto => 250 + desfaseDeLetra(_clave);
 
+  // ------------------------------------------------------------ escenario, voz, tono y micrófono
+
+  /// «Escenario» o «Letra entera» (se recuerda; la primera vez, la letra entera como hasta ahora).
+  bool _escenario = false;
+
+  /// Sin beneficios de donador: se mira un rato y los mandos llevan candado.
+  late final bool _previa = !esPremiumLetras();
+  final _previaTerminada = ValueNotifier<bool>(false);
+  Timer? _finPrevia;
+
+  String _voz = 'original';
+  int _tono = 0;
+
+  /// La velocidad de la canción al entrar (con el tono cambiado, la del motor es la del tono).
+  double _velAntes = 1;
+  bool _sonidoTocado = false;
+  Timer? _aplicarTras;
+
+  MicrofonoKaraoke? _micro;
+  final _puntaje = PuntajeKaraoke();
+  Timer? _oido;
+  int _ticOido = 0;
+  final _ticMicro = ValueNotifier<int>(0);
+  final _avisos = ValueNotifier<List<AvisoPuntaje>>(const []);
+  final _resultado = ValueNotifier<ResultadoKaraoke?>(null);
+  String _puntuada = '';
+
+  /// Lo que ocupan los controles de abajo (el verso del escenario se centra en lo que queda).
+  final _llavePanel = GlobalKey();
+  final _altoPanel = ValueNotifier<double>(220);
+
+  bool get _microEncendido => _micro?.encendido ?? false;
+
   @override
   void initState() {
     super.initState();
     _poner(widget.letra);
     if (widget.letra == null) _cargarLetra(_pista);
+    // mientras está abierto se puede girar el teléfono (la app es vertical)
+    unawaited(SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]).catchError((_) {}));
+    if (_previa) {
+      _finPrevia = Timer(KaraokePagina.vistaPrevia, () {
+        if (!mounted) return;
+        _previaTerminada.value = true;
+        unawaited(_apagarMicro());
+      });
+    }
   }
 
   @override
@@ -130,6 +200,11 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
       avisoDesfaseLetra.addListener(_alCorregir);
       _s!.ajustes.addListener(_alCambiarAjustes);
       Ahorro.i.addListener(_alCambiarAhorro);
+      final a = _s!.ajustes;
+      _escenario = a.tiene('karaoke_vista') && a.texto('karaoke_vista') == 'escenario';
+      _voz = _previa ? 'original' : vozValida(a.tiene('karaoke_voz') ? a.texto('karaoke_voz') : null);
+      _velAntes = _r!.velocidad <= 0 ? 1.0 : _r!.velocidad;
+      if (_voz != 'original') _aplicarSonido();
       _idiomas();
       _alAvanzar();
       _programarEsconder();
@@ -153,7 +228,23 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
       try {
         if (r.bajarVoz) unawaited(r.ponerBajarVoz(false).catchError((_) {}));
       } catch (_) {}
+      // y el tono y la voz del escenario, como estaban
+      if (_sonidoTocado) {
+        try {
+          unawaited(r.fijarKaraoke(tasa: _velAntes).catchError((_) {}));
+        } catch (_) {}
+      }
     }
+    _aplicarTras?.cancel();
+    _finPrevia?.cancel();
+    _oido?.cancel();
+    _micro?.dispose(); // suelta el micrófono
+    _ticMicro.dispose();
+    _avisos.dispose();
+    _resultado.dispose();
+    _previaTerminada.dispose();
+    _altoPanel.dispose();
+    unawaited(SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]).catchError((_) {}));
     _scroll.dispose();
     _actual.dispose();
     _ms.dispose();
@@ -233,6 +324,7 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
       return;
     }
     if (!mounted) return;
+    if ('${nueva['clave']}' != _clave) _terminarPuntaje(); // canción nueva: cómo te fue en la que acaba
     if ('${nueva['clave']}' == _clave) {
       // pausa o play: el reloj, los controles y lo que depende del estado
       _sincronizarReloj();
@@ -278,7 +370,8 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
     _ultimoTic = t;
     final r = _r;
     if (r == null) return;
-    final vel = r.velocidad <= 0 ? 1.0 : r.velocidad;
+    // con el tono cambiado el motor va a la velocidad del tono, pero la canción sigue a la de antes
+    final vel = _tono != 0 && _sonidoTocado ? _velAntes : (r.velocidad <= 0 ? 1.0 : r.velocidad);
     // entre aviso y aviso se avanza al ritmo de la canción; si el reproductor se atasca, no se adelanta más de 1 s
     final extra = ((t - _baseTic).inMicroseconds / 1000 * vel).clamp(0.0, 1000.0).round();
     _ponerMs(_basePos + extra + _adelanto);
@@ -288,6 +381,9 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
     final r = _r;
     if (r == null || !mounted) return;
     final pos = r.posicion.value.inMilliseconds;
+    // la canción llega a su final con el micrófono puesto: sale el resultado
+    final total = r.duracion.value.inMilliseconds;
+    if (_microEncendido && total > 5000 && pos >= total - 900 && _puntuada != _clave) _terminarPuntaje();
     if (_reloj.isActive) {
       _basePos = pos;
       _baseTic = _ultimoTic;
@@ -353,6 +449,171 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
     _finExplorar?.cancel();
     _explorando.value = false;
     unawaited(r.buscar(momentoDeVerso(it.inicio, _clave)).catchError((_) {}));
+  }
+
+  // ------------------------------------------------------------ escenario, voz y tono
+
+  void _ponerVista(bool escenario) {
+    setState(() => _escenario = escenario);
+    unawaited(_s?.ajustes.poner('karaoke_vista', escenario ? 'escenario' : 'lista').catchError((_) {}));
+    if (!escenario) _centrar(_actual.value, forzar: true);
+  }
+
+  /// ¿Puede el motor de ahora cambiar la voz y el tono?
+  bool get _puedeSonido {
+    try {
+      return _r?.puedeSonidoKaraoke ?? false;
+    } catch (_) {
+      return false; // un reproductor de pruebas sin esto
+    }
+  }
+
+  /// Por qué no se puede, dicho sin jerga.
+  String get _motivoSinSonido {
+    if (kIsWeb) return 'En la versión web no se puede cambiar la voz ni el tono: el sonido lo pone el navegador.';
+    if (defaultTargetPlatform == TargetPlatform.iOS) return 'En iPhone todavía no se puede cambiar la voz ni el tono.';
+    try {
+      if (_r?.vozKaraokeFallo ?? false) {
+        return 'Este teléfono no aceptó el cambio de voz y tono, así que la canción suena normal.';
+      }
+    } catch (_) {}
+    return 'Ahora la música suena con el reproductor de respaldo, que no permite cambiar la voz ni el tono. '
+        'Vuelve a intentarlo con otra canción.';
+  }
+
+  void _abrirVozYTono() {
+    if (_previa) return _candado();
+    HojaVozYTono.abrir(context, voz: _voz, tono: _tono, puede: _puedeSonido, motivo: _motivoSinSonido,
+        alCambiar: (v, t) {
+      if (!mounted) return;
+      setState(() {
+        _voz = v;
+        _tono = t;
+      });
+      unawaited(_s?.ajustes.poner('karaoke_voz', v).catchError((_) {}));
+      // varios toques seguidos, un solo cambio de filtros (rehacerlos corta el sonido un instante)
+      _aplicarTras?.cancel();
+      _aplicarTras = Timer(const Duration(milliseconds: 260), _aplicarSonido);
+    });
+  }
+
+  void _aplicarSonido() {
+    final r = _r;
+    if (r == null || !mounted || !_puedeSonido) return;
+    final (tasa, af, sinCorreccion) = sonidoKaraokeTelefono(_voz, _tono, tempo: _velAntes);
+    _sonidoTocado = true;
+    _basePos = r.posicion.value.inMilliseconds;
+    _baseTic = _ultimoTic;
+    unawaited(r.fijarKaraoke(af: af, tasa: tasa, sinCorreccionTono: sinCorreccion).catchError((_) {}));
+  }
+
+  // ------------------------------------------------------------ micrófono y puntaje
+
+  void _candado() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => const SafeArea(
+        child: CandadoDonador(
+          icono: Icons.mic_external_on_rounded,
+          titulo: 'El karaoke es para donadores',
+          texto: 'Con los beneficios de donador cantas en el escenario sin límite, bajas o quitas la voz, '
+              'cambias el tono y ganas puntos con el micrófono.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _alternarMicro() async {
+    if (_previa) return _candado();
+    if (_microEncendido) {
+      _terminarPuntaje();
+      await _apagarMicro();
+      return;
+    }
+    final s = _s;
+    if (s == null) return;
+    if (!s.ajustes.tiene('karaoke_micro_explicado')) {
+      if (!await preguntarMicrofono(context) || !mounted) return;
+      unawaited(s.ajustes.poner('karaoke_micro_explicado', true).catchError((_) {}));
+    }
+    final m = _micro ??= MicrofonoKaraoke();
+    final p = await m.encender();
+    if (!mounted) return;
+    if (p != PermisoMicro.concedido || !m.encendido) {
+      final mensajero = s.mensajero.currentState;
+      mensajero?.showSnackBar(SnackBar(
+        content: Text(m.error),
+        action: p == PermisoMicro.bloqueado ? SnackBarAction(label: 'Abrir ajustes', onPressed: () => openAppSettings()) : null,
+      ));
+      setState(() {});
+      return;
+    }
+    _puntaje.empezar();
+    _avisos.value = const [];
+    _resultado.value = null;
+    _puntuada = '';
+    _ticOido = 0;
+    _oido?.cancel();
+    _oido = Timer.periodic(KaraokePagina.oirCada, _oir);
+    setState(() {});
+  }
+
+  Future<void> _apagarMicro() async {
+    _oido?.cancel();
+    _oido = null;
+    await _micro?.apagar();
+    if (mounted) setState(() {});
+  }
+
+  /// Un instante del micrófono: si ahora toca cantar y si se oye tu voz.
+  void _oir(Timer reloj) {
+    final m = _micro;
+    if (m == null || !m.encendido || !mounted) return;
+    // el tiempo por las vueltas del reloj (si el teléfono se atrasa, se saltan vueltas y se cuentan igual)
+    final dt = math.min(0.2, (reloj.tick - _ticOido) * KaraokePagina.oirCada.inMicroseconds / 1e6);
+    _ticOido = reloj.tick;
+    if (!_sonando || dt <= 0) return;
+    final k = _actual.value;
+    final ms = _ms.value;
+    Object? verso;
+    var toca = false;
+    if (k >= 0 && k < _items.length && !_items[k].pausa) {
+      final it = _items[k];
+      verso = k;
+      final p = (ms - it.inicio) / math.max(1, it.fin - it.inicio);
+      toca = p > 0 && p < 1;
+    }
+    final r = _puntaje.oir(m.nivelAhora, verso, toca, dt);
+    if (r != null && r.$1.isNotEmpty) {
+      final l = _avisos.value;
+      _avisos.value = [...l.skip(math.max(0, l.length - 2)), AvisoPuntaje(r.$1, r.$2, ms)];
+    }
+    _ticMicro.value++;
+  }
+
+  /// Acaba la canción (o se apaga el micrófono): con cuatro versos o más, el resultado.
+  void _terminarPuntaje() {
+    if (!_microEncendido) return;
+    _puntaje.terminar();
+    _puntuada = _clave;
+    if (_puntaje.hayResultado) {
+      _resultado.value = ResultadoKaraoke.de(_puntaje,
+          titulo: '${_pista['titulo'] ?? ''}', artista: '${_pista['artista'] ?? ''}');
+    }
+    _puntaje.empezar();
+    _avisos.value = const [];
+  }
+
+  /// Lo que ocupan los controles de abajo, medido tras pintar (cambia al girar o al esconderlos).
+  void _medirPanel() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ro = _llavePanel.currentContext?.findRenderObject();
+      if (ro is RenderBox && ro.hasSize && (ro.size.height - _altoPanel.value).abs() > 1) {
+        _altoPanel.value = ro.size.height;
+      }
+    });
   }
 
   // ------------------------------------------------------------ los controles
@@ -433,6 +694,57 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
                 child: Stack(children: [
                   Positioned.fill(child: _cuerpo(context, r, pal, ahorro)),
                   Positioned(left: 0, right: 0, bottom: 0, child: _panel(context, r, pal, sonando)),
+                  // los puntos y cuánto se oye el micrófono, arriba a la izquierda (lejos de la letra)
+                  if (_microEncendido)
+                    Positioned(
+                      left: 14,
+                      top: 4,
+                      child: IgnorePointer(
+                        child: MedidorMicrofono(
+                          tic: _ticMicro,
+                          puntos: () => _puntaje.puntos,
+                          racha: () => _puntaje.combo,
+                          nivel: () => _micro?.nivelAhora ?? 0,
+                          cantando: () => _puntaje.cantando,
+                          acento: pal.acento,
+                        ),
+                      ),
+                    ),
+                  // al terminar la canción con el micrófono: estrellas, puntos y nivel para compartir
+                  Positioned.fill(
+                    child: ValueListenableBuilder<ResultadoKaraoke?>(
+                      valueListenable: _resultado,
+                      builder: (_, res, _) => res == null
+                          ? const SizedBox.shrink()
+                          : ColoredBox(
+                              color: const Color(0xB3000000),
+                              child: ResultadoKaraokeVista(
+                                r: res,
+                                acento: pal.acento,
+                                acento2: _acento2(pal),
+                                alCerrar: () => _resultado.value = null,
+                              ),
+                            ),
+                    ),
+                  ),
+                  // la vista previa se acabó (sin beneficios de donador)
+                  if (_previa)
+                    Positioned.fill(
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _previaTerminada,
+                        builder: (_, fin, _) => !fin
+                            ? const SizedBox.shrink()
+                            : const ColoredBox(
+                                color: Color(0xCC000000),
+                                child: CandadoDonador(
+                                  icono: Icons.mic_external_on_rounded,
+                                  titulo: 'Hasta aquí la vista previa',
+                                  texto: 'El karaoke es para donadores: el escenario sin límite, bajar o quitar la voz, '
+                                      'cambiar el tono y ganar puntos con el micrófono.',
+                                ),
+                              ),
+                      ),
+                    ),
                 ]),
               ),
             ]),
@@ -441,6 +753,9 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
       ),
     );
   }
+
+  /// El segundo color del escenario: el otro tono de la carátula, aclarado para que brille sobre oscuro.
+  Color _acento2(PaletaPortada pal) => Color.lerp(pal.contraste, Colors.white, 0.3)!;
 
   Widget _cabecera(BuildContext context, String url) {
     return Padding(
@@ -465,6 +780,10 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
             Text('${_pista['artista'] ?? ''}',
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: Color(0xB3FFFFFF))),
+            if (_previa)
+              const Text('Vista previa · para donadores',
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFFFFD84A))),
           ]),
         ),
         // la letra con efectos: el mismo verso, solo, enorme y con estilos para elegir
@@ -510,6 +829,7 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
         ]),
       );
     }
+    if (_escenario) return _escenarioVista(r, pal, ahorro);
     return LayoutBuilder(builder: (context, c) {
       // el texto se lee como en Apple Music: grande y a la izquierda; en tablets, en una columna cómoda
       final columna = math.min(c.maxWidth, 720.0);
@@ -535,6 +855,49 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
         ),
       );
     });
+  }
+
+  /// El verso [k] para el escenario: lo grande (o su pronunciación o traducción), lo de debajo y sus tiempos.
+  VersoEscenario _versoEscenario(int k) {
+    final original = _ls[k].$2;
+    final (texto, debajo) =
+        elegirCapas(original, k < _pron.length ? _pron[k] : '', k < _trad.length ? _trad[k] : '', _s!.ajustes);
+    final inicio = _ls[k].$1;
+    final i = _items.indexWhere((x) => x.linea == k);
+    final siguiente = k + 1 < _ls.length ? _ls[k + 1].$1 : inicio + 6000;
+    final fin = i >= 0 ? math.max(_items[i].fin, inicio + 600) : math.min(siguiente, inicio + 1500 + texto.length * 85);
+    final rel = texto == original && _pal != null && k < _pal!.length ? _pal![k] : null;
+    return VersoEscenario(
+        texto: texto, inicio: inicio, fin: fin, debajo: debajo, palabras: rel == null ? null : absolutas(inicio, rel));
+  }
+
+  Widget _escenarioVista(Reproductor r, PaletaPortada pal, bool ahorro) {
+    return ValueListenableBuilder<LetraAspecto>(
+      valueListenable: LetraAspecto.actual,
+      builder: (context, aspecto, _) => ValueListenableBuilder<bool>(
+        valueListenable: _controles,
+        builder: (context, ver, _) => ValueListenableBuilder<double>(
+          valueListenable: _altoPanel,
+          builder: (context, alto, _) => EscenarioKaraoke(
+            items: _items,
+            versoDe: _versoEscenario,
+            ms: _ms,
+            actual: _actual,
+            estilo: aspecto.conFuente(const TextStyle(color: Colors.white)),
+            acento: pal.acento,
+            acento2: _acento2(pal),
+            quieto: _quieto,
+            ahorro: ahorro,
+            reservaArriba: _microEncendido ? 70 : 8,
+            reservaAbajo: ver ? alto : 24,
+            ritmoDe: _ritmo,
+            duracionMs: r.duracion.value.inMilliseconds,
+            avisos: _avisos,
+            firma: '${_trad.length}|${_pron.length}|${_s!.ajustes.sino(ajTraduccion)}|${_s!.ajustes.sino(ajPronunciacion)}|${aspecto.hashCode}',
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _fila(int i, int actual, LetraAspecto aspecto, double grande, Reproductor r, PaletaPortada pal,
@@ -640,8 +1003,24 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
 
   Widget _panel(BuildContext context, Reproductor r, PaletaPortada pal, bool sonando) {
     final duracion = _quieto ? Duration.zero : const Duration(milliseconds: 280);
+    final tam = MediaQuery.sizeOf(context);
+    final horizontal = tam.width > tam.height;
+    Widget consola(bool enFila) => ConsolaKaraoke(
+          enFila: enFila,
+          escenario: _escenario,
+          alVista: () => _ponerVista(!_escenario),
+          voz: _voz,
+          tono: _tono,
+          alVoz: _abrirVozYTono,
+          micro: _microEncendido,
+          alMicro: () => unawaited(_alternarMicro()),
+          conMicro: MicrofonoKaraoke.disponible(),
+          candado: _previa,
+          acento: pal.acento,
+        );
+    _medirPanel();
     // el velo de abajo no atrapa toques: entre botón y botón se puede tocar la letra que hay detrás
-    final panel = Stack(children: [
+    final panel = Stack(key: _llavePanel, children: [
       const Positioned.fill(
         child: IgnorePointer(
           child: DecoratedBox(
@@ -657,9 +1036,10 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
         ),
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(18, 28, 18, 8),
+        padding: EdgeInsets.fromLTRB(18, horizontal ? 12 : 28, 18, horizontal ? 2 : 8),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (_items.isNotEmpty) ...[_herramientas(), const SizedBox(height: 10)],
+          if (_items.isNotEmpty && !horizontal) ...[_herramientas(), const SizedBox(height: 10)],
+          if (_items.isNotEmpty && !horizontal) ...[Center(child: consola(false)), const SizedBox(height: 6)],
           RepaintBoundary(child: _BarraKaraoke(r: r)),
           const SizedBox(height: 2),
           Row(children: [
@@ -677,6 +1057,8 @@ class _KaraokePaginaState extends State<KaraokePagina> with SingleTickerProvider
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
+                // en horizontal, los mandos del karaoke van en la misma fila (no queda alto para dos)
+                if (_items.isNotEmpty && horizontal) ...[consola(true), const SizedBox(width: 18)],
                 IconButton(iconSize: 32, tooltip: 'Anterior', icon: const Icon(Icons.skip_previous_rounded), onPressed: r.anterior),
                 const SizedBox(width: 6),
                 IconButton.filled(

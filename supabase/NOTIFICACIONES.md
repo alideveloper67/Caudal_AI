@@ -11,9 +11,14 @@ qué tan rápido llega cada aviso y qué hay que aplicar en Supabase.
 | Solicitudes de amistad | «Fan quiere ser tu amigo en Caudal» | Amigos | Amigos › Solicitudes |
 | Me gusta a tu perfil | «A Ana le gustó tu perfil» / «3 personas le dieron me gusta a tu perfil» | Tu perfil | tu perfil |
 | Reacciones a tu nota | «Beto reaccionó 🔥 a tu nota» / «3 personas reaccionaron a tu nota» | Tu perfil | tu perfil |
+| Etiquetas | «Ana te etiquetó en su historia» / «… en su nota» (hasta 3 sueltas; con más, una agrupada) | Tu perfil | el perfil de quien etiquetó |
 | Canciones en tu mural | «Beto te dejó una canción en tu mural» (o «por tu cumple 🎂») | Tu perfil | tu perfil (mural) |
 | Grupos | «Rockeros — Dani: hola (+2 más)» / «Te mencionaron en Rockeros» (`@usuario`) | Grupos | ese grupo |
 | Resumen semanal | «Esta semana 3 personas vieron tu perfil, 1 escuchó tu música» (domingo desde las 18:00 y lunes, hora de Lima) | Tu perfil | tu perfil |
+| Nuevos seguidores (v5) | «Ana empezó a seguirte» / «Ana y Beto…» / «Ana y 3 más empezaron a seguirte» | Amigos | su perfil (uno) o tu lista de seguidores (varios) |
+| Juegos (v5) | «Beto te retó a Adivina la canción», «Partida nueva en Rockeros», «Te toca votar el duelo de hoy» (máx. 1 al día, 10:00–22:00 de Lima), «Ganaste una insignia: …» | Juegos | Adivina, Duelos o Jugar |
+| Momento Caudal (v5) | «¡Es el Momento Caudal! Comparte lo que suena en 2 minutos» (una vez al día, hora sorpresa) | Momento Caudal | Momentos de hoy |
+| En vivo (v5) | «Beto está en vivo: Rock de viernes» (solo si la emisora está instalada en la base) | En vivo | su perfil (hasta que exista la página de la emisora) |
 
 Reglas:
 - **Una sola vez por evento**: el servidor manda cursores (me gusta, reacciones, mural, resumen) y el teléfono
@@ -31,7 +36,7 @@ Reglas:
 
 | Situación (Android) | Cuándo llega |
 |---|---|
-| Caudal abierta y a la vista | al momento (1–2 s), como aviso dentro de la app con «Ver» |
+| Caudal abierta y a la vista | al momento (1–2 s), como aviso que baja desde arriba (foto, nombre, mensaje, «Responder») |
 | Música sonando de fondo | al momento (1–2 s), como notificación |
 | Caudal cerrada con **Avisos al instante** encendido | al momento (normalmente 1–5 s; en reposo profundo puede tardar hasta el siguiente latido, ~45 s) |
 | Caudal cerrada, sin Avisos al instante | en unos 15 min (WorkManager; Android puede alargarlo en reposo o ahorro de batería) |
@@ -56,7 +61,7 @@ conexión pasa sola al plan B: una consulta por minuto mientras la conexión sig
  RevisorNovedades.kt (cada 15 min, al ir a 2.º plano, al volver la red) ──┘
         │
         ▼
- FuenteSondeo.kt: rpc/novedades_dispositivo_v2(token, cursores) → novedades nuevas, agrupadas
+ FuenteSondeo.kt: rpc/novedades_dispositivo_v5 (o v4, v3, v2)(token, cursores) → novedades nuevas, agrupadas
         │ filtro: interruptores de Ajustes › Notificaciones (AjustesAviso)
         ▼
  Presentador: app a la vista → aviso dentro (PuenteNovedades → armazón)
@@ -73,6 +78,95 @@ conexión pasa sola al plan B: una consulta por minuto mientras la conexión sig
   así solo trae pings vacíos. Lo que se avisa siempre se pide con el token (`novedades_dispositivo_v2`).
 - En grupos, el disparador solo hace ping al miembro que aún no tenía nada sin leer en ese grupo (primer mensaje
   de una racha) o al que mencionan: un grupo grande no manda un ping por mensaje a cada miembro.
+
+### Mensajes como en WhatsApp (Android)
+
+- `novedades_dispositivo_v4` (= v3 + extras, `etiquetas_y_respuestas.sql`): cada chat trae `foto_url` del otro y
+  `recientes` (hasta 6 sin leer, del más viejo al más nuevo: `{texto, ms}`); cada grupo trae `recientes` con
+  `{autor, foto_url, texto, ms}`; y llegan las `etiquetas` nuevas `[{id, tipo: historia|nota, usuario, nombre,
+  foto_url}]` con su cursor (`cursores.etiquetas`). `FuenteSondeo.kt` pide v4 y, si falla, v3 y luego v2.
+- **Notificación de conversación** (`NotificacionesCaudal.kt`): `MessagingStyle` con «Tú» y los recientes, cada
+  uno con su persona (en grupos, el autor de cada mensaje; título = nombre del grupo). Fotos redondas
+  (`FotosAviso.kt`): se bajan con plazo corto (4 s por foto, 6 s en total), se guardan en la caché por hash de
+  la url (24 h) y, si no hay foto o falla, un círculo de color con la inicial. Nunca en el hilo principal.
+  Sin `recientes` (servidor viejo) sale el texto de siempre, sin acciones.
+- **Responder** escribiendo en la notificación (RemoteInput, respuestas sugeridas de Android) y **Marcar como
+  leído**: `RespuestaAviso.kt` (receptor no exportado) llama `rpc/responder_desde_aviso(p_token, p_tipo, p_id,
+  p_texto)` → `{ok, id}` o `rpc/leer_desde_aviso(p_token, p_tipo, p_id)`, con la clave publicable y el token del
+  dispositivo (sin sesión). Si se envía, la notificación se rehace con tu mensaje como «Tú» sin volver a sonar y
+  el cursor del chat/grupo sube hasta tu mensaje (el servidor además lo deja leído, así que en la siguiente
+  revisión la notificación se retira sola). Si falla, la conversación muestra «No se pudo enviar «…»: motivo»
+  (el `message` del error 400) y se puede volver a responder. Lo que muestra cada notificación se guarda en
+  las preferencias `caudal_avisos_conv` para poder rehacerla (se borra al retirarla o al cerrar sesión).
+- **Atajo de conversación** (`ShortcutInfoCompat` de larga vida con la persona): Android 11+ la pone en la sección
+  «Conversaciones», como WhatsApp. Protegido: si falla, la notificación sale igual.
+- **Con la app abierta**: `PuenteNovedades` manda además `nombre`, `usuario`, `foto_url`, `conv_tipo`, `conv_id`,
+  `es_grupo` y `recientes`; la app (`lib/ui/aviso_arriba.dart`) enseña un aviso que baja desde arriba: foto
+  redonda, nombre en negrita (en grupos «Grupo · Autor»), el mensaje en 2 líneas y la hora. Se va solo a los
+  5 s, se descarta deslizando hacia arriba, tocarlo abre la conversación, y «Responder» despliega un campo
+  ahí mismo (mientras escribes no se cierra) que envía con la sesión de la app y dice «Enviado» o el error. Si
+  llegan varios, el último con «+N». Likes, etiquetas, etc.: el mismo aviso, sin «Responder».
+- Interruptor nuevo en Ajustes › Notificaciones: **Etiquetas** (clave `etiquetas`, encendido por defecto).
+
+### v5: seguidores, juegos, Momento Caudal y en vivo (`novedades_v5.sql`)
+
+`novedades_dispositivo_v5` = v4 + estos campos (v2, v3 y v4 no cambian). `FuenteSondeo.kt` pide v5 → v4 → v3 → v2.
+
+| Campo | Qué trae | Cursor |
+|---|---|---|
+| `seguidores` + `seguidores_total` | `[{id, usuario, nombre, foto_url}]` (hasta 20) de `seguidores_avisos`, sin bloqueos, solo si aún te sigue y nunca un menor que no es tu amigo; se marca `enviado = true` | `seguidores` (id) |
+| `juegos.retos` | duelos de Adivina que te mandaron `[{id, usuario, nombre, foto_url}]` | `juegos` (id de `juegos_adivina`) |
+| `juegos.grupos` | partidas nuevas de tus grupos `[{id, grupo, grupo_nombre, usuario, nombre}]` (no las tuyas) | `juegos` |
+| `juegos.votar` | `{cuantos}` si hay duelos abiertos sin tu voto, de 10:00 a 22:00 de Lima (`aviso_votar`) | `juegos_votar` (el día) |
+| `juegos.insignias` | `[{clave, juego, titulo, detalle}]` | `juegos_insignias` (fecha) |
+| `momento` | `{dia, empezo, a_tiempo_hasta, ahora}` mientras el Momento está activo (hasta 2 h después de empezar) y no publicaste | `momento` (el día) |
+| `en_vivo` | `[{usuario, nombre, foto_url, emisora_id, titulo, empezo}]` de `emisoras_avisos_para(uuid)` si existe (se comprueba con `to_regprocedure`; si no existe o falla, `[]`) | ninguno: el teléfono recuerda cada `emisora_id` |
+
+- Ping al instante (disparadores nuevos, sin editar los archivos de origen): al seguir (`seguidores_avisos`), al
+  crear un reto o una partida de grupo (`juegos_adivina`; a los miembros, máx. 200) y al ganar una insignia
+  (`juegos_insignias`).
+- Primera vez (sin cursor): seguidores, juegos e insignias solo toman el punto de partida.
+- Android: canales nuevos **Juegos**, **Momento Caudal** (importancia alta) y **En vivo**; los seguidores van en
+  **Amigos**. Interruptores nuevos en Ajustes › Notificaciones: `seguidores`, `juegos`, `momento`, `en_vivo`
+  (encendidos por defecto). Con la app abierta salen arriba como los demás (el Momento y los juegos sin persona,
+  con un icono). Hasta 3 retos, partidas o emisoras sueltos; con más, uno agrupado.
+- Enlaces: `ir=seguidor&usuario=…`, `ir=seguidores`, `ir=jugar&juego=adivina|duelos|insignias`, `ir=momento`,
+  `ir=emisora&id=…&usuario=…` (abre el perfil mientras no exista la página de la emisora).
+
+### Tonos de donadores (`tono_donador.sql`)
+
+- El donador elige un tono en Beneficios de donador (con escucha previa; con candado para quien no es donador).
+  Se guarda en `perfiles.tono_aviso` (lista cerrada `tonos_aviso_validos()`; sin beneficios vigentes no se
+  escribe y lo guardado se conserva). `mi_tono_aviso()` devuelve `{tono, puede}`.
+- `tono_donador.sql` **redefine** `novedades_dispositivo_v5` con la misma salida + `tono` (clave o null): en cada
+  chat (el del otro), en cada reciente de grupo (el de su autor) y en cada grupo (el del último autor). Solo sale
+  si quien escribe tiene beneficios vigentes ahora.
+- Android: un canal por tono («Mensajes · tono Gota»…, grupo «Tonos de donadores», importancia alta, sonido de
+  `res/raw/tono_<clave>.ogg`). El mensaje sale en el canal del tono salvo que quien recibe haya apagado **Tonos
+  de donadores** (clave `tonos_donador`, encendido por defecto), tenga silenciado/apagado el canal normal
+  (Mensajes o Grupos) o haya apagado ese canal de tono o el grupo entero (entonces sale en el normal). Un canal de
+  tono silenciado se respeta. Si un sonido cambia, subir la versión del id del canal (`app.caudal.tono1.*`).
+- Los sonidos son síntesis propias: `python herramientas/generar_tonos_aviso.py` (también copia a `assets/tonos/`).
+
+### Momento Caudal: cómo llega a la hora sin pg_cron (`momento_caudal.sql`)
+
+- La hora se sortea en la base (10:00:00–21:59:59 de Lima) la primera vez que alguien pregunta por ese día y
+  se guarda en `momento_dias`, que nadie puede leer. Ninguna función la dice antes de que llegue.
+- **Anuncio por «el primero que pregunta»**: `momento_anunciar()` corre dentro de `novedades_dispositivo_v5` y de
+  `momento_estado()`. La primera llamada después de la hora marca el día como anunciado (una sola vez, con
+  `update … where anunciado is null`) y manda el ping vacío a TODOS los dispositivos (hasta 20 000). Con
+  muchos usuarios, alguien revisa casi siempre en segundos (WorkManager cada ~15 min por teléfono, apps
+  abiertas, plan B por minuto). Si la base tiene pg_cron, además se programa `momento_tic()` cada minuto y
+  entonces el anuncio sale como mucho ~1 min tarde.
+- **No hay alarma local en Android**, a propósito: para programarla, la app tendría que saber la hora antes, y
+  eso es justo lo que el Momento esconde (se podría preparar la publicación). El servidor no la revela antes.
+- Riesgo con pocos usuarios y sin pg_cron: si nadie revisa durante un rato, el anuncio llega tarde (hasta que
+  algún teléfono revise). Lo que cuenta para «a tiempo» son los 2 min desde la hora del servidor, no desde que
+  te llegó el aviso (como BeReal); quien llega tarde publica igual, marcado «tarde».
+- App: tarjeta en Inicio (`TarjetaMomentoInicio`) mientras está activo, con la cuenta atrás de 2:00 calculada
+  con la hora del servidor (`ahora`); pantalla «Momentos de hoy» (`MomentoPagina`) para compartir (lo que suena o
+  una canción elegida + texto de 80) y el feed, bloqueado hasta compartir el tuyo; la racha en el perfil
+  (`RachaMomentoPerfil`).
 
 ### «Avisos al instante» (Android, versión directa)
 
@@ -117,9 +211,19 @@ dispositivos por cuenta de `dispositivos_aviso`.
    `novedades_dispositivo_v2` y 6 disparadores (`mensajes`, `amigos`, `likes_perfil`, `notas_reacciones`,
    `mural_perfil`, `grupo_mensajes`). Se puede ejecutar dos veces. **No cambia** `novedades_dispositivo` (la
    usan las apps instaladas y el iPhone).
-3. Realtime debe estar habilitado en el proyecto (ya lo usan «Escuchar juntos» y los grupos).
+3. **`etiquetas_y_respuestas.sql`** (ya aplicado): etiquetas en historias y notas, `novedades_dispositivo_v4`,
+   `responder_desde_aviso` y `leer_desde_aviso`.
+4. **`momento_caudal.sql`** (nuevo, sin aplicar): Momento Caudal. Después de `seguidores.sql`.
+5. **`novedades_v5.sql`** (nuevo, sin aplicar): `novedades_dispositivo_v5` y los pings de seguidores y juegos.
+   Después de `etiquetas_y_respuestas.sql`, `seguidores.sql`, `juegos_musicales.sql` y `momento_caudal.sql`.
+   Si más tarde se aplica el SQL de la emisora, `en_vivo` empieza a llegar solo (no hace falta reaplicar).
+6. **`tono_donador.sql`** (nuevo, sin aplicar): tonos de donadores. DESPUÉS de `premium.sql` y
+   `novedades_v5.sql`; si se vuelve a pegar `novedades_v5.sql`, hay que volver a pegar este (si no, la v5
+   sigue funcionando pero sin `tono`).
+7. Realtime debe estar habilitado en el proyecto (ya lo usan «Escuchar juntos» y los grupos).
 
-Pruebas: `node supabase/pruebas/notificaciones_v2.prueba.mjs` (PGlite, con `realtime.send` falso).
+Pruebas: `node supabase/pruebas/notificaciones_v2.prueba.mjs`, `novedades_v5.prueba.mjs` y
+`momento_caudal.prueba.mjs`, `tono_donador.prueba.mjs` (PGlite, con `realtime.send` falso).
 
 ## Riesgos y lo que falta probar en un teléfono real
 
@@ -131,6 +235,10 @@ Pruebas: `node supabase/pruebas/notificaciones_v2.prueba.mjs` (PGlite, con `real
 - La alarma de 45 s en reposo profundo: Android 12+ limita las alarmas «allow while idle»; si el teléfono la
   espacia más, el latido se retrasa, Realtime cierra la conexión y se recupera en el siguiente despertar
   (aviso con más retraso, no perdido: al reconectar siempre se revisa).
+- Sin probar en teléfono real: la notificación de conversación (fotos, «Responder» desde la notificación, «Marcar
+  como leído», la sección «Conversaciones» de Android 11+) y el aviso de arriba con la app abierta.
+- Sin probar en teléfono real: que cada canal de tono suene con su .ogg y que el canal cambie bien al
+  desactivar «Tonos de donadores» o silenciar Mensajes/Grupos.
 - Sin probar en teléfono real: arranque tras reiniciar, Android 14/15 con `specialUse`, la guía en cada marca
   (las pantallas internas de «Inicio automático» cambian entre versiones; si no existe, se abre la información
   de Caudal), y el gasto real de batería.

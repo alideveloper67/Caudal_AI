@@ -19,7 +19,8 @@ import math
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QConicalGradient, QFont, QFontMetrics, QLinearGradient, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import (QColor, QConicalGradient, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen,
+                           QRadialGradient)
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
@@ -45,6 +46,8 @@ def colores_de(estilo, paleta=None):
     (dominante, segundo, brillo) oscurecida para que la letra se lea."""
     if estilo in H.COLORES_ESTILO:
         return H.COLORES_ESTILO[estilo]
+    if estilo in H.COLORES_EXCLUSIVOS:
+        return H.COLORES_EXCLUSIVOS[estilo]
     dom, seg, brillo = paleta or ("#2A3550", "#1A1F2C", C["acento"])
     return PC.mezclar(dom, "#000000", 0.5), PC.mezclar(seg, "#000000", 0.7), brillo
 
@@ -285,11 +288,27 @@ class LienzoHistoria(QWidget):
         lado = int(min(w * 0.6, h * 0.34))
         latido = 1.0 + (0.018 * math.sin(t * 4.2) if self.animar else 0.0)
         x0, y0 = (w - lado) / 2, 92 * k
+        estilo = self.h.get("estilo", "portada")
+        # los exclusivos de donadores: sus colores y el adorno de su pariente sencillo
+        estilo = H.RESPALDO_EXCLUSIVO.get(estilo, estilo)
+        redonda = estilo in ("vinilo", "ondas")
+        if estilo in H.ESTILOS_DISENO:
+            # una versión sencilla del diseño de la app (el disco, el marco de neón, las ondas…)
+            self._adorno(p, estilo, w, h, k, t, acento, QRectF(x0, y0, lado, lado))
         p.save()
         p.translate(x0 + lado / 2, y0 + lado / 2)
         p.scale(latido, latido)
+        if estilo == "vinilo":
+            p.rotate((t * 192.0) % 360.0 if self.animar else 0.0)
+            p.scale(0.6, 0.6)
         r = QRectF(-lado / 2, -lado / 2, lado, lado)
+        if redonda:
+            camino = QPainterPath()
+            camino.addEllipse(r)
+            p.setClipPath(camino)
         for i, alfa in enumerate((0.10, 0.16, 0.22)):
+            if redonda:
+                break
             d = (3 - i) * 7 * k
             p.setPen(Qt.NoPen)
             p.setBrush(qc(acento, alfa))
@@ -329,6 +348,101 @@ class LienzoHistoria(QWidget):
         if self.h["texto"] or self.h["emoji"]:
             self._pegatina(p, QPointF(18 * k, y0 - 14 * k), w - 78 * k, k, t)
         p.end()
+
+    def _adorno(self, p, estilo, w, h, k, t, acento, car):
+        """Lo que distingue a cada diseño nuevo, dibujado detrás de la carátula. Sencillo a propósito:
+        la versión completa está en la app (historias_disenos.dart)."""
+        p.save()
+        c = car.center()
+        mover = self.animar
+        if estilo == "vinilo":
+            rr = car.width() * 0.62
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#0B0B0D"))
+            p.drawEllipse(c, rr, rr)
+            p.setBrush(Qt.NoBrush)
+            for i in range(14):
+                p.setPen(QPen(qc("#FFFFFF", 0.05 if i % 2 else 0.09), 1))
+                rad = rr * (0.4 + 0.042 * i)
+                p.drawEllipse(c, rad, rad)
+            p.setPen(QPen(qc("#FFFFFF", 0.22), 3 * k))
+            p.drawArc(QRectF(c.x() - rr * 0.85, c.y() - rr * 0.85, rr * 1.7, rr * 1.7), 120 * 16, 40 * 16)
+        elif estilo == "neon":
+            marco = QRectF(16 * k, 70 * k, w - 32 * k, h - 190 * k)
+            pulso = 0.8 + 0.2 * math.sin(t * 2.4) if mover else 1.0
+            for ancho, alfa in ((12, 0.12), (7, 0.25), (3, 0.6)):
+                p.setPen(QPen(qc(acento, alfa * pulso), ancho * k))
+                p.drawRoundedRect(marco, 28 * k, 28 * k)
+            p.setPen(QPen(qc("#FFFFFF", 0.85 * pulso), 1.4 * k))
+            p.drawRoundedRect(marco, 28 * k, 28 * k)
+        elif estilo == "cristal":
+            vidrio = car.adjusted(-16 * k, -16 * k, 16 * k, 72 * k)
+            p.setPen(QPen(qc("#FFFFFF", 0.38), 1.2 * k))
+            p.setBrush(qc("#FFFFFF", 0.12))
+            p.drawRoundedRect(vidrio, 28 * k, 28 * k)
+        elif estilo == "polaroid":
+            marco = car.adjusted(-12 * k, -12 * k, 12 * k, 12 * k)
+            p.setPen(Qt.NoPen)
+            p.setBrush(qc("#000000", 0.35))
+            p.drawRect(marco.translated(4 * k, 8 * k))
+            p.setBrush(QColor("#FBFAF6"))
+            p.drawRect(marco)
+        elif estilo == "ecualizador":
+            n = 24
+            base = h - 128 * k
+            paso = (w - 40 * k) / n
+            for i in range(n):
+                v = 0.3 + 0.7 * abs(math.sin(t * 3.1 + i * 0.55) * math.cos(t * 1.7 + i * 0.3)) if mover else 0.4
+                alto = v * 70 * k
+                p.setPen(Qt.NoPen)
+                p.setBrush(qc(acento, 0.35))
+                p.drawRoundedRect(QRectF(20 * k + i * paso + paso * 0.2, base - alto, paso * 0.6, alto), 2 * k, 2 * k)
+        elif estilo == "cassette":
+            giro = (t * 160.0) % 360.0 if mover else 0.0
+            for cx in (car.left() - 30 * k, car.right() + 30 * k):
+                cx = max(26 * k, min(w - 26 * k, cx))
+                o = QPointF(cx, c.y())
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#3B2A20"))
+                p.drawEllipse(o, 24 * k, 24 * k)
+                p.setBrush(QColor("#F1F1F3"))
+                p.drawEllipse(o, 11 * k, 11 * k)
+                p.save()
+                p.translate(o)
+                p.rotate(giro)
+                p.setBrush(QColor("#1B1A20"))
+                for d in range(6):
+                    p.rotate(60)
+                    p.drawRect(QRectF(3 * k, -1.5 * k, 6 * k, 3 * k))
+                p.restore()
+        elif estilo == "minimal":
+            avance = min(1.0, max(0.0, self.ms / 15000.0))
+            p.fillRect(QRectF(32 * k, 78 * k, w - 64 * k, 1.5 * k), qc("#FFFFFF", 0.15))
+            p.fillRect(QRectF(32 * k, 78 * k, (w - 64 * k) * avance, 1.5 * k), qc(acento, 0.9))
+        elif estilo == "holograma":
+            g = QLinearGradient(0, 0, w, h)
+            fase = (t * 0.08) % 1.0 if mover else 0.0
+            for i, col in enumerate(("#FF9AE6", "#9AD8FF", "#B9FFCF", "#FFF59A", "#C7A6FF")):
+                g.setColorAt((i / 4.0 + fase) % 1.0, qc(col, 0.22))
+            p.fillRect(QRectF(0, 0, w, h), g)
+        elif estilo == "revista":
+            f = QFont("Georgia")
+            f.setPixelSize(max(10, int(54 * k)))
+            f.setWeight(QFont.Black)
+            p.setFont(f)
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(QRectF(18 * k, 40 * k, w - 36 * k, 60 * k), int(Qt.AlignHCenter | Qt.AlignVCenter), "CAUDAL")
+            p.fillRect(QRectF(18 * k, 100 * k, w - 36 * k, 1.2 * k), qc("#FFFFFF", 0.8))
+        elif estilo == "ondas":
+            alcance = max(w, h) * 0.7
+            p.setBrush(Qt.NoBrush)
+            for i in range(6):
+                fase = ((t * 0.3 if mover else 0.15) + i / 6.0) % 1.0
+                rad = car.width() / 2 + fase * (alcance - car.width() / 2)
+                vida = (1 - fase) ** 1.6
+                p.setPen(QPen(qc(acento, 0.6 * vida), (0.8 + 3.2 * vida) * k))
+                p.drawEllipse(c, rad, rad)
+        p.restore()
 
     def _letra(self, p, zona, k, acento, t):
         letra = self.h["letra"]
@@ -525,6 +639,13 @@ class VisorHistorias(QDialog):
         cab.addWidget(PC.boton_redondo("cerrar", "Cerrar (Esc)", self.reject, 32, "#FFFFFF", "rgba(0,0,0,0.25)"))
         v.addLayout(cab)
         v.addStretch(1)
+        # con quién (amigos etiquetados), solo lectura, encima del pie
+        self.et_etiquetas = QLabel()
+        self.et_etiquetas.setWordWrap(True)
+        self.et_etiquetas.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.et_etiquetas.setStyleSheet("background:rgba(0,0,0,0.45);color:white;font-weight:800;font-size:12.5px;"
+                                        "border-radius:12px;padding:5px 10px;")
+        self.et_etiquetas.hide()
         self.et_aviso = QLabel()
         self.et_aviso.setWordWrap(True)
         self.et_aviso.setAlignment(Qt.AlignCenter)
@@ -532,6 +653,7 @@ class VisorHistorias(QDialog):
                                     "padding:10px 14px;")
         self.et_aviso.hide()
         v.addWidget(self.et_aviso, 0, Qt.AlignHCenter)
+        v.addWidget(self.et_etiquetas, 0, Qt.AlignLeft)
         # abajo: responder (amigos) o «Visto por» (las mías)
         self.pie_responder = QWidget()
         self.pie_responder.setStyleSheet("background:transparent;")
@@ -634,12 +756,16 @@ class VisorHistorias(QDialog):
             x.deleteLater()
         av = PC.Avatar(34, PS.visible(pe), None, pe.get("foto_url"), padre=self.cab_foto)
         av.show()
-        cuando = hace_corto(h["creado"])
-        self.et_nombre.setText(("Tu historia" if mio else PS.visible(pe)) + (f"   <span style='font-weight:600;"
+        cuando = "" if h.get("destacada") else hace_corto(h["creado"])
+        titulo = g.get("titulo") or ("Tu historia" if mio else PS.visible(pe))   # una destacada: su nombre
+        self.et_nombre.setText(titulo + (f"   <span style='font-weight:600;"
                                                                               f"color:rgba(255,255,255,0.7)'>"
                                                                               f"{cuando}</span>" if cuando else ""))
         c = h["cancion"]
         self.et_cancion.setText(c["titulo"] + (f" · {c['artista']}" if c["artista"] else ""))
+        frase = PS.frase_etiquetas(h.get("etiquetas"))
+        self.et_etiquetas.setText(frase)
+        self.et_etiquetas.setVisible(bool(frase))
         self.bt_borrar.setVisible(mio)
         responder = not mio and bool(self.puede_responder(g))
         self.pie_responder.setVisible(responder)
@@ -1021,6 +1147,84 @@ def abrir_historias(ctx, grupos, api, grupo=0, puede_responder=None, padre=None,
     return d.grupos_final, d.borradas > 0
 
 
+# ============================================================ historias destacadas
+class _SoloVer:
+    """Para el visor de las destacadas: ni se anotan vistas ni llevan me gusta (no son historias de 24 h)."""
+
+    def ver(self, _id):
+        return None
+
+
+class FilaDestacadas(QWidget):
+    """Las destacadas de una persona (beneficio de donador) como círculos bajo el encabezado del perfil.
+    Se piden en segundo plano; sin ninguna que enseñar no ocupa nada. Se crean y se editan en la app."""
+
+    LADO = 64
+
+    def __init__(self, ctx, usuario, color=None, api=None, datos=None, cargar=True, padre=None):
+        super().__init__(padre)
+        from ... import historias_destacadas as HD
+        self.HD = HD
+        self.ctx, self.usuario, self.color = ctx, usuario, color
+        self.api = api if api is not None else HD.api_de(ctx)
+        self.datos = None
+        self.botones = []
+        self.caja = QHBoxLayout(self)
+        self.caja.setContentsMargins(6, 4, 6, 4)
+        self.caja.setSpacing(10)
+        self.hide()
+        if datos is not None:
+            self.poner(datos)
+        elif cargar and self.api is not None and usuario:
+            en_segundo_plano(self.api.de, usuario, ok=self.poner, error=lambda _e: None, dueno=self)
+
+    def poner(self, d):
+        self.datos = d
+        while self.caja.count():
+            it = self.caja.takeAt(0)
+            if it.widget() is not None:
+                it.widget().deleteLater()
+        self.botones = []
+        cols = [c for c in (d or {}).get("colecciones", []) if c["historias"]]
+        apagadas = bool(d and d["es_mio"] and not d["activas"])
+        for c in cols:
+            b = QPushButton()
+            b.setObjectName("destacada")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFlat(True)
+            b.setToolTip(f"Ver la destacada «{c['nombre']}»")
+            b.setAccessibleName(f"Destacada {c['nombre']}")
+            b.setFixedWidth(self.LADO + 18)
+            v = QVBoxLayout(b)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(4)
+            portada = (c["portada"] or {}).get("cancion") or {}
+            av = PC.Avatar(self.LADO, c["nombre"], self.color, portada.get("miniatura") or None,
+                           anillo="#8A8F99" if apagadas else "#FFCF5A")
+            av.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            v.addWidget(av, 0, Qt.AlignHCenter)
+            et = QLabel(QFontMetrics(_fuente(11)).elidedText(c["nombre"], Qt.ElideRight, self.LADO + 14))
+            et.setAlignment(Qt.AlignHCenter)
+            et.setStyleSheet(f"color:{C['texto']};font-size:11px;font-weight:700;background:transparent;")
+            et.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            v.addWidget(et)
+            b.setFixedHeight(self.LADO + 26)
+            b.clicked.connect(lambda _=False, clave=c["id"]: self.abrir(clave))
+            self.caja.addWidget(b)
+            self.botones.append(b)
+        self.caja.addStretch(1)
+        if apagadas:
+            self.caja.addWidget(PC.etiqueta("Ocultas para los demás: vuelven si donas de nuevo.",
+                                            f"color:{C['texto3']};font-size:11px;", False))
+        self.setVisible(bool(cols))
+
+    def abrir(self, clave):
+        gs = self.HD.grupos(self.datos)
+        i = next((n for n, g in enumerate(gs) if g["clave"] == clave), 0)
+        if gs:
+            abrir_historias(self.ctx, gs, _SoloVer(), i, padre=self.window())
+
+
 # ============================================================ el creador
 class BarraTramo(QWidget):
     """La onda de la canción (de adorno, siempre la misma para cada canción) con la ventana de 15 s que
@@ -1258,17 +1462,18 @@ class DialogoCrearHistoria(QDialog):
             self.fichas[e] = f
             rejilla.addWidget(f, i // 9, i % 9)
         v.addLayout(rejilla)
-        v.addWidget(PC.etiqueta("Colores", "font-weight:900;font-size:15px;", False))
-        estilos = QHBoxLayout()
+        v.addWidget(PC.etiqueta("Diseño", "font-weight:900;font-size:15px;", False))
+        # 17 diseños: en filas de 9 para que el diálogo no se ensanche
+        estilos = QGridLayout()
         estilos.setSpacing(2)
         self.muestras = {}
-        for e in H.ESTILOS:
+        for i, e in enumerate(H.ESTILOS):
             m = _MuestraEstilo(e)
             m.setChecked(e == self.estilo)
             m.clicked.connect(lambda _=False, x=e: self.poner_estilo(x))
             self.muestras[e] = m
-            estilos.addWidget(m)
-        estilos.addStretch(1)
+            estilos.addWidget(m, i // 9, i % 9)
+        estilos.setColumnStretch(9, 1)
         v.addLayout(estilos)
         self.error = PC.etiqueta("", f"color:{C['error']};font-weight:600;")
         self.error.hide()

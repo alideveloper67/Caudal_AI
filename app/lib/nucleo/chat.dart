@@ -14,7 +14,15 @@ import 'tarjeta_lista.dart';
 class ResumenChat {
   ResumenChat({required this.id, required this.otro, required this.usuario, required this.nombre,
       required this.ultimo, this.ultimoTexto = '', this.ultimaPista, this.ultimaLista, this.ultimoMio = false, this.sinLeer = 0,
-      this.fotoUrl = '', this.marco = Cosmeticos.ninguno, this.efectoNombre = Cosmeticos.ninguno});
+      this.fotoUrl = '', this.marco = Cosmeticos.ninguno, this.efectoNombre = Cosmeticos.ninguno,
+      this.ultimoVisto = false, this.confirmaciones = false});
+
+  /// El último mensaje es mío y la otra persona ya lo vio (supabase/visto_mensajes.sql).
+  final bool ultimoVisto;
+
+  /// Los dos comparten las confirmaciones de lectura: tiene sentido dibujar el check. Falso con una base
+  /// vieja (sin visto_mensajes.sql): entonces la lista se ve como siempre.
+  final bool confirmaciones;
 
   /// Marco del avatar y efecto del nombre de un donador («ninguno» si no tiene).
   final String marco;
@@ -67,7 +75,40 @@ class ResumenChat {
         fotoUrl: '${d['foto_url'] ?? ''}',
         marco: Cosmeticos.marco(d['marco']),
         efectoNombre: Cosmeticos.efectoNombre(d['efecto_nombre']),
+        ultimoVisto: d['ultimo_visto'] == true,
+        confirmaciones: d['confirmaciones'] == true,
       );
+}
+
+/// El «visto» de un chat como lo ve quien pregunta (supabase/visto_mensajes.sql, chat_visto).
+class EstadoVisto {
+  const EstadoVisto({this.activo = false, this.mias = true, this.visto, this.ultimoMio, this.ultimoMioVisto = false});
+
+  /// Los dos tienen encendidas las confirmaciones de lectura y no hay bloqueo.
+  final bool activo;
+
+  /// Mi propio ajuste (apagado: tampoco veo los de los demás).
+  final bool mias;
+
+  /// Hasta cuándo vio la otra persona lo mío (la primera vez que abrió el chat después de mi último
+  /// mensaje visto). Null si no hay nada visto o no se puede saber.
+  final DateTime? visto;
+  final int? ultimoMio;
+  final bool ultimoMioVisto;
+
+  /// ¿Ya vio este mensaje mío?
+  bool vio(Mensaje m) => activo && visto != null && !visto!.isBefore(m.creado);
+
+  static EstadoVisto? desde(Object? r) {
+    if (r is! Map) return null;
+    return EstadoVisto(
+      activo: r['activo'] == true,
+      mias: r['mias'] != false,
+      visto: r['visto'] == null ? null : DateTime.tryParse('${r['visto']}')?.toLocal(),
+      ultimoMio: (r['ultimo_mio'] as num?)?.toInt(),
+      ultimoMioVisto: r['ultimo_mio_visto'] == true,
+    );
+  }
 }
 
 class Mensaje {
@@ -114,10 +155,43 @@ class Chat {
 
   String get yo => sesion.userId;
 
+  /// ¿La base ya tiene el «visto» (supabase/visto_mensajes.sql)? Si no, todo sigue como antes.
+  static bool _conVisto = true;
+
+  /// Vuelve a probar el «visto» (tras actualizar la base sin reiniciar la app, y en las pruebas).
+  static void volverAProbarVisto() => _conVisto = true;
+
   Future<List<ResumenChat>> misChats() async {
-    final r = await sesion.pedir('POST', 'rpc/mis_chats', cuerpo: {});
+    Object? r;
+    if (_conVisto) {
+      try {
+        r = await sesion.pedir('POST', 'rpc/mis_chats_v2', cuerpo: {});
+      } on SinConexion {
+        rethrow;
+      } on ErrorNube {
+        _conVisto = false;
+      }
+    }
+    if (!_conVisto) r = await sesion.pedir('POST', 'rpc/mis_chats', cuerpo: {});
     return [for (final d in (r as List? ?? const [])) if (d is Map) ResumenChat.desde(d, yo)];
   }
+
+  /// El «visto» de un chat (null con una base vieja o sin conexión: entonces no se dibuja nada).
+  Future<EstadoVisto?> visto(String chat) async {
+    if (!_conVisto) return null;
+    try {
+      return EstadoVisto.desde(await sesion.pedir('POST', 'rpc/chat_visto', cuerpo: {'p_chat': chat}));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// «Confirmaciones de lectura» (encendidas por defecto). Lanza [ErrorNube] con una base vieja.
+  Future<bool> ajusteConfirmaciones() async =>
+      await sesion.pedir('POST', 'rpc/mi_ajuste_confirmaciones', cuerpo: {}) != false;
+
+  Future<bool> ajustarConfirmaciones(bool activar) async =>
+      await sesion.pedir('POST', 'rpc/ajustar_confirmaciones', cuerpo: {'p_activar': activar}) != false;
 
   Future<int> sinLeer() async {
     final l = await misChats();

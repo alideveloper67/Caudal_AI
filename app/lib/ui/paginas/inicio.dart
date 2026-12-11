@@ -15,6 +15,7 @@ import '../../nucleo/coleccion.dart';
 import 'musica_libre_pagina.dart';
 import '../../nucleo/gustos.dart';
 import '../../nucleo/mi_foto.dart';
+import '../../nucleo/tema_cancion.dart';
 import '../../reproduccion/reproductor.dart';
 import '../comunes.dart';
 import '../cumpleanos.dart';
@@ -26,8 +27,10 @@ import '../plataforma.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import '../temporadas_ui.dart';
+import '../momento_ui.dart' show TarjetaMomentoInicio;
 import '../premium/tarjetas_del_dia.dart';
 import '../tu_mes_pasado.dart';
+import '../tarjeta_tu_dia.dart';
 import 'ajustes_pagina.dart';
 import 'estudio_pagina.dart';
 import 'juntos_pagina.dart';
@@ -329,6 +332,8 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
               const SliverToBoxAdapter(child: CumpleInicio()),
               // «¡Llegó Navidad! Gana el marco de nieve» (una vez por temporada, hasta que se cierre)
               const SliverToBoxAdapter(child: TemporadaInicio()),
+              // «¡Es el Momento Caudal!» con su cuenta atrás (solo mientras está activo)
+              const SliverToBoxAdapter(child: TarjetaMomentoInicio()),
               // notas de mis amigos y el aviso semanal de mi perfil (no ocupa lugar si no hay nada)
               const SliverToBoxAdapter(child: PerfilSocialInicio()),
               if (!_localListo && verAtajos)
@@ -363,6 +368,8 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
                     ],
                   ] else ...[
                     if (paraTi != null) ...pintarSecciones(context, [paraTi], desde: ++turno),
+                    // «Tu tarde lluviosa»: la hora, el clima y lo que sueles oír a esta hora (sola se oculta)
+                    if (_filtro == 'todo') TarjetaTuDia(refresco: _refresco),
                     ...pintarSecciones(context, rapidas, desde: ++turno),
                     if (kIsWeb && _filtro != 'videos') const SeccionMusicaLibre(),
                     if (_filtro != 'videos' && _descubre != null) ...[
@@ -451,6 +458,17 @@ class _CabeceraState extends State<_Cabecera> {
     }
   }
 
+  @override
+  void initState() {
+    super.initState();
+    TemaCancion.i.addListener(_alCambiarTema);
+  }
+
+  // «Tema que cambia con la canción» (donadores): el degradado toma sus colores, ya legibles
+  void _alCambiarTema() {
+    if (mounted) setState(() {});
+  }
+
   void _mirar() {
     final url = '${_r?.actual?['miniatura'] ?? ''}';
     if (url == _url) return;
@@ -467,6 +485,7 @@ class _CabeceraState extends State<_Cabecera> {
   @override
   void dispose() {
     _r?.removeListener(_mirar);
+    TemaCancion.i.removeListener(_alCambiarTema);
     super.dispose();
   }
 
@@ -491,7 +510,7 @@ class _CabeceraState extends State<_Cabecera> {
         duration: Mov.color,
         decoration: BoxDecoration(
           gradient: LinearGradient(
-              colors: [_color == null ? C.cabecera : Color.lerp(_color, C.fondo, 0.55)!, C.fondoVivo],
+              colors: [TemaCancion.i.colores?.cabecera ?? (_color == null ? C.cabecera : Color.lerp(_color, C.fondo, 0.55)!), C.fondoVivo],
               begin: Alignment.topCenter, end: Alignment.bottomCenter),
         ),
         padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top + Esp.m, bottom: Esp.s),

@@ -19,6 +19,7 @@ import '../tema.dart';
 import 'eq_adaptable_pagina.dart';
 import 'que_cancion_era_pagina.dart';
 import 'resumen_semanal_pagina.dart';
+import 'tu_mes_pagina.dart';
 
 /// Lo que se ve arriba en Inicio y es nuevo: para donadores, la tarjeta «Lo nuevo para ti»
 /// (una vez al día) y, los domingos, «Tu semana en Caudal»; para todos, los accesos al Modo auto,
@@ -155,6 +156,8 @@ class _TarjetasDelDiaState extends State<TarjetasDelDia> {
                     ),
                 ])),
               ),
+              // el día 1: «Tu mes en Caudal» ya está listo (se carga solo; si no toca, no ocupa nada)
+              const AvisoTuMes(),
               AccesosNuevos(premium: premium),
             ]),
           );
@@ -394,6 +397,7 @@ class AccesosNuevos extends StatelessWidget {
         children: [
           acceso(Icons.directions_car_rounded, 'Modo auto', () => ModoAutoPagina.abrir(context)),
           acceso(Icons.self_improvement_rounded, 'Modos de escucha', () => ModosEscuchaPagina.abrir(context)),
+          acceso(Icons.calendar_month_rounded, 'Tu mes en Caudal', () => TuMesPagina.abrir(context), candado: !premium),
           acceso(Icons.manage_search_rounded, '¿Qué canción era?', () => QueCancionEraPagina.abrir(context), candado: !premium),
           acceso(Icons.equalizer_rounded, 'Ecualizador adaptable', () => EqAdaptablePagina.abrir(context), candado: !premium),
         ],

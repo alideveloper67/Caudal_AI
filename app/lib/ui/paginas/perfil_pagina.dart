@@ -17,13 +17,19 @@ import '../../nucleo/premium.dart';
 import '../premium/marcos.dart';
 import '../premium/nombre_color.dart';
 import '../premium/portada_perfil_ui.dart';
+import '../premium/distintivos_donador_ui.dart' show InsigniaDonadorPerfil;
+import '../premium/fondo_perfil_donador.dart';
+import '../premium/cancion_perfil_ui.dart' show CancionDePerfil;
 import '../../nucleo/logros_vigia.dart';
 import '../logros_vitrina.dart';
 import '../../nucleo/cumpleanos.dart';
 import '../../nucleo/perfil_social.dart';
 import 'perfil_mural.dart';
 import 'perfil_social_ui.dart';
+import 'estadisticas_perfil_ui.dart' show SeccionEstadisticasPerfil;
 import 'historias_ui.dart' show HistoriasEnAvatar;
+import 'historias_destacadas_ui.dart' show FilaDestacadas;
+import 'emisora_pagina.dart' show AnilloEnVivo;
 import 'adn_musical_pagina.dart' show BotonAdnMusical;
 import '../../nucleo/cosmeticos.dart';
 import '../../nucleo/temporadas.dart';
@@ -31,6 +37,9 @@ import '../temporadas_ui.dart';
 import 'chat_musical_ui.dart' show EscuchandoAmigos, LoQueLosDosAman;
 import '../compatibilidad_ui.dart';
 import '../../nucleo/compatibilidad.dart' show HuellaMusical;
+import '../../nucleo/seguidores.dart';
+import 'seguidores_ui.dart';
+import '../momento_ui.dart' show RachaMomentoPerfil;
 
 /// El perfil de una persona. Sin [usuario] abre el perfil propio (con el
 /// botón para editarlo); con un usuario, el de esa persona (con amistad,
@@ -63,6 +72,8 @@ class _PerfilPaginaState extends State<PerfilPagina> {
   TemporadaDe? _temporada;
   bool _visitaAnotada = false;
   final _recargarMural = ValueNotifier<int>(0);
+  // seguir sin ser amigos (supabase/seguidores.sql): lo comparten el botón y los contadores
+  SeguimientoControl? _seg;
 
   @override
   void initState() {
@@ -71,6 +82,7 @@ class _PerfilPaginaState extends State<PerfilPagina> {
       _social = socialDe(context);
       final sesion = _social?.sesion;
       _api = sesion == null ? null : PerfilSocialApi.de(sesion);
+      _seg = SeguimientoControl(sesion == null ? null : SeguidoresApi(sesion), _usuario);
       _cargar();
     });
   }
@@ -78,6 +90,7 @@ class _PerfilPaginaState extends State<PerfilPagina> {
   @override
   void dispose() {
     _recargarMural.dispose();
+    _seg?.dispose();
     super.dispose();
   }
 
@@ -231,7 +244,10 @@ class _PerfilPaginaState extends State<PerfilPagina> {
         _error = null;
         _cargando = false;
       });
-      if (p != null) _cargarSocial(p);
+      if (p != null) {
+        _cargarSocial(p);
+        _seg?.cargar();
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -445,6 +461,13 @@ class _PerfilPaginaState extends State<PerfilPagina> {
         alNota: ps == null ? null : _tocarNota,
         alAnimo: propio && ps != null ? _editarAnimo : null,
       ),
+      // historias destacadas (donadores): círculos bajo el encabezado; el servidor decide quién las ve
+      if (!p.privado || p.esMio)
+        FilaDestacadas(key: ValueKey('destacadas_${p.usuario}'), usuario: p.usuario, propio: propio, color: color),
+      // canción de fondo de donadores (va antes de la presentación: si la hay, la presentación no suena sola)
+      if (!p.privado || p.esMio)
+        CancionDePerfil(
+            key: ValueKey('cancion_perfil_${p.usuario}'), usuario: p.usuario, color: color, propio: propio, nombre: p.visible),
       if (ps != null) ...[
         FranjaPresentacion(
           key: ValueKey('presentacion_${p.usuario}_${ps.presentacion?.cancion.videoId ?? ''}'),
@@ -508,6 +531,8 @@ class _PerfilPaginaState extends State<PerfilPagina> {
           _Afinidad(valor: p.afinidad!, nombre: p.visible, color: color),
         // «Lo que los dos aman» y «Escuchar nuestra mezcla» (respeta perfil privado y estadísticas ocultas)
         if (!propio) LoQueLosDosAman(key: ValueKey('en_comun_${p.id}'), otro: p.id, nombre: p.visible, color: color),
+        // «Su música esta semana» (supabase/estadisticas_perfil.sql): el servidor decide quién la ve
+        SeccionEstadisticasPerfil(key: ValueKey('estadisticas_${p.usuario}'), usuario: p.usuario, propio: propio, color: color),
         if (propio && !p.publico)
           _AvisoPropio(
             icono: Icons.lock_outline_rounded,
@@ -611,8 +636,9 @@ class _PerfilPaginaState extends State<PerfilPagina> {
   }
 
   Widget _acciones(Perfil p, bool propio) {
+    final seg = _seg;
     if (propio) {
-      return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+      final editar = Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         FilledButton.icon(
           onPressed: _editar,
           icon: const Icon(Icons.edit_rounded, size: 18),
@@ -623,17 +649,33 @@ class _PerfilPaginaState extends State<PerfilPagina> {
               textStyle: const TextStyle(fontWeight: FontWeight.w800)),
         ),
       ]);
+      if (seg == null) return editar;
+      // mis seguidores y a quién sigo
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        ContadoresSeguimiento(control: seg, nombre: p.visible, propio: true),
+        RachaMomentoPerfil(usuario: p.usuario),
+        const SizedBox(height: 10),
+        editar,
+      ]);
     }
-    return Wrap(
+    final botones = Wrap(
       alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
       runSpacing: 8,
       children: [
         BotonAmistad(relacion: p.relacion, ocupado: _ocupado, alPulsar: _amistad),
+        if (seg != null) BotonSeguirPerfil(control: seg),
         if (p.sePuedeDarLike) BotonLike(di: p.diLike, total: p.likes, alPulsar: _like),
       ],
     );
+    if (seg == null) return botones;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      ContadoresSeguimiento(control: seg, nombre: p.visible),
+      RachaMomentoPerfil(usuario: p.usuario),
+      const SizedBox(height: 10),
+      botones,
+    ]);
   }
 }
 
@@ -675,6 +717,14 @@ class _Cabecera extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: _bajaFoto),
           child: FondoBanner(color: color, bannerUrl: p.bannerUrl, marca: marca, alto: alto),
         ),
+        // el fondo animado de donador (si no tiene, no ocupa nada y se ve la imagen de siempre)
+        Positioned(
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: _bajaFoto,
+          child: FondoPerfilDonador(usuario: p.usuario, color: color, esMio: p.esMio),
+        ),
         // el día de su cumpleaños: confeti y globos
         if (cumple) const Positioned(left: 0, top: 0, right: 0, bottom: _bajaFoto, child: FiestaCumple()),
         // en temporada, una decoración suave (la del marco que lleva, o la de la fecha)
@@ -701,6 +751,9 @@ class _Cabecera extends StatelessWidget {
             propio: p.esMio,
             puedeResponder: p.relacion == Relacion.amigo,
             radio: 65,
+            // anillo rojo «EN VIVO» si tiene una emisora en el aire que puedo oír (emisora_pagina.dart)
+            child: AnilloEnVivo(
+            usuario: p.usuario,
             child: Hero(
             tag: 'avatar_${p.id}',
             child: ListenableBuilder(
@@ -731,6 +784,7 @@ class _Cabecera extends StatelessWidget {
               },
             ),
             ),
+            ),
           ),
         ),
         // la nota: una burbuja sobre la foto (en el mío, sin nota, la invitación a publicar una)
@@ -742,7 +796,15 @@ class _Cabecera extends StatelessWidget {
             child: Center(
               child: Padding(
                 padding: const EdgeInsets.only(left: 86),
-                child: BurbujaNota(nota: social!.nota, invitar: p.esMio, alPulsar: alNota, color: color, ancho: 150),
+                child: BurbujaNota(
+                    nota: social!.nota,
+                    invitar: p.esMio,
+                    alPulsar: alNota,
+                    color: color,
+                    ancho: 150,
+                    // la nota del perfil no trae su autor: la fuente de donador se busca por este usuario
+                    usuario: p.usuario,
+                    alEtiqueta: (u) => abrirPerfil(context, u)),
               ),
             ),
           ),
@@ -778,10 +840,13 @@ class _Cabecera extends StatelessWidget {
                     textAlign: TextAlign.center,
                     maxLines: 2,
                     animar: true,
+                    fuente: true,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text('@${p.usuario}', style: estiloSecundario),
+                // «Donador #12» / «Fundador» (beneficio de donador)
+                InsigniaDonadorPerfil(usuario: p.usuario, titulos: p.titulos, esMio: p.esMio, color: color),
                 // ánimo y racha
                 if (social != null &&
                     (social!.animo != null || alAnimo != null || (social!.racha != null && (social!.racha!.actual > 0 || p.esMio)))) ...[
@@ -791,9 +856,13 @@ class _Cabecera extends StatelessWidget {
                     if (social!.racha != null && (social!.racha!.actual > 0 || p.esMio)) LlamaRacha(racha: social!.racha!),
                   ]),
                 ],
-                if (p.titulos.isNotEmpty || p.fundador || p.esArtista) ...[
+                if (InsigniaDonadorPerfil.sinTitulosDonador(p.titulos).isNotEmpty || p.fundador || p.esArtista) ...[
                   const SizedBox(height: 10),
-                  DistincionesPerfil(titulos: p.titulos, fundador: p.fundador, numero: p.numero, artista: p.esArtista),
+                  DistincionesPerfil(
+                      titulos: InsigniaDonadorPerfil.sinTitulosDonador(p.titulos),
+                      fundador: p.fundador,
+                      numero: p.numero,
+                      artista: p.esArtista),
                 ],
                 if (p.frase.isNotEmpty) ...[
                   const SizedBox(height: 12),

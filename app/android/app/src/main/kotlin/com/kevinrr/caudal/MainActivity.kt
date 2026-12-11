@@ -154,6 +154,8 @@ class MainActivity : AudioServiceActivity() {
             { CocheBluetooth.registrar(it, applicationContext) },
             { Despertador.registrar(it, applicationContext) },
             { LetraPantallaBloqueo.registrar(it, applicationContext) },
+            // la pantalla de bloqueo de Caudal para donadores (PantallaBloqueoCaudal.kt)
+            { PantallaBloqueoCaudal.registrar(it, applicationContext) },
             // el widget grande con la letra en vivo (CaudalWidgetLetra.kt)
             { CaudalWidgetLetra.Puente.registrar(it, applicationContext) },
             // por qué se cerró Caudal la vez anterior (Salidas.kt)

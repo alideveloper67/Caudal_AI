@@ -8,6 +8,8 @@ import '../comunes.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'legal_pagina.dart';
+import 'visto_ui.dart' show InterruptorConfirmacionesLectura;
+import 'estadisticas_perfil_ui.dart' show AjusteEstadisticasPerfil;
 
 /// Ajustes → Privacidad: tus datos, el permiso de datos anónimos, los textos
 /// legales y borrar la cuenta.
@@ -131,6 +133,13 @@ class _PrivacidadPaginaState extends State<PrivacidadPagina> {
           title: const Text('Compartir mis datos de uso anónimos'),
           subtitle: const Text('Estadísticas de grupos grandes (qué música se escucha y cuánto), sin tu nombre ni '
               'nada que te identifique. Opcional.', style: estiloSecundario),
+        ),
+        // quién ve «Tu música esta semana» en tu perfil (no aparece sin cuenta ni conexión)
+        const AjusteEstadisticasPerfil(),
+        // «Confirmaciones de lectura»: el «Visto» de los mensajes (no aparece sin cuenta ni conexión)
+        const Padding(
+          padding: EdgeInsets.fromLTRB(Esp.s, Esp.xs, Esp.s, 0),
+          child: InterruptorConfirmacionesLectura(),
         ),
         const Divider(),
         ListTile(

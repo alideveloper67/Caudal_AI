@@ -9,6 +9,7 @@ import 'perfil_comun.dart' show socialDe;
 import '../servicios.dart';
 import '../escenarios/catalogo.dart';
 import '../tema.dart';
+import '../tema_cancion_ui.dart';
 
 /// Ajustes → Aspecto: el color de la app y su fondo (se ven al momento).
 /// Además de los de la lista, se puede elegir un color y un fondo propios
@@ -168,7 +169,10 @@ class _AspectoPaginaState extends State<AspectoPagina> {
             ),
           ],
         ),
-        const SizedBox(height: Esp.xl),
+        const SizedBox(height: Esp.m),
+        // donadores: el color de la app sigue a la carátula que suena
+        const AjusteTemaCancion(),
+        const SizedBox(height: Esp.l),
         const Text('Con personajes', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
         const SizedBox(height: 4),
         const Text('Sus colores y el personaje: lo arrastras a donde quieras y baila con la música. Si tienes mascotas, también camina por la barra.',

@@ -398,6 +398,14 @@ class PaginaMensajes(QWidget):
         self.lay.addStretch(1)
         self.scroll.setWidget(self.interior)
         vp.addWidget(self.scroll, 1)
+        # «✓ Enviado» / «✓✓ Visto 14:32» bajo mi último mensaje (supabase/visto_mensajes.sql)
+        self.et_visto = QLabel("")
+        self.et_visto.setAlignment(Qt.AlignRight)
+        self.et_visto.setContentsMargins(0, 0, 10, 0)
+        self.et_visto.hide()
+        self._visto = None
+        self._saltar_visto = 0
+        vp.addWidget(self.et_visto)
         self.aviso_no_amigo = QLabel("Ya no son amigos, así que no pueden escribirse. "
                                      "Si quieres volver a hablar, envíale una solicitud desde su perfil.")
         self.aviso_no_amigo.setWordWrap(True)
@@ -623,7 +631,8 @@ class PaginaMensajes(QWidget):
         for c in chats:
             self.lay_lista.addWidget(self._fila(c))
         self.lay_lista.addStretch(1)
-        QTimer.singleShot(0, lambda: self.scroll_lista.verticalScrollBar().setValue(barra))
+        # con la página como dueña: si la ventana se cierra antes, el aviso se cancela solo
+        QTimer.singleShot(0, self.scroll_lista, lambda: self.scroll_lista.verticalScrollBar().setValue(barra))
 
     def _fila(self, c):
         b = QPushButton()
@@ -649,7 +658,14 @@ class PaginaMensajes(QWidget):
         if oye:
             col.addWidget(CM.LineaEscuchando(oye))       # lo que suena ahora, en vez del último mensaje
         else:
-            prev = QLabel(CH.vista_previa(c, self.chat.yo))
+            marca = CH.marca_lista(c, self.chat.yo)
+            if marca:     # mi último mensaje: «✓» enviado o «✓✓» visto (en el color de acento)
+                color_marca = C["acento"] if marca.startswith("✓✓") else C["texto3"]
+                prev = QLabel(f"<span style='color:{color_marca};font-weight:800'>{marca}</span>"
+                              f"{_html(CH.vista_previa(c, self.chat.yo))}")
+                prev.setTextFormat(Qt.RichText)
+            else:
+                prev = QLabel(CH.vista_previa(c, self.chat.yo))
             prev.setFont(_fuente_emoji(9))
             prev.setStyleSheet(f"color:{C['texto'] if sin else C['texto2']};background:transparent;")
             prev.setMinimumWidth(10)
@@ -689,6 +705,9 @@ class PaginaMensajes(QWidget):
         self.actual = c
         self.mensajes = []
         self.pendientes = {}
+        self._visto = None
+        self._saltar_visto = 0
+        self.et_visto.hide()
         self._pintar_cabecera_chat()
         if not getattr(self, "_colores_atados", False):
             self._colores_atados = True
@@ -757,6 +776,53 @@ class PaginaMensajes(QWidget):
         if nuevos or todo:
             en_segundo_plano(self.chat.marcar_leido, cid, dueno=self, urgente=True)
             self._al_final()
+        if todo:
+            self._mirar_visto(ya=True)
+        self._pintar_visto()
+
+    # ------------------------------------------------------------ «visto»
+    def _ultimo_mio(self):
+        yo = str(self.chat.yo)
+        return next((m for m in reversed(self.mensajes) if str(m.get("autor")) == yo), None)
+
+    def _mirar_visto(self, ya=False):
+        """Aprovecha el sondeo de 3 s: mientras mi último mensaje espera a ser visto se pregunta en cada vuelta;
+        si ya se vio (o las confirmaciones están apagadas), cada ~30 s."""
+        if not self.actual or self.chat is None or self._ultimo_mio() is None:
+            return
+        if not ya:
+            v = self._visto
+            esperando = bool(v and v.get("activo")) and not CH.lo_vio(v, self._ultimo_mio())
+            if not esperando and self._saltar_visto > 0:
+                self._saltar_visto -= 1
+                return
+        self._saltar_visto = 10
+        cid = self.actual["id"]
+        en_segundo_plano(self.chat.visto, cid, ok=lambda v, cid=cid: self._llega_visto(cid, v),
+                         error=lambda _e: None, dueno=self)
+
+    def _llega_visto(self, cid, v):
+        if v is None or not self.actual or self.actual["id"] != cid:
+            return
+        self._visto = v
+        self._pintar_visto()
+
+    def _pintar_visto(self):
+        ultimo = self.mensajes[-1] if self.mensajes else None
+        texto = "" if self.pendientes else CH.linea_visto(self._visto, ultimo, self.chat.yo)
+        if not texto:
+            self.et_visto.hide()
+            return
+        visto = texto.startswith("✓✓")
+        self.et_visto.setText(texto)
+        self.et_visto.setStyleSheet(f"color:{C['acento'] if visto else C['texto3']};background:transparent;"
+                                    f"font-size:11px;font-weight:{700 if visto else 500};")
+        v = self._visto or {}
+        self.et_visto.setToolTip("" if v.get("activo") else
+                                 "Apagaste las confirmaciones de lectura: tampoco ves si leen los tuyos."
+                                 if not v.get("mias", True) else
+                                 "Aquí no se muestra «Visto»: las confirmaciones de lectura no están activas.")
+        self.et_visto.show()
 
     def _al_final(self):
         barra = self.scroll.verticalScrollBar()
@@ -770,6 +836,7 @@ class PaginaMensajes(QWidget):
         cid = self.actual["id"]
         en_segundo_plano(self.chat.mensajes, cid, desde, ok=lambda l: self._llegan(cid, l),
                          error=lambda _e: None, dueno=self, urgente=True)
+        self._mirar_visto()
 
     def _burbuja(self, m, pendiente=False):
         """Pinta un mensaje. Devuelve (burbuja, etiqueta de la hora)."""
@@ -942,6 +1009,7 @@ class PaginaMensajes(QWidget):
         caja, hora = self._burbuja({"texto": texto, "pista": pista, "lista": lista}, pendiente=True)
         self.pendientes[clave] = (caja, hora, texto, pista, lista)
         self._al_final()
+        self._pintar_visto()
         self._mandar(cid, clave)
 
     def _mandar(self, cid, clave):
@@ -961,6 +1029,8 @@ class PaginaMensajes(QWidget):
             if self.actual and self.actual["id"] == cid and m["id"] not in {x["id"] for x in self.mensajes}:
                 self.mensajes.append(m)
                 self.mensajes.sort(key=lambda x: x["id"])
+            if self.actual and self.actual["id"] == cid:
+                self._pintar_visto()
             self._cargar_lista()
 
         def fallo(e):

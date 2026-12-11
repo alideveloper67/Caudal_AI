@@ -49,10 +49,10 @@ class _Descargas extends ChangeNotifier implements GestorDescargas {
 }
 
 Map<String, dynamic> _grupo({String id = 'g1', String nombre = 'Reggaetón Lima', String tipo = 'abierto',
-        String? rol = 'miembro', String? codigo, int sinLeer = 0, Map? ultimo}) =>
+        String? rol = 'miembro', String? codigo, int sinLeer = 0, Map? ultimo, bool cerrado = false}) =>
     {
       'id': id, 'nombre': nombre, 'descripcion': 'Para hablar de perreo', 'tipo': tipo, 'miembros': 3, 'rol': rol,
-      'codigo': codigo, 'cerrado': false, 'ultimo': '2026-11-21T15:00:00Z', 'sin_leer': sinLeer,
+      'codigo': codigo, 'cerrado': cerrado, 'ultimo': '2026-11-21T15:00:00Z', 'sin_leer': sinLeer,
       'ultimo_mensaje': ultimo,
     };
 
@@ -72,6 +72,7 @@ class _Sesion extends Sesion {
   Object? fallarCon;
   Map<String, dynamic> verGrupo = _grupo(rol: 'dueno');
   Map<String, dynamic> miFila = {'nombre': 'Yo', 'perfil_publico': true};
+  Map<String, dynamic>? moderacion;
 
   @override
   Future<dynamic> pedir(String metodo, String ruta, {Object? cuerpo, Map<String, String> cabeceras = const {}}) async {
@@ -106,6 +107,11 @@ class _Sesion extends Sesion {
         return m;
       case 'grupo_ver':
         return verGrupo;
+      case 'mi_moderacion':
+        return moderacion;
+      case 'grupo_cerrar':
+        verGrupo = {...verGrupo, 'cerrado': c['p_cerrar']};
+        return null;
       case 'grupo_miembros_lista':
         return [
           {'id': 'id-yo', 'usuario': 'yo', 'nombre': 'Yo', 'rol': 'dueno'},
@@ -381,6 +387,55 @@ void main() {
       expect(find.text('ABCD2345'), findsOneWidget);
       expect(find.text('Ana'), findsOneWidget);
       expect(find.text('Borrar el grupo'), findsOneWidget);
+      // el dueño del grupo no cierra: eso es de la moderación de Caudal (la base no se lo deja)
+      expect(find.text('Cerrar grupo'), findsNothing);
+    });
+
+    testWidgets('moderación de Caudal (módulo grupos): cerrar con confirmación y reabrir', (t) async {
+      final s = await _servicios();
+      _nube.moderacion = {'dueno': false, 'modulos': ['grupos']};
+      _nube.verGrupo = _grupo(rol: 'miembro');
+      await _montar(t, GrupoInfoPagina(grupo: Grupo.desde(_grupo(rol: 'miembro'))), s: s);
+      await t.pump(const Duration(milliseconds: 300));
+      final cerrar = find.text('Cerrar grupo');
+      await t.scrollUntilVisible(cerrar, 200, scrollable: find.byType(Scrollable).first);
+      await t.tap(cerrar);
+      await t.pumpAndSettle();
+      expect(find.text('¿Cerrar «Reggaetón Lima»?'), findsOneWidget);
+      expect(find.textContaining('Nadie podrá escribir'), findsOneWidget);
+      await t.tap(find.widgetWithText(FilledButton, 'Cerrar grupo'));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(_nube.llamadas.any((l) => l.$1 == 'grupo_cerrar' && l.$2['p_grupo'] == 'g1' && l.$2['p_cerrar'] == true), isTrue);
+      expect(find.text('Reabrir grupo'), findsOneWidget);
+      await t.pump(const Duration(seconds: 4));
+
+      await t.tap(find.text('Reabrir grupo'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Reabrir grupo'));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(_nube.llamadas.any((l) => l.$1 == 'grupo_cerrar' && l.$2['p_cerrar'] == false), isTrue);
+      expect(find.text('Cerrar grupo'), findsOneWidget);
+      await t.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('sin el módulo grupos no se ofrece cerrar', (t) async {
+      final s = await _servicios();
+      _nube.moderacion = {'dueno': false, 'modulos': ['retos']};
+      _nube.verGrupo = _grupo(rol: 'moderador');
+      await _montar(t, GrupoInfoPagina(grupo: Grupo.desde(_grupo(rol: 'moderador'))), s: s);
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.text('Cerrar grupo'), findsNothing);
+      expect(find.text('Reabrir grupo'), findsNothing);
+    });
+
+    testWidgets('servicio: cerrar manda p_cerrar como pide la base', (t) async {
+      await _servicios();
+      await Grupos(_nube).cerrar('g7');
+      await Grupos(_nube).cerrar('g7', cerrado: false);
+      expect(_nube.llamadas.where((l) => l.$1 == 'grupo_cerrar').map((l) => l.$2).toList(), [
+        {'p_grupo': 'g7', 'p_cerrar': true},
+        {'p_grupo': 'g7', 'p_cerrar': false},
+      ]);
     });
   });
 }

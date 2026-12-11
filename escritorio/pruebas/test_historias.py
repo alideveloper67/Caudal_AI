@@ -551,6 +551,21 @@ def test_lienzo_aguanta_tamanos(app):
     sin_letra.grab()
 
 
+def test_disenos_nuevos_en_el_visor(app):
+    """Los 17 diseños (los 10 nuevos con su adorno sencillo) se pintan sin errores; uno desconocido es la carátula."""
+    from descargador.ui.paginas.historias_ui import LienzoHistoria
+    assert len(H.ESTILOS) == 17 and H.ESTILOS_DISENO == H.ESTILOS[7:]
+    assert set(H.NOMBRES_ESTILO) == set(H.ESTILOS) and set(H.COLORES_ESTILO) == set(H.ESTILOS) - {"portada"}
+    assert H.estilo_valido("VINILO") == "vinilo" and H.estilo_valido("galaxia") == "portada"
+    assert H.historia_limpia(_h(1, estilo="de-una-app-futura"))["estilo"] == "portada"
+    for e in H.ESTILOS:
+        for w, alto in ((160, 284), (390, 760)):
+            lz = LienzoHistoria(H.historia_limpia(_h(1, estilo=e, texto="Hola", emoji="🎧")), con_paleta=False)
+            lz.resize(w, alto)
+            lz.poner_ms(6000)
+            assert not lz.grab().isNull(), e
+
+
 def test_respuesta_en_el_chat_del_escritorio():
     """La tarjeta que llega por el chat se reconoce (el chat de escritorio pone «Respondió a tu historia»)."""
     import inspect

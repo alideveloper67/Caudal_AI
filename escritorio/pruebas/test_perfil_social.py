@@ -726,9 +726,11 @@ def test_ajustes_de_privacidad_en_editar_perfil(app):
     dejar_correr(app, 0.2)
     assert not w2.chk_visitas.isVisible() and not w2.chk_mural.isVisible() and w2.chk_suenan.isVisible()
     textos_cajas = [c.text() for c in w.findChildren(QCheckBox)]
-    # (+ «Mostrar lo que escucho», de chat_musical.py: solo se ve si la nube lo tiene)
-    assert textos_cajas == ["Que no se vea que visité perfiles", "Mural abierto", "Presentaciones que suenan solas",
-                            "Mostrar lo que escucho"]
+    # (+ «Mostrar lo que escucho», de chat_musical.py, y «Confirmaciones de lectura», del «Visto»:
+    # solo se ven si la nube los tiene)
+    assert textos_cajas[:4] == ["Que no se vea que visité perfiles", "Mural abierto", "Presentaciones que suenan solas",
+                                "Mostrar lo que escucho"]
+    assert textos_cajas[4:] == ["Confirmaciones de lectura"]
 
 
 # ====================================================================== tarjeta para historias
@@ -792,3 +794,27 @@ def test_me_gusta_modelo_y_respuesta():
     ses = SesionFalsa({"responder_nota": {"chat": "c9"}})
     assert PS.PerfilSocialApi(ses).responder_nota(7, " hola ") == "c9"
     assert ses.params("responder_nota") == [{"p_nota": 7, "p_texto": "hola"}]
+
+
+def test_disenos_de_la_nota():
+    """El diseño de la nota: se lee tolerante y solo se manda si no es la clásica."""
+    assert PS.ESTILOS_NOTA[0] == "clasica" and len(PS.ESTILOS_NOTA) == 10
+    assert set(PS.NOMBRES_ESTILO_NOTA) == set(PS.ESTILOS_NOTA)
+    assert PS.nota_limpia(dict(NOTA_BEA, estilo="NEON"))["estilo"] == "neon"
+    assert PS.nota_limpia(dict(NOTA_BEA, estilo="arcoiris"))["estilo"] == "clasica"
+    assert PS.nota_limpia({k: v for k, v in NOTA_BEA.items() if k != "estilo"})["estilo"] == "clasica"
+    ses = SesionFalsa({"publicar_nota": lambda p: dict(NOTA_BEA, es_mia=True, estilo=p.get("p_estilo", "clasica"))})
+    api = PS.PerfilSocialApi(ses)
+    assert api.publicar_nota(CANCION, "hola")["estilo"] == "clasica"
+    assert "p_estilo" not in ses.params("publicar_nota")[-1]
+    assert api.publicar_nota(CANCION, "hola", "fuego")["estilo"] == "fuego"
+    assert ses.params("publicar_nota")[-1]["p_estilo"] == "fuego"
+
+
+def test_burbuja_pinta_cada_diseno(app):
+    from descargador.ui.paginas.perfil_social_ui import BurbujaNota
+    for e in PS.ESTILOS_NOTA + ["desconocido"]:
+        nota = PS.nota_limpia(dict(NOTA_BEA, estilo=e))
+        for ancho in (120, 200):
+            b = BurbujaNota(nota, ancho=ancho, animar=False)
+            assert not b.grab().isNull(), e

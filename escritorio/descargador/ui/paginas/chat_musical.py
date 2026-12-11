@@ -699,6 +699,50 @@ class InterruptorMostrarEscuchando(QWidget):
         en_segundo_plano(self.chat.ajustar_escuchando, bool(si), ok=ok, error=fallo, dueno=self, urgente=True)
 
 
+class InterruptorConfirmaciones(QWidget):
+    """«Confirmaciones de lectura» (el «Visto» de los chats; supabase/visto_mensajes.sql). Se guarda en la nube
+    al momento y solo aparece si la nube lo tiene."""
+
+    def __init__(self, ctx, padre=None):
+        super().__init__(padre)
+        from PySide6.QtWidgets import QCheckBox
+        self.ctx = ctx
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(4)
+        self.chk = QCheckBox("Confirmaciones de lectura")
+        self.chk.setChecked(True)
+        v.addWidget(self.chk)
+        v.addWidget(PC.etiqueta("Tus amigos ven «Visto» cuando lees sus mensajes. Si lo apagas, nadie sabrá cuándo "
+                                "los leíste y tú tampoco verás si leyeron los tuyos. En los grupos siempre se cuenta "
+                                "quién vio cada mensaje.", f"color:{C['texto3']};font-size:11.5px;"))
+        self.setVisible(False)                # hasta saber si la nube lo tiene
+        self.chat = _chat_de(ctx)
+        if self.chat is not None:
+            en_segundo_plano(self.chat.ajuste_confirmaciones, ok=self._poner, error=lambda _e: None, dueno=self,
+                             urgente=True)
+        self.chk.toggled.connect(self._guardar)
+
+    def _poner(self, si):
+        self.chk.blockSignals(True)
+        self.chk.setChecked(bool(si))
+        self.chk.blockSignals(False)
+        self.setVisible(True)
+
+    def _guardar(self, si):
+        self.chk.setEnabled(False)
+
+        def ok(r):
+            self.chk.setEnabled(True)
+            self._poner(r)
+
+        def fallo(_e):
+            self.chk.setEnabled(True)
+            self._poner(not si)
+            PC.aviso(self.ctx, "No se pudo guardar ese ajuste. Revisa tu conexión a internet.")
+        en_segundo_plano(self.chat.ajustar_confirmaciones, bool(si), ok=ok, error=fallo, dueno=self, urgente=True)
+
+
 class PublicaEscuchando(QObject):
     """Mira el reproductor y sube lo que suena cuando toca (lógica en `chat.PublicadorEscuchando`)."""
 

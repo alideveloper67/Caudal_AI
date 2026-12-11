@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'coleccion.dart' show Json;
 import 'dedicatorias.dart' show ControlFragmento;
+import 'disenos.dart';
 import 'nube.dart';
-import 'perfil_social.dart' show PersonaBreve;
+import 'perfil_social.dart' show Etiquetas, PersonaBreve;
 import 'social.dart' show CancionFav;
 
 /// Historias musicales de 24 horas (supabase/historias.sql): como las historias de Instagram, pero
@@ -37,8 +38,9 @@ class PaletaHistorias {
   /// quedan por si algo de fuera los usa.
   static const reacciones = ['💖', '🔥', '😍', '😂', '😮', '😢', '🙌', '🎶'];
 
-  /// «portada» usa los colores de la carátula; los demás son los de las dedicatorias.
-  static const estilos = ['portada', 'aurora', 'atardecer', 'sakura', 'oceano', 'bosque', 'medianoche'];
+  /// «portada» usa los colores de la carátula; los 6 degradados son los de las dedicatorias y los 10
+  /// nuevos (vinilo, neón…) tienen dibujo propio. La lista vive en [DisenosHistoria].
+  static final List<String> estilos = DisenosHistoria.claves;
 
   /// Lo que dura el fragmento de cada historia.
   static const largo = Duration(seconds: 15);
@@ -51,10 +53,8 @@ class PaletaHistorias {
   /// Historias activas a la vez (el servidor manda igual).
   static const topeActivas = 10;
 
-  static String estiloValido(Object? v) {
-    final t = '${v ?? ''}'.trim().toLowerCase();
-    return estilos.contains(t) ? t : estilos.first;
-  }
+  /// Uno desconocido (de una app más nueva) cae a la carátula.
+  static String estiloValido(Object? v) => DisenosHistoria.valido(v);
 
   static String? emojiValido(Object? v) {
     final t = '${v ?? ''}'.trim();
@@ -143,10 +143,23 @@ class Historia {
     this.esMia = false,
     this.vista = false,
     this.vistas,
+    this.etiquetas = const [],
+    this.original = 0,
+    this.destacada = false,
   });
 
   final int id;
+
+  /// Solo en las destacadas (supabase/historias_destacadas.sql): [id] es el de la historia destacada y
+  /// [original] el de la historia de 24 h de la que salió (que puede ya no existir).
+  final int original;
+
+  /// Una historia guardada en una destacada: no caduca y no lleva vistas, me gusta ni respuestas.
+  final bool destacada;
   final CancionFav cancion;
+
+  /// Amigos etiquetados (solo los que quien mira puede ver).
+  final List<PersonaBreve> etiquetas;
 
   /// Segundo de la canción donde empieza el fragmento.
   final int inicio;
@@ -204,6 +217,9 @@ class Historia {
       esMia: _b(m['es_mia']),
       vista: _b(m['vista']) || _b(m['es_mia']),
       vistas: m.containsKey('vistas') ? _i(m['vistas']) : null,
+      etiquetas: PersonaBreve.lista(m['etiquetas']),
+      original: _i(m['historia']),
+      destacada: _b(m['destacada']),
     );
   }
 
@@ -211,17 +227,23 @@ class Historia {
       ? this
       : Historia(
           id: id, cancion: cancion, inicio: inicio, largo: largo, texto: texto, emoji: emoji, estilo: estilo,
-          letra: letra, creado: creado, vence: vence, esMia: esMia, vista: true, vistas: vistas);
+          letra: letra, creado: creado, vence: vence, esMia: esMia, vista: true, vistas: vistas,
+          etiquetas: etiquetas, original: original, destacada: destacada);
 }
 
 /// Las historias vigentes de una persona (en el orden en que las publicó).
 class GrupoHistorias {
-  const GrupoHistorias({required this.persona, this.userId = '', this.esMio = false, this.historias = const []});
+  const GrupoHistorias(
+      {required this.persona, this.userId = '', this.esMio = false, this.historias = const [], this.titulo = '', this.clave = 0});
 
   final PersonaBreve persona;
   final String userId;
   final bool esMio;
   final List<Historia> historias;
+
+  /// En las destacadas: el nombre de la colección (sale en el visor en lugar de «Tu historia») y su id.
+  final String titulo;
+  final int clave;
 
   String get usuario => persona.usuario;
   bool get vacio => historias.isEmpty;
@@ -252,11 +274,12 @@ class GrupoHistorias {
   }
 
   GrupoHistorias conVista(int id) => GrupoHistorias(
-      persona: persona, userId: userId, esMio: esMio,
+      persona: persona, userId: userId, esMio: esMio, titulo: titulo, clave: clave,
       historias: [for (final h in historias) h.id == id ? h.conVista() : h]);
 
   GrupoHistorias sin(int id) => GrupoHistorias(
-      persona: persona, userId: userId, esMio: esMio, historias: [for (final h in historias) if (h.id != id) h]);
+      persona: persona, userId: userId, esMio: esMio, titulo: titulo, clave: clave,
+      historias: [for (final h in historias) if (h.id != id) h]);
 }
 
 /// Quién vio una historia mía (`vistas_historia`).
@@ -482,15 +505,20 @@ class HistoriasApi {
     String? emoji,
     String estilo = 'portada',
     List<(int, String)> letra = const [],
-  }) async =>
-      Historia.desde(await _rpc('publicar_historia', {
+    List<String> etiquetas = const [],
+  }) async {
+    // Solo se manda p_etiquetas si hay alguna: así sigue funcionando contra un servidor viejo.
+    final et = Etiquetas.limpiar(etiquetas, Etiquetas.maxHistoria);
+    return Historia.desde(await _rpc('publicar_historia', {
         'p_cancion': cancion.toJson(),
         'p_inicio': inicio.clamp(0, PaletaHistorias.maxInicio),
         'p_texto': PaletaHistorias.limpiarTexto(texto),
         'p_emoji': PaletaHistorias.emojiValido(emoji),
         'p_estilo': PaletaHistorias.estiloValido(estilo),
         'p_letra': [for (final l in letra.take(PaletaHistorias.maxLineas)) [l.$1, l.$2]],
+        if (et.isNotEmpty) 'p_etiquetas': et,
       }));
+  }
 
   Future<bool> borrar(int id) async => await _rpc('borrar_historia', {'p_id': id}) == true;
 

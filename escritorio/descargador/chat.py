@@ -47,6 +47,55 @@ def vista_previa(c, yo):
     return quien + c["ultimo_texto"]
 
 
+# ------------------------------------------------------------ «visto» (supabase/visto_mensajes.sql)
+_DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def texto_visto(f, ahora=None):
+    """«Visto 14:32», «Visto ayer a las 14:32», «Visto el lunes a las 9:05» o «Visto el 3/12 a las 9:05»."""
+    ahora = ahora or datetime.now().astimezone()
+    hh = f.strftime("%H:%M")
+    dias = (ahora.date() - f.date()).days
+    if dias <= 0:
+        return f"Visto {hh}"
+    if dias == 1:
+        return f"Visto ayer a las {hh}"
+    if dias < 7:
+        return f"Visto el {_DIAS[f.weekday()]} a las {hh}"
+    return f"Visto el {f.day}/{f.month} a las {hh}"
+
+
+def visto_de(r):
+    """La respuesta de chat_visto con la fecha ya convertida (None si no hay nada que mostrar)."""
+    if not isinstance(r, dict):
+        return None
+    v = dict(r)
+    v["visto"] = _fecha(r["visto"]) if r.get("visto") else None
+    return v
+
+
+def lo_vio(v, m):
+    """¿La otra persona ya vio este mensaje mío?"""
+    return bool(v and v.get("activo") and v.get("visto") and m.get("fecha") and v["visto"] >= m["fecha"])
+
+
+def linea_visto(v, ultimo, yo, ahora=None):
+    """Lo que va bajo mi último mensaje si es lo más nuevo del chat: «✓✓ Visto 14:32» / «✓ Enviado»
+    (o "" si no toca: base vieja, chat vacío o el último mensaje es del otro)."""
+    if v is None or not ultimo or str(ultimo.get("autor")) != str(yo):
+        return ""
+    if lo_vio(v, ultimo):
+        return "✓✓ " + texto_visto(v["visto"], ahora)
+    return "✓ Enviado"
+
+
+def marca_lista(c, yo):
+    """El check delante del último mensaje en la lista de chats: «✓✓ », «✓ » o ""."""
+    if not c.get("confirmaciones") or str(c.get("ultimo_autor")) != str(yo):
+        return ""
+    return "✓✓ " if c.get("ultimo_visto") else "✓ "
+
+
 def para_nube(p):
     fuera = {"archivo", "descarga_id", "tamano", "calidad", "fecha", "url"}
     return {k: v for k, v in (p or {}).items() if k not in fuera and not str(k).startswith("_")}
@@ -63,8 +112,20 @@ class Chat:
     def yo(self):
         return self.sesion.user_id
 
+    # ¿la base ya tiene el «visto» (supabase/visto_mensajes.sql)? Si no, todo sigue como antes.
+    _con_visto = True
+
     def mis_chats(self):
-        filas = self.sesion.pedir("POST", "rpc/mis_chats", json={}) or []
+        filas = None
+        if Chat._con_visto:
+            try:
+                filas = self.sesion.pedir("POST", "rpc/mis_chats_v2", json={}) or []
+            except SinConexion:
+                raise
+            except ErrorNube:
+                Chat._con_visto = False
+        if filas is None:
+            filas = self.sesion.pedir("POST", "rpc/mis_chats", json={}) or []
         for f in filas:
             f["fecha"] = _fecha(f.get("ultimo"))
             f["visible"] = f.get("nombre") or f.get("usuario") or "?"
@@ -151,6 +212,22 @@ class Chat:
 
     def mezcla(self, chat):
         return self.sesion.pedir("POST", "rpc/mezcla", json={"p_chat": chat}) or {}
+
+    # ------------------------------------------------------------ «visto» (supabase/visto_mensajes.sql)
+    def visto(self, chat):
+        """{activo, mias, visto, ultimo_mio, ultimo_mio_visto} o None (base vieja o sin conexión)."""
+        if not Chat._con_visto:
+            return None
+        try:
+            return visto_de(self.sesion.pedir("POST", "rpc/chat_visto", json={"p_chat": chat}))
+        except Exception:  # noqa: BLE001 - sin «visto» el chat sigue como siempre
+            return None
+
+    def ajuste_confirmaciones(self):
+        return self.sesion.pedir("POST", "rpc/mi_ajuste_confirmaciones", json={}) is not False
+
+    def ajustar_confirmaciones(self, activar):
+        return self.sesion.pedir("POST", "rpc/ajustar_confirmaciones", json={"p_activar": bool(activar)}) is not False
 
     # ------------------------------------------------------------ chat musical (supabase/chat_musical.sql)
     def lo_que_los_dos_aman(self, otro, limite=5):

@@ -22,6 +22,7 @@ class AvisoCaudal {
     this.plataformas = const ['todas'],
     this.enlace,
     this.etiquetaEnlace,
+    this.cadaVez = false,
   });
 
   final int id;
@@ -30,6 +31,9 @@ class AvisoCaudal {
   final List<String> plataformas;
   final String? enlace;
   final String? etiquetaEnlace;
+
+  /// Sale cada vez que se abre la app (solo los avisos personales lo usan): nunca se marca como visto.
+  final bool cadaVez;
 
   /// null si la fila no sirve (sin id, título o texto).
   static AvisoCaudal? desde(dynamic f) {
@@ -49,6 +53,7 @@ class AvisoCaudal {
       // solo https: un aviso nunca abre otra cosa
       enlace: enlace.startsWith('https://') ? enlace : null,
       etiquetaEnlace: etiqueta.isEmpty ? null : etiqueta,
+      cadaVez: f['cada_vez'] == true,
     );
   }
 
@@ -96,6 +101,28 @@ class Avisos {
       return const [];
     } finally {
       if (cliente == null) c.close();
+    }
+  }
+
+  /// Los avisos dirigidos a ESTA cuenta (columna `para`, supabase/avisos_personales.sql). La base solo
+  /// le deja leer los suyos. Los de `cada_vez` salen en cada arranque; los demás, una vez por dispositivo.
+  /// [pedir] es `sesion.pedir` (se pasa así para probarlo). Nunca lanza.
+  static Future<List<AvisoCaudal>> personales(String userId,
+      Future<dynamic> Function(String metodo, String ruta) pedir, {String? plat}) async {
+    try {
+      if (userId.isEmpty) return const [];
+      final datos = await pedir('GET',
+              'avisos?select=id,titulo,texto,plataformas,enlace,etiqueta_enlace,cada_vez&para=eq.$userId&order=id.asc')
+          .timeout(const Duration(seconds: 10));
+      if (datos is! List) return const [];
+      final vistos = await _vistos();
+      final miPlat = plat ?? plataforma;
+      return [
+        for (final f in datos)
+          if (AvisoCaudal.desde(f) case final a? when a.es(miPlat) && (a.cadaVez || !vistos.contains(a.id))) a,
+      ];
+    } catch (_) {
+      return const [];
     }
   }
 

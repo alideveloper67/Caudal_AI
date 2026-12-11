@@ -6,6 +6,7 @@ import '../../nucleo/social.dart' show Social;
 import '../paginas/perfil_comun.dart' show socialDe;
 import '../servicios.dart';
 import '../tema.dart';
+import 'distintivos_donador_ui.dart';
 import 'marcos.dart';
 
 /// Un «#RRGGBB» ya validado a [Color] (null si no hay).
@@ -25,6 +26,8 @@ class NombreConColor extends StatefulWidget {
     this.textAlign,
     this.animar = false,
     this.esMio,
+    this.insignia = false,
+    this.fuente = false,
   });
 
   final String texto;
@@ -37,6 +40,12 @@ class NombreConColor extends StatefulWidget {
 
   /// Si se sabe ya que es el nombre de la cuenta (si no, se compara el usuario).
   final bool? esMio;
+
+  /// Con la insignia pequeña de donador al lado (chats, «Juntos»). Solo donde el ancho es limitado.
+  final bool insignia;
+
+  /// Con la fuente que eligió su dueño (beneficio de donador; en el perfil).
+  final bool fuente;
 
   @override
   State<NombreConColor> createState() => _NombreConColorState();
@@ -75,16 +84,27 @@ class _NombreConColorState extends State<NombreConColor> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([ColoresNombre.i, Premium.i]),
+        listenable: Listenable.merge([ColoresNombre.i, Premium.i, if (widget.fuente) cambiosDistintivos]),
         builder: (context, _) {
           final hex = _mio ? Premium.i.colorNombreEfectivo : ColoresNombre.i.de(widget.usuario);
-          return NombreEfecto(widget.texto,
+          var estilo = widget.estilo;
+          if (widget.fuente) {
+            final d = distintivoDe(context, usuario: widget.usuario, mio: _mio);
+            if (d != null) estilo = estiloConFuente(d.fuente, estilo ?? DefaultTextStyle.of(context).style);
+          }
+          final nombre = NombreEfecto(widget.texto,
               efecto: _mio ? Premium.i.efectoNombreEfectivo : widget.efecto,
-              estilo: widget.estilo,
+              estilo: estilo,
               maxLines: widget.maxLines,
               textAlign: widget.textAlign,
               animar: widget.animar,
               color: colorDeHex(hex));
+          if (!widget.insignia) return nombre;
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(child: nombre),
+            const SizedBox(width: 5),
+            MiniInsigniaDonador(usuario: widget.usuario, esMio: _mio),
+          ]);
         },
       );
 }

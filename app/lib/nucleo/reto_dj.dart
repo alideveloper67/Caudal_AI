@@ -93,7 +93,7 @@ String nombreInsignia(int puesto) => switch (puesto) { 1 => 'Oro', 2 => 'Plata',
 class SemanaReto {
   const SemanaReto({required this.semana, this.existe = false, this.abierto = false, this.cerrado = false,
       this.inicio = 0, this.fin = 0, this.ahora = 0, this.canciones = const [], this.votosMax = 3,
-      this.misVotos = 0, this.participantes = 0, this.miSet, this.sets = const [], this.insignias = const []});
+      this.misVotos = 0, this.participantes = 0, this.miSet, this.sets = const [], this.insignias = const [], this.ocultos = const []});
   final String semana; // aaaa-mm-dd del lunes
   final bool existe, abierto, cerrado;
   final int inicio, fin, ahora; // ms
@@ -102,6 +102,9 @@ class SemanaReto {
   final SetReto? miSet;
   final List<SetReto> sets; // ranking
   final List<InsigniaReto> insignias;
+
+  /// Solo para quien modera retos (módulo «retos»): los sets ocultos de la semana, para devolverlos.
+  final List<SetReto> ocultos;
 
   int get votosLibres => (votosMax - misVotos).clamp(0, votosMax);
   Set<String> get videoIds => {for (final c in canciones) c.videoId};
@@ -125,6 +128,7 @@ class SemanaReto {
       participantes: _n(d['participantes']), miSet: SetReto.desde(d['mi_set']),
       sets: [for (final s in (d['sets'] is List ? d['sets'] as List : const [])) ?SetReto.desde(s)],
       insignias: [for (final i in (d['insignias'] is List ? d['insignias'] as List : const [])) ?InsigniaReto.desde(i)],
+      ocultos: [for (final s in (d['ocultos'] is List ? d['ocultos'] as List : const [])) ?SetReto.desde(s)],
     );
   }
 }
@@ -245,6 +249,11 @@ class RetoDjApi {
 
   Future<SemanaReto?> votar(int setId, bool voto) async =>
       SemanaReto.desde(await _llamar('reto_dj_votar', {'p_set': setId, 'p_voto': voto}));
+
+  /// Moderación (módulo «retos»): saca un set del reto ([oculto] true) o lo devuelve (false).
+  /// Devuelve la semana del set como queda (un set oculto ya no sale en su lista).
+  Future<SemanaReto?> ocultarSet(int setId, {bool oculto = true}) async =>
+      SemanaReto.desde(await _llamar('reto_dj_ocultar', {'p_set': setId, 'p_oculto': oculto}));
 
   /// Las insignias de alguien: [(semana, puesto)] (null si no se pueden ver).
   Future<List<(String, int)>?> insigniasDe(String usuario) async {

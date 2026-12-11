@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'premium_letras.dart';
+import 'tema_cancion.dart';
 
 /// Cómo se ve la pantalla del reproductor grande.
 enum EstiloReproductor {
@@ -79,7 +80,8 @@ class PreferenciasReproductor extends ChangeNotifier {
       estilo.soloDonadores && !esPremiumLetras() ? EstiloReproductor.clasico : estilo;
 
   /// ¿Los colores siguen a la carátula? (solo donadores y si no lo apagó).
-  bool get coloresActivos => coloresDePortada && esPremiumLetras();
+  /// Con el «Tema que cambia con la canción» encendido, siempre.
+  bool get coloresActivos => (coloresDePortada || TemaCancion.i.encendido) && esPremiumLetras();
 
   Future<void> cargar() async {
     if (_cargado) return;

@@ -239,7 +239,12 @@ class _Persona extends StatelessWidget {
           height: 62,
           child: Align(
             alignment: Alignment.bottomCenter,
-            child: BurbujaNota(nota: nota, invitar: invitar, alPulsar: alPulsar, ancho: 92),
+            child: BurbujaNota(
+                nota: nota,
+                invitar: invitar,
+                alPulsar: alPulsar,
+                ancho: 92,
+                alEtiqueta: (u) => abrirPerfil(context, u)),
           ),
         ),
         GestureDetector(

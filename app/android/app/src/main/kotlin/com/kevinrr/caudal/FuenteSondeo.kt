@@ -7,7 +7,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * La fuente de hoy: pregunta a Supabase (rpc/novedades_dispositivo_v2) con el token del dispositivo, sin
+ * La fuente de hoy: pregunta a Supabase (rpc/novedades_dispositivo_v5; si no existe, v4, v3 y luego v2) con
+ * el token del dispositivo, sin
  * sesion. Aqui vive el «una sola vez por evento» y la agrupacion («3 personas le dieron me gusta…»).
  *
  * Lo que recuerda (preferencias «caudal_novedades», compartidas con el revisor de siempre):
@@ -20,6 +21,11 @@ object FuenteSondeo : FuenteNovedades {
     private const val URL_RPC = RevisorNovedades.BASE + "rpc/novedades_dispositivo_v2"
     // v3 = v2 + me gusta a mis historias (likes_respuestas.sql); si el servidor aun no la tiene, se usa la v2
     private const val URL_RPC_V3 = RevisorNovedades.BASE + "rpc/novedades_dispositivo_v3"
+    // v4 = v3 + foto y ultimos mensajes de cada chat/grupo (notificacion tipo conversacion) + etiquetas
+    // (etiquetas_y_respuestas.sql)
+    private const val URL_RPC_V4 = RevisorNovedades.BASE + "rpc/novedades_dispositivo_v4"
+    // v5 = v4 + seguidores nuevos, juegos, Momento Caudal y emisoras en vivo (novedades_v5.sql)
+    private const val URL_RPC_V5 = RevisorNovedades.BASE + "rpc/novedades_dispositivo_v5"
     private const val TOPE_RECUERDOS = 200
 
     // ids fijas: una notificacion por tipo, que se reemplaza (agrupada)
@@ -28,10 +34,28 @@ object FuenteSondeo : FuenteNovedades {
     const val ID_MURAL = 30003
     const val ID_RESUMEN = 30004
     const val ID_LIKES_HISTORIA = 30005
+    const val ID_ETIQUETAS = 30006
+    const val ID_SEGUIDORES = 30007
+    const val ID_RETOS = 30008
+    const val ID_VOTAR = 30009
+    const val ID_INSIGNIAS = 30010
+    const val ID_MOMENTO = 30011
+    const val ID_PARTIDAS = 30012
+    const val ID_EN_VIVO = 30013
+
+    /** Hasta cuantas etiquetas sueltas (una notificacion cada una); con mas, una sola agrupada. */
+    private const val TOPE_ETIQUETAS_SUELTAS = 3
 
     fun idChat(chat: String) = 9000 + (chat.hashCode() and 0x3FF)
     fun idGrupo(grupo: String) = 31000 + (grupo.hashCode() and 0x3FF)
     fun idSolicitud(id: Long) = (20000 + (id and 0x3FFF)).toInt()
+    fun idEtiqueta(id: String) = 32000 + (id.hashCode() and 0x3FF)
+    fun idReto(id: Long) = (33000 + (id and 0x3FF)).toInt()
+    fun idPartida(id: Long) = (34000 + (id and 0x3FF)).toInt()
+    fun idEnVivo(emisora: String) = 35000 + (emisora.hashCode() and 0x3FF)
+
+    /** Hasta cuantos avisos sueltos de un mismo tipo (retos, partidas, emisoras); con mas, uno agrupado. */
+    private const val TOPE_SUELTOS = 3
 
     override fun traer(ctx: Context): ResultadoNovedades? {
         val token = AjustesAviso.token(ctx) ?: return null
@@ -42,7 +66,9 @@ object FuenteSondeo : FuenteNovedades {
             JSONObject()
         }
         val cuerpo = JSONObject().put("p_token", token).put("p_desde", cursores).toString()
-        val texto = (RevisorNovedades.peticion(URL_RPC_V3, "POST", cuerpo)
+        val texto = (RevisorNovedades.peticion(URL_RPC_V5, "POST", cuerpo)
+            ?: RevisorNovedades.peticion(URL_RPC_V4, "POST", cuerpo)
+            ?: RevisorNovedades.peticion(URL_RPC_V3, "POST", cuerpo)
             ?: RevisorNovedades.peticion(URL_RPC, "POST", cuerpo))?.trim() ?: return null
         if (texto.isEmpty() || texto == "null") return ResultadoNovedades(emptyList())
         return armar(JSONObject(texto), prefs)
@@ -81,9 +107,16 @@ object FuenteSondeo : FuenteNovedades {
             e.putLong("chat_$chat", ultimo)
             val cuantos = m.optInt("cuantos", 1)
             val t = m.optString("texto")
-            nuevas.add(Novedad("mensaje", nombre(m),
+            val quien = nombre(m)
+            val foto = m.optString("foto_url")
+            val recientes = (m.optJSONArray("recientes") ?: JSONArray()).objetos()
+                .map { MensajeAviso(quien, foto, it.optString("texto"), it.optLong("ms")) }
+                .filter { it.texto.isNotBlank() }
+            nuevas.add(Novedad("mensaje", quien,
                 if (cuantos > 1) "$t (+${cuantos - 1} más)" else t,
-                enlace("chat", "chat" to chat, "usuario" to m.optString("usuario")), idChat(chat)))
+                enlace("chat", "chat" to chat, "usuario" to m.optString("usuario")), idChat(chat),
+                convTipo = "chat", convId = chat, nombre = quien, usuario = m.optString("usuario"),
+                fotoUrl = foto, recientes = recientes, tono = tonoDe(m)))
         }
         (chatsAntes - chatsAhora).forEach { retirar.add(idChat(it)) }
         e.putStringSet("chats_mostrados", chatsAhora)
@@ -146,17 +179,48 @@ object FuenteSondeo : FuenteNovedades {
             val linea = "${g.optString("autor").ifBlank { "Alguien" }}: ${g.optString("texto")}" +
                 if (cuantos > 1) " (+${cuantos - 1} más)" else ""
             val nombreGrupo = g.optString("nombre").ifBlank { "Tu grupo" }
-            nuevas.add(
-                if (mencionNueva) Novedad("mencion", "Te mencionaron en $nombreGrupo", linea,
-                    enlace("grupo", "id" to id), idGrupo(id))
-                else Novedad("grupo", nombreGrupo, linea, enlace("grupo", "id" to id), idGrupo(id))
-            )
+            val recientesJson = (g.optJSONArray("recientes") ?: JSONArray()).objetos()
+            val recientes = recientesJson
+                .map {
+                    MensajeAviso(it.optString("autor").ifBlank { "Alguien" }, it.optString("foto_url"),
+                        it.optString("texto"), it.optLong("ms"))
+                }
+                .filter { it.texto.isNotBlank() }
+            val base = Novedad("grupo", nombreGrupo, linea, enlace("grupo", "id" to id), idGrupo(id),
+                convTipo = "grupo", convId = id, nombre = nombreGrupo,
+                fotoUrl = recientes.lastOrNull()?.fotoUrl ?: "", recientes = recientes, esGrupo = true,
+                // el tono del ultimo autor (el servidor lo manda en el grupo y en cada reciente)
+                tono = tonoDe(g).ifBlank { recientesJson.lastOrNull()?.let { tonoDe(it) } ?: "" })
+            nuevas.add(if (mencionNueva) base.copy(tipo = "mencion", titulo = "Te mencionaron en $nombreGrupo") else base)
         }
         (gruposAntes - gruposAhora).forEach {
             retirar.add(idGrupo(it))
             e.remove("grupo_menc_$it")
         }
         e.putStringSet("grupos_mostrados", gruposAhora)
+
+        // ---- etiquetas en historias y notas (el cursor del servidor ya evita repetir; esto es por si acaso)
+        val etVistas = lista(prefs, "etiquetas_avisadas")
+        val et = (r.optJSONArray("etiquetas") ?: JSONArray()).objetos()
+            .filter { it.optString("id").isNotBlank() && etVistas.add(it.optString("id")) }
+        if (et.size in 1..TOPE_ETIQUETAS_SUELTAS) {
+            for (x in et) {
+                val (titulo, cuerpo) = textoEtiqueta(nombre(x), x.optString("tipo"))
+                nuevas.add(Novedad("etiqueta", titulo, cuerpo, enlaceEtiqueta(x), idEtiqueta(x.optString("id")),
+                    nombre = nombre(x), usuario = x.optString("usuario"), fotoUrl = x.optString("foto_url")))
+            }
+        } else if (et.isNotEmpty()) {
+            val ultima = et.last()
+            val nombres = et.map { nombre(it) }.distinct()
+            nuevas.add(Novedad("etiqueta", "${et.size} etiquetas nuevas", if (nombres.size == 1) "${nombres[0]} te etiquetó ${et.size} veces"
+                else juntar(nombres, nombres.size) + " te etiquetaron",
+                enlaceEtiqueta(ultima), ID_ETIQUETAS, nombre = nombre(ultima), usuario = ultima.optString("usuario"),
+                fotoUrl = ultima.optString("foto_url")))
+        }
+        guardarLista(e, "etiquetas_avisadas", etVistas)
+
+        // ---- v5: seguidores, juegos, Momento Caudal y emisoras en vivo
+        armarV5(r, prefs, e, nuevas)
 
         // ---- resumen semanal (el servidor lo manda una vez por semana)
         r.optJSONObject("resumen")?.let { s ->
@@ -170,7 +234,121 @@ object FuenteSondeo : FuenteNovedades {
         return ResultadoNovedades(nuevas, retirar)
     }
 
+    /** Lo nuevo de novedades_dispositivo_v5 (si el servidor es viejo, no viene nada y no pasa nada). */
+    private fun armarV5(r: JSONObject, prefs: SharedPreferences, e: SharedPreferences.Editor, nuevas: MutableList<Novedad>) {
+        // ---- «Ana empezó a seguirte» (el cursor del servidor ya evita repetir; esto es por si acaso)
+        val segVistos = lista(prefs, "seguidores_avisados")
+        val segCrudos = (r.optJSONArray("seguidores") ?: JSONArray()).objetos()
+        val seg = segCrudos.filter { it.optString("id").isNotBlank() && segVistos.add(it.optString("id")) }
+        if (seg.isNotEmpty()) {
+            val total = seg.size + maxOf(0, r.optInt("seguidores_total", 0) - segCrudos.size)
+            val (titulo, cuerpo) = textoSeguidores(seg.map { nombre(it) }, total)
+            val x = seg.first()
+            nuevas.add(Novedad("seguidor", titulo, cuerpo,
+                if (total == 1) enlace("seguidor", "usuario" to x.optString("usuario")) else enlace("seguidores"),
+                ID_SEGUIDORES, nombre = nombre(x), usuario = x.optString("usuario"), fotoUrl = x.optString("foto_url")))
+        }
+        guardarLista(e, "seguidores_avisados", segVistos)
+
+        // ---- juegos
+        val j = r.optJSONObject("juegos")
+        if (j != null) {
+            val jVistos = lista(prefs, "juegos_avisados")
+            val retos = (j.optJSONArray("retos") ?: JSONArray()).objetos()
+                .filter { jVistos.add("r" + it.optString("id")) }
+            if (retos.size in 1..TOPE_SUELTOS) {
+                for (x in retos) {
+                    nuevas.add(Novedad("juego", textoReto(nombre(x)), "Toca para jugar tu turno",
+                        enlace("jugar", "juego" to "adivina"), idReto(x.optLong("id")),
+                        nombre = nombre(x), usuario = x.optString("usuario"), fotoUrl = x.optString("foto_url")))
+                }
+            } else if (retos.isNotEmpty()) {
+                val nombres = retos.map { nombre(it) }.distinct()
+                nuevas.add(Novedad("juego", "Tienes ${retos.size} retos de Adivina la canción",
+                    "De " + juntar(nombres, nombres.size), enlace("jugar", "juego" to "adivina"), ID_RETOS))
+            }
+            val partidas = (j.optJSONArray("grupos") ?: JSONArray()).objetos()
+                .filter { jVistos.add("g" + it.optString("id")) }
+            if (partidas.size in 1..TOPE_SUELTOS) {
+                for (x in partidas) {
+                    val (titulo, cuerpo) = textoPartidaGrupo(nombre(x), x.optString("grupo_nombre"))
+                    nuevas.add(Novedad("juego", titulo, cuerpo, enlace("jugar", "juego" to "adivina"),
+                        idPartida(x.optLong("id")), nombre = nombre(x), usuario = x.optString("usuario")))
+                }
+            } else if (partidas.isNotEmpty()) {
+                nuevas.add(Novedad("juego", "${partidas.size} partidas nuevas en tus grupos",
+                    "Adivina la canción: tienes 24 horas para jugarlas", enlace("jugar", "juego" to "adivina"), ID_PARTIDAS))
+            }
+            j.optJSONObject("votar")?.let {
+                nuevas.add(Novedad("juego", "Te toca votar el duelo de hoy",
+                    "¿Cuál canción pasa a la siguiente ronda? Tu voto cuenta", enlace("jugar", "juego" to "duelos"), ID_VOTAR))
+            }
+            val ins = (j.optJSONArray("insignias") ?: JSONArray()).objetos()
+                .filter { jVistos.add("i" + it.optString("clave")) }
+            if (ins.isNotEmpty()) {
+                val (titulo, cuerpo) = textoInsignias(ins.map { it.optString("titulo") to it.optString("detalle") })
+                nuevas.add(Novedad("juego", titulo, cuerpo, enlace("jugar", "juego" to "insignias"), ID_INSIGNIAS))
+            }
+            guardarLista(e, "juegos_avisados", jVistos)
+        }
+
+        // ---- Momento Caudal (el servidor lo manda una vez por día, mientras esta activo)
+        r.optJSONObject("momento")?.let { m ->
+            val dia = m.optString("dia")
+            if (dia.isNotBlank() && prefs.getString("momento_avisado", "") != dia) {
+                e.putString("momento_avisado", dia)
+                val (titulo, cuerpo) = textoMomento(m.optLong("empezo"), m.optLong("ahora"))
+                nuevas.add(Novedad("momento", titulo, cuerpo, enlace("momento"), ID_MOMENTO))
+            }
+        }
+
+        // ---- emisoras en vivo (una vez por emisora)
+        val vivoVistos = lista(prefs, "en_vivo_avisados")
+        val vivo = (r.optJSONArray("en_vivo") ?: JSONArray()).objetos()
+            .filter { it.optString("emisora_id").isNotBlank() && vivoVistos.add(it.optString("emisora_id")) }
+        if (vivo.size in 1..TOPE_SUELTOS) {
+            for (x in vivo) {
+                nuevas.add(Novedad("en_vivo", textoEnVivo(nombre(x), x.optString("titulo")), "Toca para escuchar",
+                    enlace("emisora", "id" to x.optString("emisora_id"), "usuario" to x.optString("usuario")),
+                    idEnVivo(x.optString("emisora_id")), nombre = nombre(x), usuario = x.optString("usuario"),
+                    fotoUrl = x.optString("foto_url")))
+            }
+        } else if (vivo.isNotEmpty()) {
+            val nombres = vivo.map { nombre(it) }.distinct()
+            nuevas.add(Novedad("en_vivo", "${vivo.size} emisoras en vivo ahora", juntar(nombres, nombres.size) + " están en vivo",
+                enlace("emisora", "usuario" to vivo.first().optString("usuario"), "id" to vivo.first().optString("emisora_id")),
+                ID_EN_VIVO))
+        }
+        guardarLista(e, "en_vivo_avisados", vivoVistos)
+    }
+
     // ---------- textos (cortos y naturales) ----------
+
+    /** «Ana empezó a seguirte» / «Ana y Beto empezaron a seguirte» / «Ana y 3 más empezaron a seguirte». */
+    fun textoSeguidores(nombres: List<String>, total: Int): Pair<String, String> = when {
+        total <= 1 -> "${nombres[0]} empezó a seguirte" to "Toca para ver su perfil"
+        total == 2 && nombres.size >= 2 -> "${nombres[0]} y ${nombres[1]} empezaron a seguirte" to "Toca para ver tus seguidores"
+        else -> "${nombres[0]} y ${total - 1} más empezaron a seguirte" to "Toca para ver tus seguidores"
+    }
+
+    fun textoReto(quien: String) = "$quien te retó a Adivina la canción"
+
+    fun textoPartidaGrupo(quien: String, grupo: String): Pair<String, String> =
+        "Partida nueva en ${grupo.ifBlank { "tu grupo" }}" to "$quien armó una de Adivina la canción. Tienes 24 horas"
+
+    fun textoInsignias(i: List<Pair<String, String>>): Pair<String, String> =
+        if (i.size == 1) "Ganaste una insignia: ${i[0].first}" to i[0].second.ifBlank { "Toca para verla" }
+        else "Ganaste ${i.size} insignias" to i.joinToString(", ") { it.first }
+
+    /** El texto del Momento: a tiempo, o cuánto lleva ya si llega tarde. */
+    fun textoMomento(empezo: Long, ahora: Long): Pair<String, String> {
+        val min = if (empezo > 0 && ahora > empezo) ((ahora - empezo) / 60000L).toInt() else 0
+        return if (min < 2) "¡Es el Momento Caudal!" to "Comparte lo que suena en 2 minutos"
+        else "¡Es el Momento Caudal!" to "Empezó hace $min min. Aún puedes compartir lo que suena"
+    }
+
+    fun textoEnVivo(quien: String, titulo: String) =
+        if (titulo.isBlank()) "$quien está en vivo" else "$quien está en vivo: $titulo"
 
     fun textoLikes(nombres: List<String>, total: Int): Pair<String, String> = when {
         total <= 1 -> "A ${nombres[0]} le gustó tu perfil" to "Toca para ver tu perfil"
@@ -208,6 +386,14 @@ object FuenteSondeo : FuenteNovedades {
         return if (partes.isEmpty()) null else "Esta semana " + partes.joinToString(", ")
     }
 
+    /** «Ana te etiquetó en su historia» / «… en su nota». */
+    fun textoEtiqueta(quien: String, tipo: String): Pair<String, String> =
+        if (tipo == "nota") "$quien te etiquetó en su nota" to "Toca para verla"
+        else "$quien te etiquetó en su historia" to "Toca para verla"
+
+    private fun enlaceEtiqueta(x: JSONObject) =
+        enlace("etiqueta", "usuario" to x.optString("usuario"), "tipo" to (if (x.optString("tipo") == "nota") "nota" else "historia"))
+
     /** «Ana, Beto y 3 más» */
     fun juntar(nombres: List<String>, total: Int): String {
         val v = nombres.take(2)
@@ -220,6 +406,10 @@ object FuenteSondeo : FuenteNovedades {
     }
 
     // ---------- ayudas ----------
+
+    /** El tono de donador que trae [o] (`tono`), o "" si no trae (null, servidor viejo o clave desconocida). */
+    fun tonoDe(o: JSONObject): String =
+        if (o.isNull("tono")) "" else o.optString("tono").trim().lowercase().takeIf { it in NotificacionesCaudal.TONOS } ?: ""
 
     private fun nombre(o: JSONObject) = o.optString("nombre").ifBlank { o.optString("usuario") }.ifBlank { "Alguien" }
 

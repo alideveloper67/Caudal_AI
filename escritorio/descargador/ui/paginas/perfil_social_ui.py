@@ -12,12 +12,13 @@ que guardan reciben la API. Todo lo que se mueve usa el reloj único de los marc
 y se queda quieto con el modo ligero o «quitar animaciones».
 """
 
+import html
 import math
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFont, QFontMetrics, QLinearGradient,
                            QPainter, QPainterPath, QPen, QRadialGradient)
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSizePolicy,
                                QSlider, QVBoxLayout, QWidget)
 
@@ -161,6 +162,26 @@ class _Vivo(QWidget):
 
 
 # ============================================================ burbuja de la nota
+# Los diseños de la burbuja (una versión sencilla de los de la app): (fondo, texto, «♪ título», borde, brillo).
+# «clasica» es la blanca de siempre; uno desconocido se dibuja como ella.
+ASPECTO_NOTA = {
+    "degradado": (("#FF7A45", "#FF4FA3", "#7C5CFF"), "#FFFFFF", "#FFF1F7", None, "#FF4FA3"),
+    "neon": (("#0C0B14", "#14121F"), "#FFFFFF", "#FF9CEB", "#9AF9FF", "#3DF5FF"),
+    "cristal": (("#59FFFFFF", "#24FFFFFF"), "#FFFFFF", "#E6FFFFFF", "#99FFFFFF", None),
+    "vinilo": (("#26262E", "#111115"), "#FFFFFF", "#FFC56B", "#1FFFFFFF", None),
+    "pastel": (("#FFD6E8", "#E3D9FF", "#D4F5EC"), "#3A2E4F", "#7A6C8F", None, "#E3B5FF"),
+    "noche": (("#0B1033", "#1B2366", "#2B1B5C"), "#FFFFFF", "#C9D4FF", "#268FA2FF", "#4B5CFF"),
+    "fuego": (("#B3141F", "#FF4A1C", "#FF9A1F", "#FFC23D"), "#FFFFFF", "#FFF3D6", None, "#FF5A1F"),
+    "holograma": (("#FFB8EC", "#B8E4FF", "#C9FFD8", "#FFF4B0", "#D9C2FF"), "#1B1530", "#4A4060", "#B3FFFFFF", "#C7A6FF"),
+    "minimal": (("#F7F7F5", "#F7F7F5"), "#15161A", "#77787C", "#1F15161A", None),
+    # exclusivos de donadores (en la app, animados)
+    "aurora_boreal": (("#03101F", "#0A2A3A", "#0B1530"), "#FFFFFF", "#B8FFE6", "#663DFFB0", "#3DFFB0"),
+    "cosmos": (("#0A0320", "#2A0B4F", "#0A0320"), "#FFFFFF", "#E3C8FF", "#66C77DFF", "#9D4EDD"),
+    "oro": (("#2B1A04", "#6B450A", "#2B1A04"), "#FFF1C9", "#F2CD6B", "#FFCF5A", "#FFB800"),
+    "prisma": (("#0B0F24", "#1B1446", "#0B0F24"), "#FFFFFF", "#CFEFFF", "#99FFFFFF", "#9BE7FF"),
+}
+
+
 class BurbujaNota(_Vivo):
     """La burbuja de la nota (como las notas de Instagram): carátula que gira, el texto y la canción.
     Flota despacito. Sin nota y con `invitar`, es la burbuja de «+ Tu nota»."""
@@ -248,15 +269,35 @@ class BurbujaNota(_Vivo):
         h = float(self.alto_burbuja)
         r = QRectF(x0, y0, w, h)
         vacia = self.nota is None
+        aspecto = None if vacia else ASPECTO_NOTA.get(self.nota.get("estilo") or "clasica")
+        relleno = QColor(255, 255, 255, 242)
         if not vacia:
-            # resplandor del color del perfil y una sombra corta
+            # resplandor del color del perfil (o del diseño) y una sombra corta
+            brillo = self.color if aspecto is None else (aspecto[4] or "#000000")
             for i, (ancho, alfa) in enumerate(((9, 0.10), (6, 0.14), (3, 0.20))):
                 p.setPen(Qt.NoPen)
-                p.setBrush(qc(self.color, alfa))
+                p.setBrush(qc(brillo, alfa))
                 p.drawRoundedRect(r.adjusted(-ancho * k * 0.6, -ancho * k * 0.3 + 2 * k,
                                              ancho * k * 0.6, ancho * k * 0.9 + 2 * k), 20 * k, 20 * k)
-            p.setBrush(QColor(255, 255, 255, 242))
+            if aspecto is None:
+                p.setBrush(relleno)
+            else:
+                g = QLinearGradient(r.topLeft(), r.bottomRight())
+                colores = aspecto[0]
+                for i, c in enumerate(colores):
+                    g.setColorAt(i / max(1, len(colores) - 1), QColor(c))
+                p.setBrush(g)
+                relleno = QColor(colores[len(colores) // 2])
+                if aspecto[3]:
+                    p.setPen(QPen(QColor(aspecto[3]), max(1.0, 1.2 * k)))
             p.drawRoundedRect(r, 18 * k, 18 * k)
+            if self.nota.get("estilo") == "noche":
+                # unas estrellitas
+                p.setPen(Qt.NoPen)
+                for i, (fx, fy) in enumerate(((0.2, 0.25), (0.55, 0.2), (0.82, 0.35), (0.38, 0.78), (0.7, 0.72), (0.9, 0.82))):
+                    alfa = 0.35 + 0.6 * abs(math.sin(t * 1.5 + i)) if self.animar else 0.7
+                    p.setBrush(qc("#FFFFFF", alfa))
+                    p.drawEllipse(QPointF(r.left() + r.width() * fx, r.top() + r.height() * fy), 0.9 * k, 0.9 * k)
         else:
             p.setPen(QPen(QColor(C["texto3"]), 1.2))
             p.setBrush(qc(C["superficie2"], 0.92))
@@ -270,7 +311,7 @@ class BurbujaNota(_Vivo):
                 p.setBrush(QColor(C["superficie2"]))
             else:
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(255, 255, 255, 242))
+                p.setBrush(relleno)
             p.drawEllipse(rr)
         if vacia:
             f = _fuente(12.5 * k, QFont.Bold)
@@ -303,12 +344,12 @@ class BurbujaNota(_Vivo):
         total = fm1.height() * len(l1) + fm2.height()
         ty = y0 + (h - total) / 2
         p.setFont(f1)
-        p.setPen(QColor("#111318"))
+        p.setPen(QColor("#111318") if aspecto is None else QColor(aspecto[1]))
         for i, linea in enumerate(l1):
             p.drawText(QRectF(tx, ty + i * fm1.height(), ancho_texto, fm1.height()),
                        int(Qt.AlignLeft | Qt.AlignVCenter), linea)
         p.setFont(f2)
-        p.setPen(QColor(17, 19, 24, 150))
+        p.setPen(QColor(17, 19, 24, 150) if aspecto is None else QColor(aspecto[2]))
         p.drawText(QRectF(tx, ty + len(l1) * fm1.height(), ancho_texto, fm2.height()),
                    int(Qt.AlignLeft | Qt.AlignVCenter), l2)
 
@@ -719,6 +760,18 @@ class DialogoPublicarNota(QDialog):
         self.cuenta = PC.etiqueta("", f"color:{C['texto3']};font-size:11px;", False)
         self.cuenta.setAlignment(Qt.AlignRight)
         v.addWidget(self.cuenta)
+        # el diseño de la burbuja (al cambiar la nota se parte del que tenía)
+        v.addWidget(PC.etiqueta("Diseño", f"color:{C['texto2']};font-size:12px;font-weight:700;"))
+        self.diseno = QComboBox()
+        for clave in PS.ESTILOS_NOTA:
+            self.diseno.addItem(PS.NOMBRES_ESTILO_NOTA[clave], clave)
+        previo = PS.estilo_nota_valido((actual or {}).get("estilo"))
+        if previo in PS.ESTILOS_NOTA_EXCLUSIVOS:
+            # el exclusivo que ya tenía (de la app): se puede conservar; sin beneficios el servidor lo cambia
+            self.diseno.addItem(f"{PS.NOMBRES_NOTA_EXCLUSIVOS[previo]} (donadores)", previo)
+        self.diseno.setCurrentIndex(max(0, self.diseno.findData(previo)))
+        self.diseno.currentIndexChanged.connect(lambda *_: self._vista_previa())
+        v.addWidget(self.diseno)
         self.error = PC.etiqueta("", f"color:{C['error']};font-weight:600;")
         self.error.hide()
         v.addWidget(self.error)
@@ -741,12 +794,16 @@ class DialogoPublicarNota(QDialog):
             self.vista.deleteLater()
         c = self.cancion
         nota = None if c is None else {"id": 1, "cancion": c, "texto": self.texto.text().strip(),
-                                       "creado": None, "vence": None, "es_mia": True}
+                                       "creado": None, "vence": None, "es_mia": True, "estilo": self.estilo()}
         self.vista = BurbujaNota(nota, invitar=True, ancho=200 if nota else 170, animar=False)
         self.vista.pulsado.connect(self._elegir)
         self.caja_vista.insertWidget(1, self.vista)
         self.fila.poner(c)
         self.bt.setEnabled(c is not None and not self._ocupado)
+
+    def estilo(self):
+        d = getattr(self, "diseno", None)
+        return PS.estilo_nota_valido(d.currentData() if d is not None else None)
 
     def _elegir(self):
         r = elegir_cancion(self.ctx, self, "La canción de tu nota")
@@ -776,7 +833,7 @@ class DialogoPublicarNota(QDialog):
             self.bt.setEnabled(True)
             self.error.setText(S.explicar(e, "publicar tu nota"))
             self.error.show()
-        en_segundo_plano(self.api.publicar_nota, self.cancion, self.texto.text(), ok=listo, error=fallo,
+        en_segundo_plano(self.api.publicar_nota, self.cancion, self.texto.text(), self.estilo(), ok=listo, error=fallo,
                          dueno=self, urgente=True)
 
 
@@ -887,6 +944,19 @@ class DialogoVerNota(QDialog):
             a = PC.etiqueta(n["cancion"]["artista"], f"color:{C['texto2']};")
             a.setAlignment(Qt.AlignHCenter)
             self.v.addWidget(a)
+        if n.get("etiquetas"):
+            # con quién: cada @ abre su perfil
+            enlaces = [f"<a href='{html.escape(p['usuario'])}' style='color:{C['acento']};text-decoration:none;"
+                       f"font-weight:800'>@{html.escape(p['usuario'])}</a>" for p in n["etiquetas"]]
+            lista = enlaces[0] if len(enlaces) == 1 else ", ".join(enlaces[:-1]) + " y " + enlaces[-1]
+            et = QLabel(f"<span style='color:{C['texto2']}'>con </span>{lista}")
+            et.setObjectName("etiquetas_nota")
+            et.setTextFormat(Qt.RichText)
+            et.setWordWrap(True)
+            et.setAlignment(Qt.AlignHCenter)
+            et.setToolTip(PS.frase_etiquetas(n["etiquetas"]))
+            et.linkActivated.connect(self._abrir_perfil)
+            self.v.addWidget(et)
         self.bt_escuchar = PC.boton("Escuchar", "principal", "reproducir", al_pulsar=self.escuchar)
         self.v.addWidget(self.bt_escuchar, 0, Qt.AlignHCenter)
         if not n["es_mia"] and self.puede:
@@ -2082,6 +2152,8 @@ class AjustesPerfilSocial(QWidget):
             v.addWidget(w)
         from .chat_musical import InterruptorMostrarEscuchando
         v.addWidget(InterruptorMostrarEscuchando(ctx))     # «Mostrar lo que escucho» (se ve si la nube lo tiene)
+        from .chat_musical import InterruptorConfirmaciones
+        v.addWidget(InterruptorConfirmaciones(ctx))        # «Confirmaciones de lectura» (el «Visto» de los chats)
         for w in (self.chk_visitas, self.nota_visitas, self.chk_mural, self.nota_mural):
             w.setVisible(False)
         self.chk_suenan.setChecked(PS.presentaciones_suenan(getattr(ctx, "ajustes", None)))

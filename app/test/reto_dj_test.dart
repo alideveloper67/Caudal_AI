@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:caudal/nucleo/reto_dj.dart';
 import 'package:caudal/nucleo/set_grabado.dart';
+import 'package:caudal/nucleo/social.dart' show MiModeracion;
 import 'package:caudal/ui/paginas/reto_dj_pagina.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ class RetoFalso {
   bool abierto = true;
   int misVotos = 0;
   Map<String, dynamic>? miSet;
+  final ocultos = <Map<String, dynamic>>[];
   final sets = <Map<String, dynamic>>[
     {'id': 1, 'titulo': 'Set de Beto', 'votos': 3, 'puesto': 1, 'mio': false, 'vote': false,
       'autor': {'usuario': 'beto', 'nombre': 'Beto'},
@@ -60,6 +62,20 @@ class RetoFalso {
         s['vote'] = voto;
         s['votos'] = (s['votos'] as int) + (voto ? 1 : -1);
         misVotos += voto ? 1 : -1;
+        return semana();
+      case 'reto_dj_ocultar':
+        // como la base: oculto no sale en la lista (salvo a su autor); devuelve la semana
+        final id = p['p_set'];
+        if (p['p_oculto'] == true) {
+          final s = sets.where((x) => x['id'] == id).firstOrNull;
+          if (s == null) throw const ErrorReto('Ese set ya no está en el reto.');
+          sets.remove(s);
+          ocultos.add(s);
+        } else {
+          final s = ocultos.firstWhere((x) => x['id'] == id);
+          ocultos.remove(s);
+          sets.add(s);
+        }
         return semana();
       case 'reto_dj_insignias_de':
         return [{'semana': '2026-11-23', 'puesto': 1}];
@@ -203,6 +219,79 @@ void main() {
       expect(find.text('Retirar'), findsOneWidget);
     });
 
+    testWidgets('sin el módulo «retos» no hay menú para ocultar sets', (t) async {
+      final base = RetoFalso();
+      await t.pumpWidget(MaterialApp(
+          home: RetoDjPagina(api: RetoDjApi(base.llamar), setsGrabados: () async => const [],
+              moderacion: () async => const MiModeracion(modulos: ['grupos']))));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await t.pump();
+      expect(find.byTooltip('Moderar este set'), findsNothing);
+    });
+
+    testWidgets('quien modera los retos oculta un set (con confirmación) y lo puede devolver', (t) async {
+      await t.binding.setSurfaceSize(const Size(500, 2400));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final base = RetoFalso();
+      await t.pumpWidget(MaterialApp(
+          home: RetoDjPagina(api: RetoDjApi(base.llamar), setsGrabados: () async => const [],
+              moderacion: () async => const MiModeracion(modulos: ['retos']))));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await t.pump();
+      expect(find.byTooltip('Moderar este set'), findsNWidgets(2));
+      await t.tap(find.byTooltip('Moderar este set').first);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Ocultar set'));
+      await t.pumpAndSettle();
+      // primero pregunta, y explica qué pasa
+      expect(find.text('Ocultar este set'), findsOneWidget);
+      expect(find.textContaining('no entra en las insignias'), findsOneWidget);
+      await t.runAsync(() async {
+        await t.tap(find.widgetWithText(FilledButton, 'Ocultar set'));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await t.pumpAndSettle();
+      expect(base.llamadas['reto_dj_ocultar'], {'p_set': 1, 'p_oculto': true});
+      expect(find.text('Set oculto: ya no sale en el reto.'), findsOneWidget);
+      expect(find.text('Sets ocultos'), findsOneWidget);
+      expect(find.byTooltip('Moderar este set'), findsOneWidget);
+
+      await t.runAsync(() async {
+        await t.tap(find.text('Volver a mostrar'));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await t.pumpAndSettle();
+      expect(base.llamadas['reto_dj_ocultar'], {'p_set': 1, 'p_oculto': false});
+      expect(find.text('Sets ocultos'), findsNothing);
+      expect(find.byTooltip('Moderar este set'), findsNWidgets(2));
+    });
+
+    testWidgets('si la base no deja ocultar, se dice con su frase', (t) async {
+      await t.binding.setSurfaceSize(const Size(500, 2400));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final base = RetoFalso();
+      final api = RetoDjApi((n, p) async {
+        if (n == 'reto_dj_ocultar') throw const ErrorReto('Solo el equipo de moderación puede hacer eso.');
+        return base.llamar(n, p);
+      });
+      await t.pumpWidget(MaterialApp(
+          home: RetoDjPagina(api: api, setsGrabados: () async => const [],
+              moderacion: () async => const MiModeracion(modulos: ['retos']))));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await t.pump();
+      await t.tap(find.byTooltip('Moderar este set').first);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Ocultar set'));
+      await t.pumpAndSettle();
+      await t.runAsync(() async {
+        await t.tap(find.widgetWithText(FilledButton, 'Ocultar set'));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await t.pumpAndSettle();
+      expect(find.text('Solo el equipo de moderación puede hacer eso.'), findsOneWidget);
+      expect(find.text('Sets ocultos'), findsNothing);
+    });
+
     testWidgets('sin las 5 marcadas no deja inscribir', (t) async {
       final base = RetoFalso();
       await t.pumpWidget(MaterialApp(home: RetoDjPagina(api: RetoDjApi(base.llamar), setsGrabados: () async => const [])));
@@ -223,5 +312,15 @@ void main() {
       expect(t.widget<FilledButton>(boton).onPressed, isNull);
       expect(find.text('Tu set tiene que usar las 5 para entrar al reto.'), findsOneWidget);
     });
+  });
+
+  test('los sets ocultos del servidor se leen (solo llegan a quien modera retos)', () {
+    final s = SemanaReto.desde({
+      'semana': '2026-12-07', 'existe': true,
+      'sets': [{'id': 1, 'titulo': 'Visible'}],
+      'ocultos': [{'id': 2, 'titulo': 'Oculto'}, 'basura'],
+    })!;
+    expect(s.ocultos.map((x) => x.id), [2]);
+    expect(SemanaReto.desde({'semana': '2026-12-07'})!.ocultos, isEmpty);
   });
 }

@@ -12,27 +12,39 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../nucleo/coleccion.dart' show Json;
+import '../../nucleo/disenos.dart';
 import '../../nucleo/historias.dart';
 import '../../nucleo/letras_cache.dart';
 import '../../nucleo/nube.dart' show Sesion;
-import '../../nucleo/perfil_social.dart' show RespuestaNota;
+import '../../nucleo/perfil_social.dart' show Etiquetas, PersonaBreve, RespuestaNota;
 import '../../nucleo/social.dart';
 import '../../reproduccion/reproductor.dart';
 import '../comunes.dart';
 import '../premium/dedicatoria_ui.dart' show controlDeReproductor, estiloDedicatoria;
 import '../premium/elegir_cancion.dart';
+import '../reproductor/letra_aspecto.dart' show LetraAspecto;
 import '../reproductor/paleta_portada.dart';
 import '../reproductor/traduccion_historia.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'compartir_letra.dart';
+import 'etiquetar_amigos.dart';
 import 'perfil_comun.dart';
 import 'perfil_social_ui.dart' show haceCuanto, animacionesActivas, BotonMeGusta, colorMeGusta;
 import '../../nucleo/duracion_segura.dart';
+import '../../nucleo/ahorro.dart' show Ahorro;
+import '../../nucleo/premium.dart' show Premium;
+import 'donar.dart' show AvisoDonar;
+import '../../nucleo/historias_destacadas.dart' show DestacadasApi;
+import 'historias_destacadas_ui.dart' show destacarHistoria;
+
+part 'historias_disenos.dart';
+part 'historias_disenos_donador.dart';
 
 // ============================================================ el reproductor de la app
 
@@ -114,6 +126,8 @@ class ColoresHistoria {
   final Color acento;
 
   static ColoresHistoria de(String estilo, PaletaPortada? paleta) {
+    if (DisenosHistoria.esExclusivo(estilo)) return _coloresExclusivo(estilo);
+    if (DisenosHistoria.nuevos.contains(estilo)) return _coloresDiseno(estilo, paleta ?? PaletaPortada.neutra);
     if (estilo == 'portada') {
       final p = paleta ?? PaletaPortada.neutra;
       return ColoresHistoria([
@@ -126,7 +140,7 @@ class ColoresHistoria {
     return ColoresHistoria(e.fondo, e.acento);
   }
 
-  static String nombre(String estilo) => estilo == 'portada' ? 'Carátula' : estiloDedicatoria(estilo).nombre;
+  static String nombre(String estilo) => DisenosHistoria.nombre(estilo);
 }
 
 /// La paleta de una carátula sin romper nada si la imagen no carga.
@@ -460,21 +474,45 @@ class _HistoriasEnAvatarState extends State<HistoriasEnAvatar> {
 /// Una historia dibujada en vivo: fondo con sus colores (y la carátula desenfocada), la carátula,
 /// el título, la letra del tramo encendiéndose a su tiempo, y el texto con su emoji. [ms] es cuánto
 /// lleva sonando el fragmento. Sirve igual para el visor y para la vista previa del creador.
+///
+/// Los diseños nuevos (vinilo, neón, cristal…) se dibujan en historias_disenos.dart; un estilo que
+/// no se conoce ya llega aquí como «portada» (ver [PaletaHistorias.estiloValido]).
 class LienzoHistoria extends StatelessWidget {
-  const LienzoHistoria({super.key, required this.historia, required this.ms, this.paleta, this.animar = true});
+  const LienzoHistoria({super.key, required this.historia, required this.ms, this.paleta, this.animar = true, this.ligero = false});
 
   final Historia historia;
   final int ms;
   final PaletaPortada? paleta;
   final bool animar;
 
+  /// Miniatura (el selector del creador): sin el desenfoque grande de la carátula.
+  final bool ligero;
+
+  static bool _fuentesPedidas = false;
+
   @override
   Widget build(BuildContext context) {
     final h = historia;
     final colores = ColoresHistoria.de(h.estilo, paleta);
+    final exclusivo = DisenosHistoria.esExclusivo(h.estilo);
+    final nuevo = DisenosHistoria.nuevos.contains(h.estilo);
+    if (nuevo && !_fuentesPedidas) {
+      _fuentesPedidas = true;
+      unawaited(cargarFuentesDisenos());
+    }
     return LayoutBuilder(builder: (context, caja) {
       final ancho = caja.maxWidth.isFinite ? caja.maxWidth : 400.0;
       final alto = caja.maxHeight.isFinite ? caja.maxHeight : ancho * 16 / 9;
+      if (exclusivo) {
+        // los exclusivos se quedan quietos también con el ahorro de batería
+        return _DisenoExclusivo(_Lienzo(
+            h: h, ms: ms, p: paleta ?? PaletaPortada.neutra, animar: animar && !Ahorro.i.activo, ancho: ancho, alto: alto,
+            ligero: ligero));
+      }
+      if (nuevo) {
+        return _DisenoHistoria(_Lienzo(
+            h: h, ms: ms, p: paleta ?? PaletaPortada.neutra, animar: animar, ancho: ancho, alto: alto, ligero: ligero));
+      }
       final k = (math.min(ancho / 400, alto / 711)).clamp(0.35, 1.6);
       final t = ms / 1000.0;
       final latido = animar ? 1 + 0.018 * math.sin(t * math.pi * 2 / 0.9) : 1.0;
@@ -488,7 +526,7 @@ class LienzoHistoria extends StatelessWidget {
               gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colores.fondo),
             ),
           ),
-          if (h.cancion.miniatura.isNotEmpty)
+          if (h.cancion.miniatura.isNotEmpty && !ligero)
             Opacity(
               opacity: h.estilo == 'portada' ? 0.42 : 0.2,
               child: ImageFiltered(
@@ -588,13 +626,24 @@ class LienzoHistoria extends StatelessWidget {
 /// anterior apagándose arriba y la siguiente asomando abajo.
 class _LetraViva extends StatelessWidget {
   const _LetraViva({required this.letra, required this.indice, required this.ms, required this.k, required this.acento,
-      required this.animar});
+      required this.animar, this.tinta = Colors.white, this.brillo, this.fuente, this.peso = FontWeight.w900,
+      this.izquierda = false, this.escala = 1});
   final List<(int, String)> letra;
   final int indice;
   final int ms;
   final double k;
   final Color acento;
   final bool animar;
+
+  /// El color de las letras (los diseños claros la quieren oscura).
+  final Color tinta;
+
+  /// El resplandor de la línea que suena; null = el acento si la tinta es blanca, nada si no.
+  final Color? brillo;
+  final String? fuente;
+  final FontWeight peso;
+  final bool izquierda;
+  final double escala;
 
   @override
   Widget build(BuildContext context) {
@@ -609,24 +658,35 @@ class _LetraViva extends StatelessWidget {
     final ini = indice >= 0 ? letra[indice].$1 : 0;
     final fin = indice + 1 < letra.length ? letra[indice + 1].$1 : ini + 4000;
     final avance = indice < 0 ? 0.0 : ((ms - ini) / math.max(400, fin - ini)).clamp(0.0, 1.0);
-    final grande = TextStyle(fontSize: 26 * k, fontWeight: FontWeight.w900, height: 1.18, letterSpacing: -0.3);
+    final clara = tinta.computeLuminance() > 0.5;
+    final resplandor = brillo ?? (clara ? acento : null);
+    final alinear = izquierda ? TextAlign.left : TextAlign.center;
+    final grande = TextStyle(fontSize: 26 * k * escala, fontWeight: peso, fontFamily: fuente, height: 1.18,
+        letterSpacing: fuente == null ? -0.3 * escala : 0);
     // centrada si cabe; si no (letra muy grande en pantalla chica), se recorta en vez de desbordar
     return LayoutBuilder(
       builder: (_, caja) => SingleChildScrollView(
         physics: const NeverScrollableScrollPhysics(),
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: caja.maxHeight.isFinite ? caja.maxHeight : 0),
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: izquierda ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+              children: [
       AnimatedOpacity(
         duration: Mov.normal,
         opacity: anterior.isEmpty ? 0 : 0.38,
-        child: Text(anterior, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 15 * k, fontWeight: FontWeight.w700, color: Colors.white)),
+        child: Text(anterior, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: alinear,
+            style: TextStyle(fontSize: 15 * k * math.max(1, escala * 0.8), fontWeight: FontWeight.w700, fontFamily: fuente, color: tinta)),
       ),
       SizedBox(height: 10 * k),
       AnimatedSwitcher(
         duration: animar ? const Duration(milliseconds: 380) : Duration.zero,
         switchInCurve: Mov.curvaEntrada,
+        layoutBuilder: (actualHijo, previos) => Stack(
+          alignment: izquierda ? Alignment.centerLeft : Alignment.center,
+          children: [...previos, ?actualHijo],
+        ),
         transitionBuilder: (hijo, a) => FadeTransition(
           opacity: a,
           child: SlideTransition(position: Tween(begin: const Offset(0, 0.35), end: Offset.zero).animate(a), child: hijo),
@@ -637,26 +697,26 @@ class _LetraViva extends StatelessWidget {
                 key: ValueKey(indice),
                 blendMode: BlendMode.srcATop,
                 shaderCallback: (r) => LinearGradient(
-                  colors: [Colors.white, Colors.white, Colors.white.withValues(alpha: 0.55)],
+                  colors: [tinta, tinta, tinta.withValues(alpha: clara ? 0.55 : 0.4)],
                   stops: [0, avance, math.min(1, avance + 0.08)],
                 ).createShader(r),
                 child: Text(actual,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: grande.copyWith(color: Colors.white, shadows: [
-                      Shadow(color: acento.withValues(alpha: 0.7), blurRadius: 18 * k),
-                      Shadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 4 * k, offset: Offset(0, 2 * k)),
+                    textAlign: alinear,
+                    style: grande.copyWith(color: tinta, shadows: [
+                      if (resplandor != null) Shadow(color: resplandor.withValues(alpha: 0.7), blurRadius: 18 * k),
+                      if (clara) Shadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 4 * k, offset: Offset(0, 2 * k)),
                     ])),
               ),
       ),
-      TraduccionVersoHistoria(letra: letra, indice: indice, k: k, animar: animar),
+      TraduccionVersoHistoria(letra: letra, indice: indice, k: k, animar: animar, color: tinta, alinear: alinear),
       SizedBox(height: 10 * k),
       AnimatedOpacity(
         duration: Mov.normal,
         opacity: siguiente.isEmpty ? 0 : 0.55,
-        child: Text(siguiente, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 16 * k, fontWeight: FontWeight.w800, color: Colors.white)),
+        child: Text(siguiente, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: alinear,
+            style: TextStyle(fontSize: 16 * k * math.max(1, escala * 0.8), fontWeight: FontWeight.w800, fontFamily: fuente, color: tinta)),
       ),
     ]),
         ),
@@ -736,6 +796,7 @@ Future<List<GrupoHistorias>?> abrirHistorias(
   int grupo = 0,
   bool Function(GrupoHistorias g)? puedeResponder,
   SonidoHistorias? sonido,
+  AccionesDestacada? destacadas,
 }) {
   if (grupos.every((g) => g.vacio)) return Future.value(null);
   return Navigator.of(context, rootNavigator: true).push<List<GrupoHistorias>>(PageRouteBuilder(
@@ -744,12 +805,21 @@ Future<List<GrupoHistorias>?> abrirHistorias(
     transitionDuration: animacionesActivas(context) ? Mov.entrada : Duration.zero,
     reverseTransitionDuration: animacionesActivas(context) ? Mov.normal : Duration.zero,
     pageBuilder: (_, _, _) => VisorHistorias(
-        grupos: grupos, grupo: grupo, api: api, puedeResponder: puedeResponder, sonido: sonido),
+        grupos: grupos, grupo: grupo, api: api, puedeResponder: puedeResponder, sonido: sonido, destacadas: destacadas),
     transitionsBuilder: (_, a, _, hijo) {
       final c = CurvedAnimation(parent: a, curve: Mov.curvaEntrada);
       return FadeTransition(opacity: c, child: ScaleTransition(scale: Tween(begin: 0.94, end: 1.0).animate(c), child: hijo));
     },
   ));
+}
+
+/// Lo que se hace con una historia destacada desde el visor (historias_destacadas_ui.dart lo arma).
+/// Cada acción devuelve true si salió bien.
+class AccionesDestacada {
+  const AccionesDestacada({this.quitar, this.portada, this.reportar});
+  final Future<bool> Function(GrupoHistorias g, Historia h)? quitar;
+  final Future<bool> Function(GrupoHistorias g, Historia h)? portada;
+  final Future<bool> Function(Historia h)? reportar;
 }
 
 class VisorHistorias extends StatefulWidget {
@@ -762,12 +832,20 @@ class VisorHistorias extends StatefulWidget {
     this.sonido,
     this.conSonido = true,
     this.conPaleta = true,
+    this.destacadas,
+    this.destacadasApi,
   });
 
   final List<GrupoHistorias> grupos;
   final HistoriasApi? api;
   final int grupo;
   final bool Function(GrupoHistorias g)? puedeResponder;
+
+  /// Lo que se puede hacer con una historia destacada (quitarla, ponerla de portada, reportarla).
+  final AccionesDestacada? destacadas;
+
+  /// Para «Destacar» una historia mía (sin esto se usa la de la sesión).
+  final DestacadasApi? destacadasApi;
 
   /// Para las pruebas: el sonido a usar (o [conSonido] falso para no tocar el reproductor).
   final SonidoHistorias? sonido;
@@ -844,8 +922,9 @@ class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProvide
       ..stop()
       ..duration = h.largo
       ..value = 0;
-    if (!h.esMia && !h.vista) unawaited(widget.api?.ver(h.id));
-    _cargarLikes(h.id);
+    // las destacadas no se anotan como vistas ni llevan me gusta (su id no es el de una historia de 24 h)
+    if (!h.esMia && !h.vista && !h.destacada) unawaited(widget.api?.ver(h.id));
+    if (!h.destacada) _cargarLikes(h.id);
     sec.marcarVista();
     setState(() {
       cargando = _sonido != null;
@@ -1049,6 +1128,69 @@ class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProvide
     }
   }
 
+  /// Guardar esta historia mía en una destacada (beneficio de donador; sin él, la invitación).
+  Future<void> _destacar() async {
+    final h = actual;
+    final r = await _conPausa(() => destacarHistoria(context, h, api: widget.destacadasApi));
+    if (mounted && r != null) _avisar(r);
+  }
+
+  Future<void> _quitarDestacada() async {
+    final f = widget.destacadas?.quitar;
+    if (f == null) return;
+    final g = sec.actualGrupo;
+    final h = actual;
+    final si = await _conPausa(() => confirmar(context, '¿Quitarla de «${g.titulo}»?',
+        'Deja de verse en esta destacada. La historia de 24 horas no se toca.', si: 'Quitar'));
+    if (si != true || !mounted) return;
+    bool ok;
+    try {
+      ok = await f(g, h);
+    } catch (e) {
+      if (mounted) _avisar(Social.error(e));
+      return;
+    }
+    if (!ok || !mounted) return;
+    _avisar('Quitada de «${g.titulo}».');
+    if (sec.quitarActual()) {
+      _empezar();
+    } else {
+      cerrar();
+    }
+  }
+
+  Future<void> _portadaDestacada() async {
+    final f = widget.destacadas?.portada;
+    if (f == null) return;
+    final g = sec.actualGrupo;
+    try {
+      if (await f(g, actual) && mounted) _avisar('Ahora es la portada de «${g.titulo}».');
+    } catch (e) {
+      if (mounted) _avisar(Social.error(e));
+    }
+    if (mounted) _seguir();
+  }
+
+  Future<void> _reportarDestacada() async {
+    final f = widget.destacadas?.reportar;
+    if (f == null) return;
+    final h = actual;
+    final si = await _conPausa(() => confirmar(context, '¿Reportar esta historia?',
+        'Si varias personas la reportan, se oculta hasta que el equipo de Caudal la revise.', si: 'Reportar'));
+    if (si != true || !mounted) return;
+    try {
+      if (await f(h) && mounted) _avisar('Gracias. La revisaremos.');
+    } catch (e) {
+      if (mounted) _avisar(Social.error(e));
+    }
+  }
+
+  /// Tocar a alguien etiquetado: su perfil, con la historia en pausa mientras tanto.
+  Future<void> _abrirEtiquetado(String usuario) => _conPausa(() => abrirPerfil(context, usuario));
+
+  Future<void> _verEtiquetados(List<PersonaBreve> etiquetas) =>
+      _conPausa(() => verEtiquetados(context, etiquetas, (u) => abrirPerfil(context, u)));
+
   Future<void> _compartirLetra() async {
     final h = actual;
     if (h.letra.isEmpty) return;
@@ -1138,7 +1280,7 @@ class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProvide
                           AvatarPerfil(nombre: g.persona.visible, fotoUrl: g.persona.fotoUrl, radio: 17, marco: g.persona.marco),
                           const SizedBox(width: 9),
                           Flexible(
-                            child: Text(g.esMio ? 'Tu historia' : g.persona.visible,
+                            child: Text(g.titulo.isNotEmpty ? g.titulo : (g.esMio ? 'Tu historia' : g.persona.visible),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: Colors.white,
@@ -1158,7 +1300,7 @@ class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProvide
                             const Icon(Icons.pause_rounded, size: 18, color: Colors.white),
                           ],
                           const Spacer(),
-                          if (g.esMio)
+                          if (g.esMio || h.destacada)
                             PopupMenuButton<String>(
                               tooltip: 'Más opciones',
                               icon: const Icon(Icons.more_horiz_rounded, color: Colors.white),
@@ -1172,18 +1314,35 @@ class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProvide
                               },
                               onSelected: (v) {
                                 _ocupado = false;
-                                if (v == 'borrar') {
-                                  _borrar();
-                                } else if (v == 'letra') {
-                                  _compartirLetra();
-                                } else {
-                                  _seguir();
+                                switch (v) {
+                                  case 'borrar':
+                                    _borrar();
+                                  case 'letra':
+                                    _compartirLetra();
+                                  case 'destacar':
+                                    _destacar();
+                                  case 'quitar':
+                                    _quitarDestacada();
+                                  case 'portada':
+                                    _portadaDestacada();
+                                  case 'reportar':
+                                    _reportarDestacada();
+                                  default:
+                                    _seguir();
                                 }
                               },
                               itemBuilder: (_) => [
-                                if (h.letra.isNotEmpty)
+                                if (g.esMio && !h.destacada)
+                                  const PopupMenuItem(value: 'destacar', child: Text('Destacar en mi perfil')),
+                                if (g.esMio && h.destacada && widget.destacadas?.portada != null)
+                                  const PopupMenuItem(value: 'portada', child: Text('Usar de portada')),
+                                if (g.esMio && h.letra.isNotEmpty)
                                   const PopupMenuItem(value: 'letra', child: Text('Compartir la letra como tarjeta')),
-                                const PopupMenuItem(value: 'borrar', child: Text('Borrar historia')),
+                                if (g.esMio && h.destacada && widget.destacadas?.quitar != null)
+                                  PopupMenuItem(value: 'quitar', child: Text('Quitar de «${g.titulo}»')),
+                                if (g.esMio && !h.destacada) const PopupMenuItem(value: 'borrar', child: Text('Borrar historia')),
+                                if (!g.esMio && h.destacada && widget.destacadas?.reportar != null)
+                                  const PopupMenuItem(value: 'reportar', child: Text('Reportar esta historia')),
                               ],
                             ),
                           IconButton(
@@ -1225,19 +1384,36 @@ class VisorHistoriasState extends State<VisorHistorias> with SingleTickerProvide
                     alignment: Alignment.bottomCenter,
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(12, 0, 12, abajo + 10 + MediaQuery.viewInsetsOf(context).bottom),
-                      child: g.esMio
-                          ? _PieMio(historia: h, alVistas: _verVistas, likes: likes[h.id], alLikes: _verLikes)
-                          : responder
-                              ? _PieResponder(
-                                  campo: _campo,
-                                  foco: _foco,
-                                  nombre: g.persona.visible,
-                                  escribiendo: _escribiendo,
-                                  alEnviar: _responder,
-                                  likes: likes[h.id],
-                                  alMeGusta: _meGusta,
-                                )
-                              : _PieCancion(historia: h, likes: likes[h.id], alMeGusta: _meGusta),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        // con quién (encima del pie, lejos de la letra y de los controles)
+                        if (h.etiquetas.isNotEmpty && !_escribiendo)
+                          Container(
+                            key: ValueKey('etiquetas_${h.id}'),
+                            width: double.infinity,
+                            alignment: Alignment.centerLeft,
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: EtiquetasSobreHistoria(
+                              etiquetas: h.etiquetas,
+                              alTocar: _abrirEtiquetado,
+                              alVerTodas: () => _verEtiquetados(h.etiquetas),
+                            ),
+                          ),
+                        h.destacada
+                            ? _PieCancion(historia: h)
+                            : g.esMio
+                            ? _PieMio(historia: h, alVistas: _verVistas, likes: likes[h.id], alLikes: _verLikes, alDestacar: _destacar)
+                            : responder
+                                ? _PieResponder(
+                                    campo: _campo,
+                                    foco: _foco,
+                                    nombre: g.persona.visible,
+                                    escribiendo: _escribiendo,
+                                    alEnviar: _responder,
+                                    likes: likes[h.id],
+                                    alMeGusta: _meGusta,
+                                  )
+                                : _PieCancion(historia: h, likes: likes[h.id], alMeGusta: _meGusta),
+                      ]),
                     ),
                   ),
                 ),
@@ -1306,14 +1482,47 @@ class _PieCancion extends StatelessWidget {
 }
 
 class _PieMio extends StatelessWidget {
-  const _PieMio({required this.historia, required this.alVistas, this.likes, this.alLikes});
+  const _PieMio({required this.historia, required this.alVistas, this.likes, this.alLikes, this.alDestacar});
   final Historia historia;
   final VoidCallback alVistas;
   final MeGustaHistoria? likes;
   final VoidCallback? alLikes;
 
+  /// «Destacar»: guardarla en una destacada del perfil (beneficio de donador).
+  final VoidCallback? alDestacar;
+
   @override
   Widget build(BuildContext context) {
+    final fila = _fila();
+    if (alDestacar == null) return fila;
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+      Semantics(
+        button: true,
+        label: 'Destacar esta historia en tu perfil',
+        excludeSemantics: true,
+        child: Material(
+          color: Colors.black.withValues(alpha: 0.35),
+          shape: StadiumBorder(side: BorderSide(color: const Color(0xFFFFCF5A).withValues(alpha: 0.55))),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: alDestacar,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.bookmark_add_rounded, size: 17, color: Color(0xFFFFE08A)),
+                SizedBox(width: 6),
+                Text('Destacar', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 8),
+      fila,
+    ]);
+  }
+
+  Widget _fila() {
     final n = historia.vistas ?? 0;
     final horas = historia.horasRestantes();
     final total = likes?.total;
@@ -1358,9 +1567,14 @@ class _PieMio extends StatelessWidget {
       ),
       const Spacer(),
       if (horas > 0)
-        Text(horas == 1 ? 'Queda menos de 1 hora' : 'Quedan $horas h',
-            style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 12.5, fontWeight: FontWeight.w600,
-                shadows: const [Shadow(color: Colors.black54, blurRadius: 6)])),
+        Flexible(
+          child: Text(horas == 1 ? 'Queda menos de 1 hora' : 'Quedan $horas h',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 12.5, fontWeight: FontWeight.w600,
+                  shadows: const [Shadow(color: Colors.black54, blurRadius: 6)])),
+        ),
     ]);
   }
 }
@@ -1629,11 +1843,15 @@ class CrearHistoriaPagina extends StatefulWidget {
     this.conSonido = true,
     this.conPaleta = true,
     this.animar = true,
+    this.cargarAmigos,
   });
 
   final HistoriasApi? api;
   final Json pista;
   final CargarLetra? cargarLetra;
+
+  /// Para las pruebas: de dónde salen los amigos que se pueden etiquetar.
+  final CargarAmigos? cargarAmigos;
   final SonidoHistorias? sonido;
   final bool conSonido;
   final bool conPaleta;
@@ -1654,6 +1872,9 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
   String? emoji;
   String estilo = 'portada';
   final texto = TextEditingController();
+
+  /// Amigos etiquetados (se mandan al publicar).
+  List<PersonaBreve> etiquetas = const [];
   bool publicando = false;
   String? error;
   bool escuchando = false;
@@ -1685,6 +1906,7 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
         letra: letraDelTramo(lineas, inicio),
         esMia: true,
         vista: true,
+        etiquetas: etiquetas,
       );
 
   @override
@@ -1692,6 +1914,10 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
     super.initState();
     if (widget.animar) _previa.repeat();
     texto.addListener(() => setState(() {}));
+    // las tipografías de los diseños nuevos, para que las miniaturas salgan ya con ellas
+    unawaited(cargarFuentesDisenos().then((_) {
+      if (mounted) setState(() {});
+    }));
     _prepararCancion();
   }
 
@@ -1785,9 +2011,16 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
     await _escucharDeNuevo();
   }
 
+  /// ¿Eligió un diseño exclusivo sin tener beneficios? (se ve en la vista previa, pero no se publica)
+  bool get exclusivoBloqueado => DisenosHistoria.esExclusivo(estilo) && !Premium.i.activo;
+
   Future<void> publicar() async {
     final api = widget.api;
     if (api == null || publicando) return;
+    if (exclusivoBloqueado) {
+      setState(() => error = 'Ese diseño es exclusivo de donadores. Elige otro o dona para usarlo.');
+      return;
+    }
     final b = borrador;
     setState(() {
       publicando = true;
@@ -1795,7 +2028,8 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
     });
     try {
       final h = await api.publicar(
-          cancion: b.cancion, inicio: b.inicio, texto: b.texto, emoji: b.emoji, estilo: b.estilo, letra: b.letra);
+          cancion: b.cancion, inicio: b.inicio, texto: b.texto, emoji: b.emoji, estilo: b.estilo, letra: b.letra,
+          etiquetas: [for (final p in etiquetas) p.usuario]);
       if (!mounted) return;
       escuchando = false;
       await _sonido?.cerrar();
@@ -1879,6 +2113,12 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
                           builder: (_, _) => BarrasProgreso(total: 1, actual: 0, avance: _previa.value),
                         ),
                       ),
+                      if (DisenosHistoria.esExclusivo(estilo))
+                        Positioned(
+                          top: 22,
+                          right: 10,
+                          child: _SelloExclusivo(bloqueado: exclusivoBloqueado),
+                        ),
                       Positioned(
                         left: 0,
                         right: 0,
@@ -2050,26 +2290,68 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
               ],
             ),
             const SizedBox(height: 14),
-            // estilo
+            // etiquetar amigos
             _TarjetaCreador(
-              icono: Icons.palette_rounded,
-              titulo: 'Colores',
+              icono: Icons.person_add_alt_1_rounded,
+              titulo: 'Con quién',
               color: colores.acento,
               children: [
-                SizedBox(
-                  height: 84,
-                  child: ListView(scrollDirection: Axis.horizontal, children: [
-                    for (final e in PaletaHistorias.estilos)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 12),
-                        child: _MuestraEstilo(
-                          estilo: e,
-                          paleta: _paleta,
-                          elegido: estilo == e,
-                          alPulsar: () => setState(() => estilo = e),
-                        ),
-                      ),
-                  ]),
+                const Text('Etiqueta a tus amigos: les llegará un aviso y saldrán en tu historia.', style: estiloDetalle),
+                const SizedBox(height: 10),
+                EditorEtiquetas(
+                  etiquetas: etiquetas,
+                  tope: Etiquetas.maxHistoria,
+                  color: colores.acento,
+                  cargar: widget.cargarAmigos,
+                  activo: !publicando,
+                  alCambiar: (l) => setState(() => etiquetas = l),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // el diseño: la historia de verdad en pequeño con cada uno
+            _TarjetaCreador(
+              icono: Icons.auto_awesome_rounded,
+              titulo: 'Diseño',
+              color: colores.acento,
+              extra: Text(ColoresHistoria.nombre(estilo), style: TextStyle(fontWeight: FontWeight.w800, color: colores.acento)),
+              children: [
+                _SelectorExclusivosHistoria(
+                  historia: b,
+                  paleta: _paleta,
+                  elegido: estilo,
+                  desbloqueado: Premium.i.activo,
+                  alElegir: (e) => setState(() {
+                    estilo = e;
+                    error = null;
+                  }),
+                ),
+                if (exclusivoBloqueado)
+                  Container(
+                    key: const ValueKey('invitacion_exclusivo'),
+                    margin: const EdgeInsets.only(top: 4, bottom: 10),
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFCF5A).withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFFFCF5A).withValues(alpha: 0.35)),
+                    ),
+                    child: Column(children: [
+                      Text('«${DisenosHistoria.nombre(estilo)}» es de donadores. Así se vería tu historia; '
+                          'para compartirla con este diseño, dona o canjea un código de prueba.',
+                          textAlign: TextAlign.center, style: estiloDetalle),
+                      const AvisoDonar(),
+                    ]),
+                  ),
+                const SizedBox(height: 6),
+                _SelectorDisenoHistoria(
+                  historia: b,
+                  paleta: _paleta,
+                  elegido: estilo,
+                  alElegir: (e) => setState(() {
+                    estilo = e;
+                    error = null;
+                  }),
                 ),
               ],
             ),
@@ -2107,13 +2389,35 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
             child: _BotonCompartirHistoria(
               colores: colores,
               publicando: publicando,
-              alPulsar: publicando || widget.api == null ? null : publicar,
+              alPulsar: publicando || widget.api == null || exclusivoBloqueado ? null : publicar,
             ),
           ),
         ),
       ]),
     );
   }
+}
+
+/// «Exclusivo de donadores» sobre la vista previa (con candado si aún no se puede usar).
+class _SelloExclusivo extends StatelessWidget {
+  const _SelloExclusivo({required this.bloqueado});
+  final bool bloqueado;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFFFCF5A).withValues(alpha: 0.7)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(bloqueado ? Icons.lock_rounded : Icons.workspace_premium_rounded, size: 13, color: const Color(0xFFFFE08A)),
+          const SizedBox(width: 5),
+          Text(bloqueado ? 'Vista previa' : 'Donador',
+              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+        ]),
+      );
 }
 
 /// Una sección del creador: tarjeta translúcida con su icono y su título.
@@ -2245,47 +2549,6 @@ class _Ficha extends StatelessWidget {
           ),
         ),
       );
-}
-
-class _MuestraEstilo extends StatelessWidget {
-  const _MuestraEstilo({required this.estilo, required this.paleta, required this.elegido, required this.alPulsar});
-  final String estilo;
-  final PaletaPortada? paleta;
-  final bool elegido;
-  final VoidCallback alPulsar;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = ColoresHistoria.de(estilo, paleta);
-    return Semantics(
-      button: true,
-      selected: elegido,
-      label: 'Colores ${ColoresHistoria.nombre(estilo)}',
-      child: GestureDetector(
-        onTap: alPulsar,
-        child: Column(children: [
-          AnimatedContainer(
-            duration: Mov.rapido,
-            width: 54,
-            height: 54,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: c.fondo),
-              border: Border.all(color: elegido ? Colors.white : Colors.transparent, width: 2.5),
-              boxShadow: [if (elegido) BoxShadow(color: c.acento.withValues(alpha: 0.6), blurRadius: 14)],
-            ),
-            child: estilo == 'portada'
-                ? const Icon(Icons.album_rounded, color: Colors.white70, size: 22)
-                : Center(child: Container(width: 14, height: 14, decoration: BoxDecoration(shape: BoxShape.circle, color: c.acento))),
-          ),
-          const SizedBox(height: 6),
-          Text(ColoresHistoria.nombre(estilo),
-              style: TextStyle(fontSize: 11.5, fontWeight: elegido ? FontWeight.w900 : FontWeight.w600,
-                  color: elegido ? C.texto : C.texto2)),
-        ]),
-      ),
-    );
-  }
 }
 
 /// La barra del tramo: la canción entera de lado a lado, una marca por cada línea de la letra (donde

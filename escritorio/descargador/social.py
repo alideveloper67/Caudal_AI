@@ -259,6 +259,41 @@ def mensaje_tras_envio(respuesta, nombre=""):
     return "Solicitud enviada. Cuando la acepte podrán escribirse."
 
 
+# ---- moderación por módulos (supabase/moderadores_modulos.sql)
+# clave -> (nombre, para qué sirve)
+MODULOS_MODERACION = {
+    "revision": ("Revisión de música", "Aprueba o rechaza lo que sube la gente"),
+    "grupos": ("Grupos", "Oculta mensajes y cierra grupos que incumplan las normas"),
+    "mascotas": ("Mascotitas", "Crea mascotitas para toda la comunidad"),
+    "retos": ("Retos DJ", "Oculta sets que no cumplan"),
+}
+
+
+def modulos_limpios(v):
+    """Solo los módulos conocidos, sin repetir y en el orden de siempre."""
+    dados = {str(x).strip() for x in v} if isinstance(v, (list, tuple, set)) else set()
+    return [c for c in MODULOS_MODERACION if c in dados]
+
+
+def usuario_limpio(usuario):
+    return str(usuario or "").strip().lstrip("@").strip().lower()
+
+
+def moderacion_limpia(d):
+    """{"dueno", "modulos"}: un dueño de Caudal tiene todos los módulos siempre."""
+    d = d if isinstance(d, dict) else {}
+    dueno = d.get("dueno") is True
+    return {"dueno": dueno, "modulos": list(MODULOS_MODERACION) if dueno else modulos_limpios(d.get("modulos"))}
+
+
+def moderador_limpio(d):
+    dueno = d.get("dueno") is True
+    usuario = str(d.get("usuario") or "")
+    return {"usuario": usuario, "nombre": str(d.get("nombre") or "").strip() or usuario,
+            "foto_url": str(d.get("foto_url") or ""), "creado": str(d.get("creado") or ""), "dueno": dueno,
+            "modulos": list(MODULOS_MODERACION) if dueno else modulos_limpios(d.get("modulos"))}
+
+
 def explicar(e, que="hacer eso"):
     """Un error contado para personas, sin jerga."""
     if isinstance(e, SinConexion):
@@ -785,6 +820,35 @@ class Social:
             return self.sesion.rpc("soy_moderador") is True
         except ErrorNube:
             return False
+
+    def mi_moderacion(self):
+        """Qué módulos puede moderar esta cuenta: {"dueno": bool, "modulos": [...]}.
+        Si el servidor aún no tiene mi_moderacion, se pregunta lo de siempre (un moderador de antes
+        lo puede todo)."""
+        try:
+            d = self.sesion.rpc("mi_moderacion")
+        except ErrorNube:
+            d = None
+        if isinstance(d, dict):
+            return moderacion_limpia(d)
+        return {"dueno": False, "modulos": list(MODULOS_MODERACION) if self.soy_moderador() else []}
+
+    def puede_moderar(self, modulo):
+        return modulo in self.mi_moderacion()["modulos"]
+
+    def moderadores_lista(self):
+        """Panel «Moderadores» (solo dueños de Caudal)."""
+        return [moderador_limpio(f) for f in (self.sesion.rpc("moderadores_lista") or []) if isinstance(f, dict)]
+
+    def moderador_poner(self, usuario, modulos):
+        """Nombra moderador (o le cambia los módulos); sin módulos deja de serlo. Devuelve la lista."""
+        filas = self.sesion.rpc("moderador_poner", p_usuario=usuario_limpio(usuario),
+                                p_modulos=modulos_limpios(modulos)) or []
+        return [moderador_limpio(f) for f in filas if isinstance(f, dict)]
+
+    def moderador_quitar(self, usuario):
+        filas = self.sesion.rpc("moderador_quitar", p_usuario=usuario_limpio(usuario)) or []
+        return [moderador_limpio(f) for f in filas if isinstance(f, dict)]
 
     def revision_contar(self):
         try:

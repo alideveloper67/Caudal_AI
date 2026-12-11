@@ -1,7 +1,7 @@
 // Notificaciones sociales de Caudal en Android (sin Firebase).
 //
 // Lo nativo (android/.../Novedades.kt y compañía) pregunta las novedades al servidor y decide cómo se
-// muestran: con la app a la vista, aquí dentro (un aviso abajo); con la app cerrada o de fondo, como
+// muestran: con la app a la vista, aquí dentro (un aviso que baja desde arriba, como en WhatsApp); con la app cerrada o de fondo, como
 // notificación de Android. Este archivo es el lado de la app:
 //   * [AjustesNotificaciones]: los interruptores de Ajustes › Notificaciones (lo nativo los lee directo de
 //     shared_preferences, así que valen aunque Caudal esté cerrada),
@@ -33,13 +33,21 @@ class AjustesNotificaciones {
   static const tipos = <TipoAviso>[
     TipoAviso('mensajes', 'Mensajes', 'Cuando un amigo te escribe'),
     TipoAviso('amigos', 'Solicitudes de amistad', 'Cuando alguien quiere ser tu amigo'),
+    TipoAviso('seguidores', 'Nuevos seguidores', '«Ana empezó a seguirte»'),
     TipoAviso('likes', 'Me gusta a tu perfil', '«A Ana le gustó tu perfil»'),
     TipoAviso('reacciones', 'Me gusta a tu nota e historias', 'Cuando le dan me gusta a tu nota o a tus historias'),
     TipoAviso('mural', 'Canciones en tu mural', 'Cuando un amigo te dedica una canción'),
+    TipoAviso('etiquetas', 'Etiquetas', 'Cuando alguien te etiqueta en su historia o en su nota'),
     TipoAviso('grupos', 'Grupos', 'Mensajes nuevos en tus grupos'),
     TipoAviso('grupos_solo_menciones', 'En grupos, solo si me mencionan', 'Cuando escriben @tuusuario',
         defecto: false),
+    // lo lee NotificacionesCaudal.kt: con él apagado, los mensajes de donadores suenan con el sonido normal
+    TipoAviso('tonos_donador', 'Tonos de donadores',
+        'Cuando un donador te escribe, suena con el tono que eligió en vez del sonido normal'),
     TipoAviso('resumen', 'Resumen semanal', 'Los domingos: quién vio y escuchó tu perfil'),
+    TipoAviso('momento', 'Momento Caudal', 'Una vez al día, a una hora sorpresa: comparte lo que suena'),
+    TipoAviso('juegos', 'Juegos', 'Retos de Adivina la canción, partidas de tus grupos, duelos por votar e insignias'),
+    TipoAviso('en_vivo', 'En vivo', 'Cuando alguien que sigues empieza una emisora en vivo'),
   ];
 
   /// «Avisos al instante» (apagado hasta que la persona lo enciende).
@@ -113,28 +121,111 @@ class EstadoAvisos {
   }
 }
 
+/// Un mensaje reciente de la conversación que trae el aviso (del más viejo al más nuevo).
+class MensajeReciente {
+  const MensajeReciente({required this.autor, required this.texto, this.fotoUrl = '', this.ms = 0});
+  final String autor;
+  final String texto;
+  final String fotoUrl;
+  final int ms;
+
+  factory MensajeReciente.desde(Map m) => MensajeReciente(
+        autor: '${m['autor'] ?? ''}',
+        texto: '${m['texto'] ?? ''}',
+        fotoUrl: '${m['foto_url'] ?? ''}',
+        ms: m['ms'] is num ? (m['ms'] as num).toInt() : int.tryParse('${m['ms'] ?? ''}') ?? 0,
+      );
+}
+
 /// Un aviso que llega con la app a la vista.
 class AvisoApp {
-  const AvisoApp({required this.tipo, required this.titulo, required this.texto, required this.enlace});
+  const AvisoApp({
+    required this.tipo,
+    required this.titulo,
+    required this.texto,
+    required this.enlace,
+    this.nombre = '',
+    this.usuario = '',
+    this.fotoUrl = '',
+    this.convTipo = '',
+    this.convId = '',
+    this.esGrupo = false,
+    this.recientes = const [],
+  });
   final String tipo;
   final String titulo;
   final String texto;
   final String enlace;
 
-  factory AvisoApp.desde(Map m) => AvisoApp(
-        tipo: '${m['tipo'] ?? ''}',
-        titulo: '${m['titulo'] ?? ''}',
-        texto: '${m['texto'] ?? ''}',
-        enlace: '${m['enlace'] ?? ''}',
-      );
+  /// La persona (o el nombre del grupo) y su foto; vacíos si lo nativo es viejo.
+  final String nombre;
+  final String usuario;
+  final String fotoUrl;
 
-  /// Una línea para el aviso de abajo: «Ana: hola» o el título solo.
+  /// La conversación para responder desde el aviso: 'chat' | 'grupo' | ''.
+  final String convTipo;
+  final String convId;
+  final bool esGrupo;
+  final List<MensajeReciente> recientes;
+
+  factory AvisoApp.desde(Map m) {
+    final r = m['recientes'];
+    final convTipo = '${m['conv_tipo'] ?? ''}';
+    return AvisoApp(
+      tipo: '${m['tipo'] ?? ''}',
+      titulo: '${m['titulo'] ?? ''}',
+      texto: '${m['texto'] ?? ''}',
+      enlace: '${m['enlace'] ?? ''}',
+      nombre: '${m['nombre'] ?? ''}',
+      usuario: '${m['usuario'] ?? ''}',
+      fotoUrl: '${m['foto_url'] ?? ''}',
+      convTipo: convTipo,
+      convId: '${m['conv_id'] ?? ''}',
+      esGrupo: m['es_grupo'] == true || convTipo == 'grupo',
+      recientes: [if (r is List) for (final x in r) if (x is Map) MensajeReciente.desde(x)],
+    );
+  }
+
+  /// ¿Es un mensaje de un chat o de un grupo?
+  bool get esMensaje => tipo == 'mensaje' || tipo == 'grupo' || tipo == 'mencion';
+
+  /// Se puede responder desde el aviso (sabemos a qué chat o grupo).
+  bool get respondible => esMensaje && (convTipo == 'chat' || convTipo == 'grupo') && convId.isNotEmpty;
+
+  /// El último mensaje (si lo nativo mandó los recientes).
+  MensajeReciente? get ultimo => recientes.isEmpty ? null : recientes.last;
+
+  /// Una línea: «Ana · hola» o el título solo.
   String get linea {
-    if (tipo == 'mensaje' || tipo == 'grupo' || tipo == 'mencion') {
+    if (esMensaje) {
       return texto.isEmpty ? titulo : '$titulo · $texto';
     }
     return titulo;
   }
+
+  /// La cabecera del aviso grande: el nombre, o «Grupo · Autor» en grupos.
+  String get cabecera {
+    if (esGrupo && esMensaje) {
+      final grupo = nombre.isNotEmpty ? nombre : titulo;
+      final autor = ultimo?.autor ?? '';
+      return autor.isEmpty ? grupo : '$grupo · $autor';
+    }
+    if (tipo == 'mensaje') return nombre.isNotEmpty ? nombre : titulo;
+    return titulo;
+  }
+
+  /// El cuerpo del aviso grande: el último mensaje (sin «Autor:» en grupos), o el texto.
+  String get cuerpo {
+    final u = ultimo;
+    if (esMensaje && u != null && u.texto.isNotEmpty) return u.texto;
+    return texto;
+  }
+
+  /// La foto que va en el aviso: en grupos, la del autor del último mensaje.
+  String get foto => esGrupo ? (ultimo?.fotoUrl ?? fotoUrl) : fotoUrl;
+
+  /// El nombre para la inicial del avatar.
+  String get nombreFoto => esGrupo ? (ultimo?.autor ?? nombre) : (nombre.isNotEmpty ? nombre : titulo);
 }
 
 /// El canal con lo nativo. Fuera de Android no hace nada.
@@ -155,6 +246,9 @@ class Novedades {
   /// lo escucha para poner al día su número en el acto, sin esperar a su sondeo.
   static final ValueNotifier<int> pulsoMensajes = ValueNotifier<int>(0);
 
+  /// Sube cuando llega el aviso del Momento Caudal: la tarjeta de Inicio se pone al día en el acto.
+  static final ValueNotifier<int> pulsoMomento = ValueNotifier<int>(0);
+
   static void iniciar() {
     if (!soportado || _iniciado) return;
     _iniciado = true;
@@ -162,6 +256,7 @@ class Novedades {
       if (llamada.method == 'novedad') {
         final l = [for (final x in (llamada.arguments as List? ?? const [])) if (x is Map) AvisoApp.desde(x)];
         if (l.any((a) => a.tipo == 'mensaje' || a.tipo == 'grupo' || a.tipo == 'mencion')) pulsoMensajes.value++;
+        if (l.any((a) => a.tipo == 'momento')) pulsoMomento.value++;
         final m = mostrar;
         if (m == null || l.isEmpty || !VidaApp.primerPlano.value) return false;
         return m(l);
@@ -220,7 +315,7 @@ class Novedades {
 /// A dónde lleva tocar un aviso: caudal://aviso?ir=chat&chat=...&usuario=...
 class DestinoAviso {
   const DestinoAviso(this.ir, [this.datos = const {}]);
-  final String ir; // chat, solicitudes, perfil, mural, grupo, ajustes
+  final String ir; // chat, solicitudes, perfil, mural, grupo, etiqueta, seguidor, seguidores, jugar, momento, emisora, ajustes
   final Map<String, String> datos;
 
   static DestinoAviso? leer(String enlace) {

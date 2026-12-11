@@ -6,7 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../nucleo/reto_dj.dart';
 import '../../nucleo/set_grabado.dart';
-import '../../nucleo/social.dart' show Subida;
+import '../../nucleo/social.dart' show MiModeracion, ModuloModeracion, Subida;
 import '../comunes.dart';
 import '../servicios.dart';
 import '../tema.dart';
@@ -17,7 +17,7 @@ import 'platos_pagina.dart';
 /// subes a la Comunidad y lo inscribes aquí. La gente vota (hasta 3 sets) y el lunes se reparten
 /// las insignias de oro, plata y bronce. Las semanas se crean solas.
 class RetoDjPagina extends StatefulWidget {
-  const RetoDjPagina({super.key, this.api, this.setsGrabados, this.lunes});
+  const RetoDjPagina({super.key, this.api, this.setsGrabados, this.lunes, this.moderacion});
 
   /// Para las pruebas (en la app se usa la sesión de la cuenta).
   final RetoDjApi? api;
@@ -25,6 +25,9 @@ class RetoDjPagina extends StatefulWidget {
 
   /// Ver una semana pasada (aaaa-mm-dd del lunes) en vez de la actual.
   final String? lunes;
+
+  /// Para las pruebas: qué puede moderar la cuenta (en la app se pregunta a la base).
+  final Future<MiModeracion> Function()? moderacion;
 
   @override
   State<RetoDjPagina> createState() => _RetoDjPaginaState();
@@ -38,6 +41,24 @@ class _RetoDjPaginaState extends State<RetoDjPagina> {
   bool _cargando = true;
   final Set<int> _votando = {};
 
+  /// Módulo «Retos DJ» de la moderación de Caudal: puede ocultar sets.
+  bool _moderoRetos = false;
+
+  /// Sets que ocultó esta persona en esta visita (se ven al momento, antes de recargar). Los ocultos de
+  /// antes llegan del servidor en `SemanaReto.ocultos` (solo a quien modera retos).
+  final List<SetReto> _ocultados = [];
+
+  /// Todos los ocultos que se pueden devolver: los del servidor más los de esta visita, sin repetir.
+  List<SetReto> get _todosOcultos {
+    final enRanking = {for (final x in _semana?.sets ?? const <SetReto>[]) x.id};
+    final vistos = <int>{};
+    return [
+      for (final x in [...?_semana?.ocultos, ..._ocultados])
+        if (!enRanking.contains(x.id) && vistos.add(x.id)) x,
+    ];
+  }
+  final Set<int> _moderando = {};
+
   bool get _pasada => widget.lunes != null;
 
   @override
@@ -50,6 +71,59 @@ class _RetoDjPaginaState extends State<RetoDjPagina> {
       if (sesion != null && sesion.acceso.isNotEmpty) _api = RetoDjApi.de(sesion);
     }
     Future.microtask(_cargar);
+    Future.microtask(_mirarModeracion);
+  }
+
+  Future<void> _mirarModeracion() async {
+    try {
+      final f = widget.moderacion ?? (mounted ? socialDe(context)?.miModeracion : null);
+      if (f == null) return;
+      final m = await f();
+      if (mounted && m.tiene(ModuloModeracion.retos)) setState(() => _moderoRetos = true);
+    } catch (_) {}
+  }
+
+  Future<void> _ocultarSet(SetReto x) async {
+    final api = _api;
+    if (api == null || _moderando.contains(x.id)) return;
+    if (!await confirmar(context, 'Ocultar este set',
+        '«${x.titulo}» de ${x.autor.visible} sale del reto: nadie más lo verá en el ranking ni podrá votarlo, y no '
+        'entra en las insignias. Su autor lo sigue viendo. La canción sigue en la Comunidad.',
+        si: 'Ocultar set')) {
+      return;
+    }
+    setState(() => _moderando.add(x.id));
+    try {
+      final s = await api.ocultarSet(x.id);
+      if (!mounted) return;
+      setState(() {
+        if (s != null) _semana = s;
+        _ocultados.removeWhere((o) => o.id == x.id);
+        _ocultados.add(x);
+      });
+      _avisar('Set oculto: ya no sale en el reto.');
+    } catch (e) {
+      if (mounted) _avisar(mensajeErrorReto(e));
+    }
+    if (mounted) setState(() => _moderando.remove(x.id));
+  }
+
+  Future<void> _mostrarSet(SetReto x) async {
+    final api = _api;
+    if (api == null || _moderando.contains(x.id)) return;
+    setState(() => _moderando.add(x.id));
+    try {
+      final s = await api.ocultarSet(x.id, oculto: false);
+      if (!mounted) return;
+      setState(() {
+        if (s != null) _semana = s;
+        _ocultados.removeWhere((o) => o.id == x.id);
+      });
+      _avisar('El set vuelve a estar en el reto.');
+    } catch (e) {
+      if (mounted) _avisar(mensajeErrorReto(e));
+    }
+    if (mounted) setState(() => _moderando.remove(x.id));
   }
 
   Future<void> _cargar() async {
@@ -281,7 +355,25 @@ class _RetoDjPaginaState extends State<RetoDjPagina> {
                 set: x,
                 alEscuchar: () => _escucharSet(x),
                 alVotar: !s.abierto || x.mio || (!x.vote && s.votosLibres == 0) || _votando.contains(x.id) ? null : () => _votar(x),
+                alOcultar: _moderoRetos && !_moderando.contains(x.id) ? () => _ocultarSet(x) : null,
               ),
+          if (_moderoRetos && _todosOcultos.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const Text('Sets ocultos', style: estiloTituloSeccion),
+            const Text('Ya no salen en el reto. Si fue un error, puedes devolverlos.', style: estiloSecundario),
+            const SizedBox(height: 6),
+            for (final x in _todosOcultos)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.visibility_off_rounded),
+                title: Text(x.titulo, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(x.autor.visible, maxLines: 1, overflow: TextOverflow.ellipsis, style: estiloSecundario),
+                trailing: TextButton(
+                  onPressed: _moderando.contains(x.id) ? null : () => _mostrarSet(x),
+                  child: const Text('Volver a mostrar'),
+                ),
+              ),
+          ],
           if (_historia.isNotEmpty) ...[
             const SizedBox(height: 20),
             const Text('Semanas anteriores', style: estiloTituloSeccion),
@@ -298,7 +390,8 @@ class _RetoDjPaginaState extends State<RetoDjPagina> {
                     style: estiloSecundario),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => RetoDjPagina(api: _api, setsGrabados: widget.setsGrabados, lunes: h.semana))),
+                    builder: (_) => RetoDjPagina(api: _api, setsGrabados: widget.setsGrabados, lunes: h.semana,
+                        moderacion: widget.moderacion))),
               ),
           ],
         ],
@@ -339,10 +432,13 @@ class _Medalla extends StatelessWidget {
 }
 
 class _FilaSet extends StatelessWidget {
-  const _FilaSet({required this.set, required this.alEscuchar, this.alVotar});
+  const _FilaSet({required this.set, required this.alEscuchar, this.alVotar, this.alOcultar});
   final SetReto set;
   final VoidCallback alEscuchar;
   final VoidCallback? alVotar;
+
+  /// Solo para quien modera los retos.
+  final VoidCallback? alOcultar;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -363,6 +459,21 @@ class _FilaSet extends StatelessWidget {
                 color: set.vote ? C.acento : null, semanticLabel: set.vote ? 'Quitar mi voto' : 'Votar'),
             label: Text('${set.votos}'),
           ),
+          if (alOcultar != null)
+            PopupMenuButton<String>(
+              tooltip: 'Moderar este set',
+              onSelected: (_) => alOcultar!(),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'ocultar',
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.visibility_off_rounded),
+                    title: Text('Ocultar set'),
+                  ),
+                ),
+              ],
+            ),
         ]),
       );
 }

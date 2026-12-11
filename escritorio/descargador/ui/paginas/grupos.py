@@ -540,6 +540,7 @@ class PaginaGrupos(QWidget):
         self.actual = dict(g)
         self.mensajes = []
         self.encuestas, self.tarjetas, self.cajas, self._sin_encuesta = {}, {}, {}, set()
+        self.horas_mias, self.vistos = {}, {}     # «Visto por N» de mis mensajes (supabase/visto_mensajes.sql)
         self.et_grupo.setText(f"{_html(g.get('nombre'))}  <span style='color:{C['texto3']};font-size:13px;"
                               f"font-weight:600'>{'Privado' if g.get('tipo') == 'privado' else 'Abierto'} · "
                               f"{_personas(g.get('miembros'))}</span>")
@@ -585,6 +586,7 @@ class PaginaGrupos(QWidget):
             _borrar_layout(self.lay)
             self.lay.addStretch(1)
             self.mensajes = []
+            self.horas_mias = {}
         ids = {m["id"] for m in self.mensajes}
         nuevos = [m for m in lista if m["id"] not in ids]
         for m in nuevos:
@@ -603,7 +605,34 @@ class PaginaGrupos(QWidget):
             en_segundo_plano(self.api.leido, gid, dueno=self)
             barra = self.scroll.verticalScrollBar()
             QTimer.singleShot(40, lambda: barra.setValue(barra.maximum()))
+            if todo or any(not m.get("mio") for m in nuevos):
+                self._pedir_vistos(gid)
         self._pedir_encuestas(gid, nuevos)
+
+    # ------------------------------------------------------------ «visto por N»
+    def _pedir_vistos(self, gid):
+        ids = list(getattr(self, "horas_mias", {}))
+        if not ids:
+            return
+        en_segundo_plano(self.api.vistos, gid, ids, ok=lambda r, gid=gid: self._llegan_vistos(gid, r),
+                         error=lambda _e: None, dueno=self)
+
+    def _falta_ver(self):
+        ultimos = sorted(getattr(self, "horas_mias", {}))[-30:]
+        return any(self.vistos.get(i, (0, 1))[0] < self.vistos.get(i, (0, 1))[1] for i in ultimos)
+
+    def _llegan_vistos(self, gid, r):
+        if not self.actual or self.actual["id"] != gid:
+            return
+        for mid, (vistos, total) in r.items():
+            if self.vistos.get(mid) == (vistos, total) or mid not in self.horas_mias:
+                continue
+            self.vistos[mid] = (vistos, total)
+            et, base = self.horas_mias[mid]
+            try:
+                et.setText(f"{base}  {G.texto_vistos(vistos, total)}")
+            except RuntimeError:
+                self.horas_mias.pop(mid, None)
 
     def _nuevos(self):
         if not self.actual or not self.isVisible() or self._enviando:
@@ -614,6 +643,9 @@ class PaginaGrupos(QWidget):
                          error=lambda _e: None, dueno=self, urgente=True)
         # los votos de las encuestas abiertas, cada 3 vueltas (unos 9 s)
         self._vueltas += 1
+        # «Visto por N»: cada 6 s mientras a alguno de mis mensajes le falta gente; si no, cada 30 s
+        if self._vueltas % (2 if self._falta_ver() else 10) == 0:
+            self._pedir_vistos(gid)
         if self._vueltas % 3 == 0:
             abiertas = sorted(mid for mid, e in self.encuestas.items() if e.get("abierta"))[-30:]
             if abiertas:
@@ -753,6 +785,10 @@ class PaginaGrupos(QWidget):
             fila_ext.addStretch(1)
         self.lay.insertLayout(self.lay.count() - 1, fila_ext)
         caja._hora = hora
+        if mio and not pendiente and int(m.get("id") or 0) > 0 and hasattr(self, "horas_mias"):
+            self.horas_mias[int(m["id"])] = (hora, pie)
+            if int(m["id"]) in self.vistos:
+                hora.setText(f"{pie}  {G.texto_vistos(*self.vistos[int(m['id'])])}")
         if not pendiente and G.parece_encuesta(m):
             self.cajas[m["id"]] = caja
             if m["id"] in self.encuestas:

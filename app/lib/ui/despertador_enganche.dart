@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../nucleo/despertador_control.dart';
 import '../nucleo/letra_pantalla_bloqueo.dart';
+import '../nucleo/pantalla_bloqueo_caudal.dart';
 import '../reproduccion/al_conectar_bluetooth.dart';
 import '../reproduccion/widget_letra.dart';
 import 'paginas/despertador_sonando.dart';
@@ -18,6 +19,8 @@ VigiaDespertador? _vigia;
 void engancharDespertador(Servicios s, GlobalKey<NavigatorState> navegador) {
   if (!kIsWeb) {
     LetraEnBloqueo.i.enlazar(s.reproductor);
+    // Android, donadores: la pantalla de bloqueo de Caudal (solo hace algo si está encendida)
+    PantallaBloqueoCaudal.i.enlazar(s.reproductor);
     // Android: el widget grande con la letra y «Al conectar el Bluetooth › Seguir con lo último»
     LetraWidget.i.enlazar(s.reproductor);
     AlConectarBluetooth.enlazar(s.reproductor);
@@ -33,6 +36,7 @@ void engancharDespertador(Servicios s, GlobalKey<NavigatorState> navegador) {
 void soltarDespertador() {
   if (!kIsWeb) {
     LetraEnBloqueo.i.soltar();
+    PantallaBloqueoCaudal.i.soltar();
     LetraWidget.i.soltar();
     AlConectarBluetooth.soltar();
   }

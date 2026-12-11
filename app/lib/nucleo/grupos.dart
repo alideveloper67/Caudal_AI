@@ -531,6 +531,11 @@ class Grupos {
 
   Future<void> borrar(String grupo) => sesion.rpc('grupo_borrar', {'p_grupo': grupo});
 
+  /// Moderación de Caudal (módulo «grupos»): cierra un grupo entero (nadie puede escribir ni crear
+  /// encuestas y deja de salir en Explorar) o lo reabre. El dueño del grupo no puede: lo decide la base.
+  Future<void> cerrar(String grupo, {bool cerrado = true}) =>
+      sesion.rpc('grupo_cerrar', {'p_grupo': grupo, 'p_cerrar': cerrado});
+
   // ---------------------------------------------------------------- encuestas
 
   /// Publica una encuesta: vuelve el mensaje (con su texto para apps viejas) y la encuesta.
@@ -565,4 +570,73 @@ class Grupos {
 
   Future<Encuesta> cerrarEncuesta(int encuesta) async =>
       Encuesta.desde(await sesion.rpc('grupo_encuesta_cerrar', {'p_encuesta': encuesta}) as Map);
+
+  // ---------------------------------------------------------------- «visto» (supabase/visto_mensajes.sql)
+
+  /// ¿La base ya tiene el «visto»? Si responde con un error (base vieja), este grupo se ve como siempre.
+  bool _conVisto = true;
+
+  /// Cuántos vieron MIS mensajes (por id). Vacío con una base vieja o sin conexión.
+  Future<Map<int, VistosGrupo>> vistos(String grupo, Iterable<int> mios) async {
+    final ids = mios.where((i) => i > 0).toSet().toList()..sort();
+    if (!_conVisto || ids.isEmpty) return {};
+    try {
+      final l = _filas(await sesion.rpc('grupo_vistos', {'p_grupo': grupo, 'p_ids': ids.reversed.take(100).toList()}));
+      return {for (final d in l) (d['id'] as num).toInt(): VistosGrupo.desde(d)};
+    } on SinConexion {
+      return {};
+    } on ErrorNube {
+      _conVisto = false;
+      return {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// «Info del mensaje»: quién lo vio y cuándo, y a quién le falta (solo de mis mensajes).
+  Future<InfoMensajeGrupo> infoMensaje(int mensaje) async =>
+      InfoMensajeGrupo.desde(await sesion.rpc('grupo_visto_mensaje', {'p_mensaje': mensaje}));
+}
+
+/// «Visto por 3»: cuántos lo vieron de cuántos podían verlo (los miembros que ya estaban al mandarlo).
+class VistosGrupo {
+  const VistosGrupo(this.vistos, this.total);
+  final int vistos;
+  final int total;
+
+  static VistosGrupo desde(Map d) => VistosGrupo((d['vistos'] as num?)?.toInt() ?? 0, (d['total'] as num?)?.toInt() ?? 0);
+
+  /// El texto bajo el mensaje («» si todavía nadie lo vio).
+  String get texto => vistos <= 0
+      ? ''
+      : total > 1 && vistos >= total
+          ? 'Visto por todos'
+          : 'Visto por $vistos';
+
+  @override
+  bool operator ==(Object other) => other is VistosGrupo && other.vistos == vistos && other.total == total;
+
+  @override
+  int get hashCode => Object.hash(vistos, total);
+}
+
+class InfoMensajeGrupo {
+  const InfoMensajeGrupo({this.total = 0, this.vistos = const [], this.faltan = const []});
+  final int total;
+
+  /// Quién lo vio y cuándo (la hora puede faltar en lo muy viejo), lo más reciente primero.
+  final List<(Autor, DateTime?)> vistos;
+  final List<Autor> faltan;
+
+  static InfoMensajeGrupo desde(Object? r) {
+    if (r is! Map) return const InfoMensajeGrupo();
+    return InfoMensajeGrupo(
+      total: (r['total'] as num?)?.toInt() ?? 0,
+      vistos: [
+        for (final v in (r['vistos'] as List? ?? const []))
+          if (v is Map) (Autor.desde(v), v['cuando'] == null ? null : DateTime.tryParse('${v['cuando']}')?.toLocal())
+      ],
+      faltan: [for (final v in (r['faltan'] as List? ?? const [])) if (v is Map) Autor.desde(v)],
+    );
+  }
 }

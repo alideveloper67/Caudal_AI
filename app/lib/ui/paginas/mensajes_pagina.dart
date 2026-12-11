@@ -26,6 +26,7 @@ import 'historias_ui.dart' show RespuestaHistoriaEnChat;
 import 'lista_compartida_pagina.dart';
 import 'lista_compartir.dart';
 import 'perfil_comun.dart';
+import 'visto_ui.dart';
 
 /// El chat de la cuenta (null sin sesión: se entró sin internet).
 Chat? chatDe(BuildContext context) {
@@ -179,11 +180,20 @@ class _MensajesPaginaState extends State<MensajesPagina> {
                         return ListTile(
                           contentPadding: const EdgeInsets.symmetric(horizontal: Esp.lado, vertical: 4),
                           leading: AvatarPerfil(nombre: c.visible, fotoUrl: c.fotoUrl, marco: c.marco, userId: c.otro, radio: 24),
-                          title: NombreConColor(c.visible, usuario: c.usuario, efecto: c.efectoNombre,
+                          title: NombreConColor(c.visible, usuario: c.usuario, efecto: c.efectoNombre, insignia: true,
                               estilo: TextStyle(fontWeight: c.sinLeer > 0 ? FontWeight.w900 : FontWeight.w700)),
                           subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                            Text(c.vistaPrevia, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: c.sinLeer > 0 ? C.texto : C.texto2)),
+                            Row(children: [
+                              // mi último mensaje: un check (enviado) o dos en el color de acento (visto)
+                              if (c.ultimoMio && c.confirmaciones) ...[
+                                MarcaVisto(visto: c.ultimoVisto, color: c.ultimoVisto ? C.acento : C.texto3, tamano: 16),
+                                const SizedBox(width: 4),
+                              ],
+                              Expanded(
+                                child: Text(c.vistaPrevia, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: c.sinLeer > 0 ? C.texto : C.texto2)),
+                              ),
+                            ]),
                             if (suena != null) Padding(padding: const EdgeInsets.only(top: 2), child: LineaEscuchando(e: suena)),
                           ]),
                           trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -465,6 +475,10 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
   String? _errorCarga;
   Chat? _chat;
 
+  /// El «visto» (supabase/visto_mensajes.sql); null con una base vieja: entonces no se dibuja nada.
+  EstadoVisto? _visto;
+  int _saltarVisto = 0;
+
   /// Mensajes nuevos cada 3 s, solo con la conversacion a la vista; al volver
   /// a ella (o a la app) se consulta en el acto.
   late final Sondeo _sondeo = Sondeo(const Duration(seconds: 3), () async {
@@ -472,6 +486,7 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
       // lo que suena tu amigo (se pide como mucho una vez cada 45 s)
       unawaited(EscuchandoAmigos.i.refrescar(_chat!.sesion));
       await _nuevos();
+      await _mirarVisto();
     }
   });
 
@@ -521,6 +536,7 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
         _cargado = true;
       });
       c.marcarLeido(widget.chat.id);
+      unawaited(_mirarVisto(ya: true));
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -544,6 +560,46 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
       setState(() => _sumar(l));
       if (_mensajes.length != antes) c.marcarLeido(widget.chat.id);
     } catch (_) {}
+  }
+
+  /// Mi último mensaje confirmado (null si todavía no escribí nada).
+  Mensaje? get _ultimoMio {
+    final yo = _chat?.yo;
+    for (var i = _mensajes.length - 1; i >= 0; i--) {
+      if (_mensajes[i].autor == yo) return _mensajes[i];
+    }
+    return null;
+  }
+
+  /// «Visto» en vivo: aprovecha el sondeo de 3 s del chat. Mientras mi último mensaje espera a ser visto
+  /// se pregunta en cada vuelta (una consulta mínima); si ya se vio, o las confirmaciones están apagadas,
+  /// solo cada ~30 s (por si cambian el ajuste). Sin mensajes míos no se pregunta nada.
+  Future<void> _mirarVisto({bool ya = false}) async {
+    final c = _chat;
+    final ultimo = _ultimoMio;
+    if (c == null || ultimo == null) return;
+    if (!ya) {
+      final v = _visto;
+      final esperando = v != null && v.activo && !v.vio(ultimo);
+      if (!esperando && _saltarVisto-- > 0) return;
+    }
+    _saltarVisto = 10;
+    final v = await c.visto(widget.chat.id);
+    if (!mounted || v == null) return;
+    final antes = _visto;
+    if (antes == null || antes.activo != v.activo || antes.visto != v.visto || antes.mias != v.mias) {
+      setState(() => _visto = v);
+    }
+  }
+
+  /// Tocar «Enviado» con las confirmaciones apagadas explica por qué no sale «Visto».
+  void _explicarVisto() {
+    final v = _visto;
+    if (v == null || v.activo) return;
+    Caudal.leer(context).avisar(v.mias
+        ? 'Aquí no se muestra «Visto»: las confirmaciones de lectura no están activas en esta conversación.'
+        : 'Apagaste las confirmaciones de lectura, así que tampoco ves si leen los tuyos. '
+            'Puedes encenderlas en Editar perfil › Privacidad.');
   }
 
   /// Se ve al momento con «Enviando…»; si falla, se toca para reintentar.
@@ -676,7 +732,18 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
             );
           }
           final m = _mensajes[_mensajes.length - 1 - (i - _pendientes.length)];
-          return _Burbuja(mensaje: m, mio: m.autor == yo, otro: widget.chat.visible);
+          final mio = m.autor == yo;
+          final v = _visto;
+          final burbuja = _Burbuja(mensaje: m, mio: mio, otro: widget.chat.visible, visto: mio && v != null ? v.vio(m) : null);
+          // bajo mi último mensaje (si es lo más nuevo de la conversación): «Enviado» o «Visto 14:32»
+          if (mio && v != null && i == 0) {
+            final lo = v.vio(m);
+            return Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+              burbuja,
+              LineaVisto(visto: lo, cuando: lo ? v.visto : null, alTocar: v.activo ? null : _explicarVisto),
+            ]);
+          }
+          return burbuja;
         },
       );
     }
@@ -692,7 +759,7 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              NombreConColor(widget.chat.visible, usuario: widget.chat.usuario, efecto: widget.chat.efectoNombre,
+              NombreConColor(widget.chat.visible, usuario: widget.chat.usuario, efecto: widget.chat.efectoNombre, insignia: true,
                   estilo: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
               Text('@${widget.chat.usuario}', style: estiloDetalle),
             ]),
@@ -809,9 +876,12 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
 }
 
 class _Burbuja extends StatelessWidget {
-  const _Burbuja({required this.mensaje, required this.mio, this.otro = '', this.estado, this.alTocarEstado});
+  const _Burbuja({required this.mensaje, required this.mio, this.otro = '', this.estado, this.alTocarEstado, this.visto});
   final Mensaje mensaje;
   final bool mio;
+
+  /// En mis mensajes: un check (enviado) o dos (visto). Null: sin marca (base vieja o mensaje ajeno).
+  final bool? visto;
 
   /// El nombre de la otra persona de la conversación (para las tarjetas de dedicatoria).
   final String otro;
@@ -883,10 +953,17 @@ class _Burbuja extends StatelessWidget {
     } else {
       contenido = Text(mensaje.texto, style: TextStyle(fontSize: 15.5, color: mio ? C.acentoTexto : C.texto, height: 1.3));
     }
-    final pie = Text(estado ?? _hora(mensaje.creado),
+    final hora = Text(estado ?? _hora(mensaje.creado),
         textAlign: TextAlign.right,
         style: TextStyle(fontSize: 10.5, color: mio ? C.acentoTexto.withValues(alpha: 0.7) : C.texto3,
             fontWeight: alTocarEstado != null ? FontWeight.w700 : FontWeight.w400));
+    final Widget pie = visto == null || estado != null
+        ? hora
+        : Row(mainAxisSize: MainAxisSize.min, children: [
+            hora,
+            const SizedBox(width: 3),
+            MarcaVisto(visto: visto!, color: C.acentoTexto.withValues(alpha: visto! ? 0.95 : 0.6), tamano: 13),
+          ]);
     return Align(
       alignment: mio ? Alignment.centerRight : Alignment.centerLeft,
       child: Opacity(

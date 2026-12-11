@@ -10,6 +10,7 @@ import '../paginas/perfil_comun.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import 'atajos_donador.dart';
+import 'beneficios_donador_pagina.dart';
 import 'canje_pase.dart';
 import 'estilo_premium.dart';
 import 'marcos.dart';
@@ -193,6 +194,15 @@ class _PersonalizarPaginaState extends State<PersonalizarPagina> {
               _tileColor(null, 'Sin color', activo),
               for (final c in Cosmeticos.paletaNombre) _tileColor(c.$2, c.$1, activo),
               _tileColorPropio(activo),
+            ]),
+            const SizedBox(height: Esp.xl),
+            GrupoPremium(children: [
+              OpcionPremium(
+                icono: Icons.workspace_premium_outlined,
+                titulo: 'Número, fondo animado y fuentes',
+                descripcion: 'Tu número de donador, un fondo que se mueve en tu perfil y la letra de tu nombre y tus notas.',
+                alTocar: () => BeneficiosDonadorPagina.abrir(context),
+              ),
             ]),
             const SizedBox(height: Esp.xl),
             _titulo('Más para quienes donan', 'Extras que van más allá del aspecto.'),

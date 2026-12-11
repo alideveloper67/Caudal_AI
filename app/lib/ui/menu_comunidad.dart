@@ -1,8 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../nucleo/social.dart';
 import 'paginas/amigos_pagina.dart';
 import 'paginas/directorio_pagina.dart';
+import 'paginas/emisora_pagina.dart';
+import 'paginas/jugar_pagina.dart';
+import 'paginas/mapa_musical_pagina.dart';
 import 'paginas/mezclador_pagina.dart';
+import 'paginas/moderacion_pagina.dart';
+import 'paginas/moderadores_pagina.dart';
 import 'paginas/perfil_comun.dart';
 import 'paginas/perfil_pagina.dart';
 import 'paginas/platos_pagina.dart';
@@ -34,6 +40,12 @@ class MenuComunidad {
         (_) => const PlatosPagina()),
     _Opcion(Icons.emoji_events_rounded, 'Reto de DJ', '5 canciones por semana: mezcla, vota y gana insignias',
         (_) => const RetoDjPagina()),
+    _Opcion(Icons.sports_esports_rounded, 'Jugar', 'Adivina la canción, duelos de canciones y retos de escucha',
+        (_) => const JugarPagina()),
+    _Opcion(Icons.travel_explore_rounded, 'Mapa musical', 'Lo que más suena esta semana en tu ciudad y tu país',
+        (_) => const MapaMusicalPagina()),
+    _Opcion(Icons.sensors_rounded, 'En vivo', 'Emisoras en vivo de tus amigos y la gente que sigues; ponte en vivo tú',
+        (_) => const EmisorasPagina()),
   ];
 
   /// Abre una de las pantallas por su posición (0 = Mi perfil ... 5 = Mezclador, 6 = Platos).
@@ -94,7 +106,7 @@ class MenuComunidad {
                   ),
                 ),
               ),
-            _EntradaRevision(contexto: context, hoja: hoja, navegador: navegador),
+            _EntradasModeracion(contexto: context, hoja: hoja, navegador: navegador),
           ]),
         ),
       ),
@@ -102,20 +114,20 @@ class MenuComunidad {
   }
 }
 
-/// «Revisión de música»: solo aparece si la cuenta es moderadora, con el
-/// número de canciones esperando.
-class _EntradaRevision extends StatefulWidget {
-  const _EntradaRevision({required this.contexto, required this.hoja, required this.navegador});
+/// Lo de la moderación, solo para quien tiene algún módulo: «Moderación» (qué puede moderar),
+/// «Revisión de música» con cuántas esperan (módulo revision) y, para los dueños, «Moderadores».
+class _EntradasModeracion extends StatefulWidget {
+  const _EntradasModeracion({required this.contexto, required this.hoja, required this.navegador});
   final BuildContext contexto;
   final BuildContext hoja;
   final NavigatorState navegador;
 
   @override
-  State<_EntradaRevision> createState() => _EntradaRevisionState();
+  State<_EntradasModeracion> createState() => _EntradasModeracionState();
 }
 
-class _EntradaRevisionState extends State<_EntradaRevision> {
-  bool _moderador = false;
+class _EntradasModeracionState extends State<_EntradasModeracion> {
+  MiModeracion _mia = MiModeracion.nada;
   int _pendientes = 0;
 
   @override
@@ -127,20 +139,80 @@ class _EntradaRevisionState extends State<_EntradaRevision> {
   Future<void> _mirar() async {
     try {
       final social = socialDe(widget.contexto);
-      if (social == null || !await social.soyModerador()) return;
-      final n = await social.revisionContar();
+      if (social == null) return;
+      final m = await social.miModeracion();
+      if (!m.modera) return;
+      final n = m.tiene(ModuloModeracion.revision) ? await social.revisionContar() : 0;
       if (mounted) {
         setState(() {
-          _moderador = true;
+          _mia = m;
           _pendientes = n;
         });
       }
     } catch (_) {}
   }
 
+  void _abrir(WidgetBuilder b) {
+    Navigator.of(widget.hoja).pop();
+    widget.navegador.push(MaterialPageRoute<void>(builder: b));
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (!_moderador) return const SizedBox.shrink();
+    final m = _mia;
+    if (!m.modera) return const SizedBox.shrink();
+    const dorado = Color(0xFFF5C451);
+    final nombres = [for (final x in ModuloModeracion.todos) if (m.tiene(x.clave)) x.nombre];
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _FilaMenu(
+        icono: Icons.shield_rounded,
+        tono: dorado,
+        titulo: 'Moderación',
+        detalle: m.dueno ? 'Eres dueño de Caudal: puedes moderar todo' : 'Puedes moderar: ${nombres.join(', ')}',
+        alTocar: () => _abrir((_) => ModeracionPagina(inicial: m)),
+      ),
+      if (m.tiene(ModuloModeracion.revision))
+        _FilaMenu(
+          icono: Icons.fact_check_rounded,
+          tono: dorado,
+          titulo: 'Revisión de música',
+          detalle: 'Aprueba o rechaza lo que suben',
+          contador: _pendientes,
+          etiquetaContador: '$_pendientes por revisar',
+          alTocar: () => _abrir((_) => const RevisionPagina()),
+        ),
+      if (m.dueno)
+        _FilaMenu(
+          icono: Icons.admin_panel_settings_rounded,
+          tono: dorado,
+          titulo: 'Moderadores',
+          detalle: 'Elige quién modera y en qué',
+          alTocar: () => _abrir((_) => const ModeradoresPagina()),
+        ),
+    ]);
+  }
+}
+
+class _FilaMenu extends StatelessWidget {
+  const _FilaMenu({
+    required this.icono,
+    required this.tono,
+    required this.titulo,
+    required this.detalle,
+    required this.alTocar,
+    this.contador = 0,
+    this.etiquetaContador = '',
+  });
+  final IconData icono;
+  final Color tono;
+  final String titulo;
+  final String detalle;
+  final VoidCallback alTocar;
+  final int contador;
+  final String etiquetaContador;
+
+  @override
+  Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Material(
@@ -148,32 +220,29 @@ class _EntradaRevisionState extends State<_EntradaRevision> {
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () {
-            Navigator.of(widget.hoja).pop();
-            widget.navegador.push(MaterialPageRoute<void>(builder: (_) => const RevisionPagina()));
-          },
+          onTap: alTocar,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(children: [
               Container(
                 width: 42, height: 42,
-                decoration: BoxDecoration(color: const Color(0xFFF5C451).withValues(alpha: 0.18), borderRadius: BorderRadius.circular(12)),
-                child: const Icon(Icons.fact_check_rounded, color: Color(0xFFF5C451)),
+                decoration: BoxDecoration(color: tono.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(12)),
+                child: Icon(icono, color: tono),
               ),
               const SizedBox(width: 14),
-              const Expanded(
+              Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Revisión de música', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
-                  SizedBox(height: 2),
-                  Text('Aprueba o rechaza lo que suben', style: TextStyle(fontSize: 12.5, color: C.texto2)),
+                  Text(titulo, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 2),
+                  Text(detalle, style: const TextStyle(fontSize: 12.5, color: C.texto2)),
                 ]),
               ),
-              if (_pendientes > 0)
+              if (contador > 0)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                   decoration: BoxDecoration(color: C.acento, borderRadius: BorderRadius.circular(10)),
-                  child: Text('$_pendientes',
-                      semanticsLabel: '$_pendientes por revisar',
+                  child: Text('$contador',
+                      semanticsLabel: etiquetaContador,
                       style: TextStyle(color: C.acentoTexto, fontSize: 12, fontWeight: FontWeight.w900)),
                 )
               else

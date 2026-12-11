@@ -296,7 +296,16 @@ class Aspecto {
     return ('Tu fondo', [for (final t in [0.0, 0.035, 0.06, 0.09, 0.14, 0.12]) Color.lerp(base, Colors.white, t)!]);
   }
 
+  /// Se llama después de cada [aplicar] (lo usa el «Tema que cambia con la canción», ui/tema_cancion_ui.dart,
+  /// para que el color de la canción siga mandando sobre el elegido).
+  static VoidCallback? alAplicar;
+
   static void aplicar(String acento, String fondo) {
+    _aplicar(acento, fondo);
+    alAplicar?.call();
+  }
+
+  static void _aplicar(String acento, String fondo) {
     // un tema exclusivo (solo con los beneficios vigentes) manda sobre el acento y el fondo elegidos
     final premium = TemasPremium.de(Premium.i.temaEfectivo);
     if (premium != null) {

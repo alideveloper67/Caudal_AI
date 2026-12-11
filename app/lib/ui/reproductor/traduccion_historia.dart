@@ -13,7 +13,8 @@ import 'letra_idiomas.dart';
 /// captura de la historia) o con la traducción apagada no ocupa sitio.
 class TraduccionVersoHistoria extends StatefulWidget {
   const TraduccionVersoHistoria(
-      {super.key, required this.letra, required this.indice, required this.k, this.animar = true, this.ajustes});
+      {super.key, required this.letra, required this.indice, required this.k, this.animar = true, this.ajustes,
+      this.color = Colors.white, this.alinear = TextAlign.center});
 
   /// La letra del tramo (tiempo, texto).
   final List<(int, String)> letra;
@@ -22,6 +23,10 @@ class TraduccionVersoHistoria extends StatefulWidget {
   final int indice;
   final double k;
   final bool animar;
+
+  /// El color del texto (los diseños de historia sobre papel claro la quieren oscura).
+  final Color color;
+  final TextAlign alinear;
 
   /// Para pruebas: los ajustes a usar (si no, los de la app).
   final Ajustes? ajustes;
@@ -99,13 +104,15 @@ class _TraduccionVersoHistoriaState extends State<TraduccionVersoHistoria> {
                 texto,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
+                textAlign: widget.alinear,
                 style: TextStyle(
                   fontSize: 15.5 * k,
                   fontWeight: FontWeight.w700,
                   height: 1.2,
-                  color: Colors.white.withValues(alpha: 0.82),
-                  shadows: [Shadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 6 * k)],
+                  color: widget.color.withValues(alpha: 0.82),
+                  shadows: [
+                    if (widget.color.computeLuminance() > 0.5) Shadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 6 * k)
+                  ],
                 ),
               ),
             ),

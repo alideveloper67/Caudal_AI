@@ -100,9 +100,22 @@ class Nube {
     if (texto.contains('refresh') && (texto.contains('not found') || texto.contains('invalid'))) {
       return const ErrorNube('La sesión guardada caducó. Vuelve a iniciar sesión.');
     }
+    final directo = mensajeDirecto(r.body);
+    if (directo != null) return ErrorNube(directo);
     final social = _traducirSocial(texto);
     if (social != null) return ErrorNube(social);
     return ErrorNube('El servidor de cuentas respondió un error (${r.statusCode}).');
+  }
+
+  /// Avisos del servidor que ya vienen escritos para personas (el panel «Moderadores»: «No existe la
+  /// cuenta @x.», «Solo los dueños de Caudal…») y se dicen tal cual. Se deja visible para probarlo.
+  static String? mensajeDirecto(String cuerpo) {
+    try {
+      final d = jsonDecode(cuerpo);
+      final m = d is Map ? '${d['message'] ?? ''}'.trim() : '';
+      if (m.startsWith('No existe la cuenta @') || m.startsWith('Solo los dueños de Caudal')) return m;
+    } catch (_) {}
+    return null;
   }
 
   /// Los avisos de la parte social (amigos, perfiles, música) en lenguaje normal.

@@ -254,7 +254,9 @@ class ChipTitulo extends StatelessWidget {
         ? Icons.water_drop_rounded
         : titulo.clave == 'rey_de_la_musica'
             ? Icons.workspace_premium_rounded
-            : Icons.star_rounded;
+            : titulo.clave == 'moderador_caudal'
+                ? Icons.shield_rounded
+                : Icons.star_rounded;
     return Semantics(
       label: titulo.nombre,
       child: Container(

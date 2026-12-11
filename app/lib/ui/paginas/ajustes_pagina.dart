@@ -23,6 +23,7 @@ import '../tema.dart';
 import '../../nucleo/fondo_app.dart';
 import '../../nucleo/mascota_app.dart';
 import '../../nucleo/premium.dart';
+import '../premium/cancion_perfil_ui.dart' show AjusteCancionesPerfiles;
 import '../premium/canje_pase.dart';
 import '../premium/personalizar_pagina.dart';
 import 'mascota_pagina.dart';
@@ -487,6 +488,8 @@ class _AjustesPaginaState extends State<AjustesPagina> {
               style: estiloSecundario),
           value: a.sino('apagado_suave'), onChanged: (v) => _sino('apagado_suave', v),
         ),
+        // la canción de fondo de los perfiles de donadores (premium/cancion_perfil_ui.dart)
+        const AjusteCancionesPerfiles(),
         SwitchListTile.adaptive(
           title: const Text('Preferir lo descargado'),
           subtitle: const Text('Si la tienes en el teléfono, suena desde ahí (sin gastar datos)', style: estiloSecundario),

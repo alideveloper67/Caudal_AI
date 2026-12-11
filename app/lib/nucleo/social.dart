@@ -814,6 +814,125 @@ Uint8List recortarBanner(Uint8List bytes, int ancho, int alto, {int maxBytes = 1
   return Uint8List.fromList(salida);
 }
 
+// ============================================================ moderación por módulos
+
+/// Una parte de la moderación que un dueño de Caudal le puede encargar a alguien
+/// (supabase/moderadores_modulos.sql).
+class ModuloModeracion {
+  const ModuloModeracion(this.clave, this.nombre, this.descripcion, this.queHace);
+
+  /// `revision`, `grupos`, `mascotas` o `retos` (como lo guarda la base).
+  final String clave;
+  final String nombre;
+
+  /// Una línea para elegirlo en el panel «Moderadores».
+  final String descripcion;
+
+  /// Lo que puede hacer quien lo tiene, contado en la página «Moderación».
+  final String queHace;
+
+  static const revision = 'revision';
+  static const grupos = 'grupos';
+  static const mascotas = 'mascotas';
+  static const retos = 'retos';
+
+  /// Todos, en el orden en que se muestran.
+  static const todos = <ModuloModeracion>[
+    ModuloModeracion(revision, 'Revisión de música', 'Aprueba o rechaza lo que sube la gente',
+        'Escuchas las canciones que sube la gente y las apruebas o las rechazas con un motivo. '
+            'Lo que subes tú se publica sin esperar revisión.'),
+    ModuloModeracion(grupos, 'Grupos', 'Oculta mensajes y cierra grupos que incumplan las normas',
+        'En los grupos de Caudal puedes ocultar, fijar o borrar mensajes y cerrar encuestas, aunque '
+            'no seas parte de su equipo. Mantén pulsado un mensaje para ver las opciones. Desde «Info '
+            'del grupo» puedes cerrar un grupo entero (nadie podrá escribir) o reabrirlo.'),
+    ModuloModeracion(mascotas, 'Mascotitas', 'Crea mascotitas para toda la comunidad',
+        'Desde «Mascotita» puedes crear mascotitas con tus propias imágenes y dejarlas para que '
+            'cualquiera las elija.'),
+    ModuloModeracion(retos, 'Retos DJ', 'Oculta sets que no cumplan',
+        'Te encargas de los sets del reto de la semana: los que no cumplan las normas se pueden ocultar '
+            'para que no cuenten en la votación. En «Reto de DJ», toca los tres puntos de un set y elige '
+            '«Ocultar set».'),
+  ];
+
+  static final claves = [for (final m in todos) m.clave];
+
+  /// El módulo con esa clave (`null` si no se conoce).
+  static ModuloModeracion? de(String clave) {
+    for (final m in todos) {
+      if (m.clave == clave) return m;
+    }
+    return null;
+  }
+
+  /// Solo las claves conocidas, sin repetir y en el orden del catálogo.
+  static List<String> limpiar(Object? v) {
+    final dadas = {if (v is List) for (final x in v) '$x'.trim()};
+    return [for (final c in claves) if (dadas.contains(c)) c];
+  }
+}
+
+/// Lo que puede moderar esta cuenta (`mi_moderacion`).
+class MiModeracion {
+  const MiModeracion({this.dueno = false, this.modulos = const []});
+
+  /// Dueño de Caudal: todos los módulos siempre y el panel «Moderadores».
+  final bool dueno;
+  final List<String> modulos;
+
+  static const nada = MiModeracion();
+
+  /// Moderador de antes (sin módulos en el servidor): podía con todo.
+  static final todo = MiModeracion(modulos: ModuloModeracion.claves);
+
+  factory MiModeracion.desde(Object? d) {
+    if (d is! Map) return nada;
+    final dueno = _b(d['dueno']);
+    return MiModeracion(dueno: dueno, modulos: dueno ? ModuloModeracion.claves : ModuloModeracion.limpiar(d['modulos']));
+  }
+
+  bool tiene(String modulo) => dueno || modulos.contains(modulo);
+
+  /// ¿Tiene algo que moderar?
+  bool get modera => dueno || modulos.isNotEmpty;
+}
+
+/// Una fila del panel «Moderadores» (`moderadores_lista`).
+class Moderador {
+  const Moderador({
+    required this.usuario,
+    this.nombre = '',
+    this.fotoUrl = '',
+    this.modulos = const [],
+    this.creado,
+    this.dueno = false,
+  });
+
+  final String usuario;
+  final String nombre;
+  final String fotoUrl;
+  final List<String> modulos;
+  final DateTime? creado;
+
+  /// Los dueños tienen todos los módulos y no se les pueden quitar.
+  final bool dueno;
+
+  factory Moderador.desde(Map d) {
+    final dueno = _b(d['dueno']);
+    final usuario = _s(d['usuario']);
+    return Moderador(
+      usuario: usuario,
+      nombre: _s(d['nombre']).trim().isEmpty ? usuario : _s(d['nombre']).trim(),
+      fotoUrl: _s(d['foto_url']),
+      modulos: dueno ? ModuloModeracion.claves : ModuloModeracion.limpiar(d['modulos']),
+      creado: _f(d['creado']),
+      dueno: dueno,
+    );
+  }
+
+  /// Lista de lo que devuelve el servidor (cualquier cosa rara se ignora).
+  static List<Moderador> lista(Object? v) => [for (final d in _maps(v)) Moderador.desde(d)];
+}
+
 // ============================================================ la capa de datos
 
 class Social {
@@ -1031,6 +1150,33 @@ class Social {
       return false;
     }
   }
+
+  /// Qué módulos puede moderar esta cuenta. Si el servidor todavía no tiene `mi_moderacion`,
+  /// se pregunta lo de siempre: un moderador de antes lo puede todo.
+  Future<MiModeracion> miModeracion() async {
+    try {
+      final d = await sesion.rpc('mi_moderacion');
+      if (d is Map) return MiModeracion.desde(d);
+    } catch (_) {}
+    return await soyModerador() ? MiModeracion.todo : MiModeracion.nada;
+  }
+
+  /// Panel «Moderadores» (solo dueños de Caudal).
+  Future<List<Moderador>> moderadoresLista() async => Moderador.lista(await sesion.rpc('moderadores_lista'));
+
+  /// Nombra moderador a @usuario con esos módulos (o se los cambia). Sin módulos deja de serlo.
+  /// Devuelve la lista actualizada.
+  Future<List<Moderador>> moderadorPoner(String usuario, List<String> modulos) async =>
+      Moderador.lista(await sesion.rpc('moderador_poner', {
+        'p_usuario': usuarioLimpio(usuario),
+        'p_modulos': ModuloModeracion.limpiar(modulos),
+      }));
+
+  Future<List<Moderador>> moderadorQuitar(String usuario) async =>
+      Moderador.lista(await sesion.rpc('moderador_quitar', {'p_usuario': usuarioLimpio(usuario)}));
+
+  /// «  @Ana » → «ana».
+  static String usuarioLimpio(String usuario) => usuario.trim().replaceFirst(RegExp(r'^@+'), '').trim().toLowerCase();
 
   Future<int> revisionContar() async {
     try {

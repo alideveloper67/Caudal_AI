@@ -19,7 +19,6 @@ import '../../nucleo/fondo_app.dart';
 import '../../nucleo/mascota_app.dart';
 import '../../nucleo/musica_libre.dart';
 import '../../nucleo/premium.dart';
-import '../../nucleo/premium_letras.dart';
 import '../../nucleo/ritmo.dart';
 import '../../nucleo/ritmo_fondo.dart';
 import '../../nucleo/letras_cache.dart';
@@ -576,6 +575,9 @@ class _ReproductorPaginaState extends State<ReproductorPagina> with SingleTicker
                             // una imagen bonita de lo que suena para estados, historias y chats
                             _Accion(icono: Icons.ios_share_rounded, texto: 'Compartir',
                                 alPulsar: () => _compartirCancion(context, r, p)),
+                            // el karaoke a la vista (sin tener que abrir antes la letra); para donadores
+                            _Accion(icono: Icons.mic_external_on_rounded, texto: 'Karaoke',
+                                alPulsar: () => abrirModoKaraoke(context, p, letra: LetrasCache.i.de(clave))),
                             _Accion(icono: Icons.bedtime_outlined, texto: 'Temporizador',
                                 color: r.restanteApagado != null ? pal.acento : null,
                                 alPulsar: () => _temporizador(context, r)),
@@ -1084,13 +1086,10 @@ class _PortadaDeEstilo extends StatelessWidget {
   }
 }
 
-/// Abre el modo karaoke (donadores); sin los beneficios avisa de que es de donadores.
+/// Abre el modo karaoke (donadores). Sin los beneficios se abre igual como vista previa: se mira un
+/// rato y los mandos (voz, tono, micrófono) llevan candado (ver karaoke_pagina.dart).
 /// [letra]: la ya cargada, si la hay (si no, la busca el karaoke).
 void abrirModoKaraoke(BuildContext context, Json pista, {Map<String, dynamic>? letra}) {
-  if (!esPremiumLetras()) {
-    Caudal.leer(context).avisar('El modo karaoke es para donadores de Caudal');
-    return;
-  }
   KaraokePagina.abrir(context, pista, letra: letra);
 }
 
@@ -1411,12 +1410,21 @@ class _LetraCompletaState extends State<LetraCompleta> {
   }
 
   /// Abre la hoja para elegir líneas y compartirlas como imagen (con la carátula) o como texto.
-  void _compartir() {
+  /// Con [verso] (mantener pulsada una línea) la hoja se abre con ese verso solo.
+  void _compartir([int? verso]) {
     final l = _letra;
     if (l == null) return;
     final con = _lineas(l);
     final lineas = con.isNotEmpty ? [for (final x in con) x.$2] : '${l['texto'] ?? ''}'.split('\n');
     if (lineas.every((x) => x.trim().isEmpty)) return;
+    final clave = '${_pista['clave']}';
+    final tiempos = con.isEmpty ? null : [for (final x in con) momentoDeVerso(x.$1, clave).inMilliseconds];
+    if (verso != null) {
+      Haptico.firme();
+      compartirLetra(context, pista: _pista, lineas: lineas, color: widget.color, lineaActual: verso,
+          tiempos: tiempos, elegidas: {verso});
+      return;
+    }
     // la línea que suena ahora, para que la tarjeta empiece por ella
     var actual = 0;
     if (con.isNotEmpty && _r != null) {
@@ -1425,7 +1433,8 @@ class _LetraCompletaState extends State<LetraCompleta> {
         if (con[k].$1 <= ms) actual = k;
       }
     }
-    compartirLetra(context, pista: _pista, lineas: lineas, color: widget.color, lineaActual: actual);
+    compartirLetra(context, pista: _pista, lineas: lineas, color: widget.color, lineaActual: actual,
+        tiempos: tiempos);
   }
 
   @override
@@ -1477,7 +1486,7 @@ class _LetraCompletaState extends State<LetraCompleta> {
                     Expanded(
                       child: _VistaLetra(
                           key: ValueKey('${_pista['clave']}'), letra: l, compacta: false, clave: '${_pista['clave']}',
-                          acento: Color.lerp(widget.color, Colors.white, 0.4)),
+                          acento: Color.lerp(widget.color, Colors.white, 0.4), alMantener: _compartir),
                     ),
                   ]),
       ),
@@ -1486,7 +1495,8 @@ class _LetraCompletaState extends State<LetraCompleta> {
 }
 
 class _VistaLetra extends StatefulWidget {
-  const _VistaLetra({super.key, required this.letra, required this.compacta, required this.clave, this.acento});
+  const _VistaLetra({super.key, required this.letra, required this.compacta, required this.clave, this.acento,
+      this.alMantener});
   final Map<String, dynamic> letra;
   final bool compacta;
 
@@ -1495,6 +1505,9 @@ class _VistaLetra extends StatefulWidget {
 
   /// Color de brillo de la línea que suena (null = sin brillo de acento).
   final Color? acento;
+
+  /// Mantener pulsado un verso: compartirlo (recibe su índice).
+  final void Function(int verso)? alMantener;
 
   @override
   State<_VistaLetra> createState() => _VistaLetraState();
@@ -1727,6 +1740,7 @@ class _VistaLetraState extends State<_VistaLetra> {
           return GestureDetector(
             key: _llaves[i],
             onTap: () => _r?.buscar(momentoDeVerso(_ls[i].$1, widget.clave)),
+            onLongPress: widget.alMantener == null || _ls[i].$2.trim().isEmpty ? null : () => widget.alMantener!(i),
             child: Padding(
               padding: EdgeInsets.symmetric(vertical: widget.compacta ? 6 : 8),
               // la que suena crece apenas; es solo pintura, no mueve las demas

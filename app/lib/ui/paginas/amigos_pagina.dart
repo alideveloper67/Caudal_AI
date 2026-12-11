@@ -16,6 +16,8 @@ import 'notas_fila.dart';
 import 'chat_musical_ui.dart' show EscuchandoAmigos, LineaEscuchando;
 import '../compatibilidad_ui.dart' show escucharConAmigo;
 import 'perfil_comun.dart';
+import '../../nucleo/estadisticas_perfil.dart' show EstadisticasApi;
+import 'estadisticas_perfil_ui.dart' show FilaAmigosEstaSemana;
 
 /// Lo que saben las pantallas de amigos: amigos, solicitudes recibidas,
 /// enviadas y bloqueados. Se comparte entre las pestañas de Mensajes y
@@ -437,6 +439,10 @@ class _AmigosVistaState extends State<AmigosVista> {
                       miNombre: Caudal.leer(context).cuenta.usuario),
                 ),
               _buscador(),
+              // «Tus amigos esta semana» (supabase/estadisticas_perfil.sql); sin frases no ocupa lugar
+              if (ctl.social != null && amigos.isNotEmpty)
+                FilaAmigosEstaSemana(key: const ValueKey('amigos_esta_semana'),
+                    api: EstadisticasApi.de(ctl.social!.sesion)),
               if (ctl.enviadas.isNotEmpty) ...[
                 _titulo('Solicitudes enviadas'),
                 for (final c in ctl.enviadas)

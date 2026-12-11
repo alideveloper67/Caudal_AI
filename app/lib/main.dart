@@ -39,6 +39,7 @@ import 'nucleo/sincronizacion.dart';
 import 'nucleo/sonidos_interfaz.dart';
 import 'nucleo/streams.dart';
 import 'nucleo/temporadas.dart';
+import 'nucleo/tema_cancion.dart';
 import 'nucleo/version.dart';
 import 'nucleo/vida_app.dart';
 import 'reproduccion/motor_eleccion.dart';
@@ -51,6 +52,8 @@ import 'ui/armazon.dart';
 import 'ui/comunes.dart';
 import 'nucleo/fondo_app.dart';
 import 'nucleo/colores_nombre.dart';
+import 'nucleo/beneficios_donador.dart';
+import 'nucleo/tonos_aviso.dart';
 import 'nucleo/premium.dart';
 import 'nucleo/ritmo_fondo.dart';
 import 'nucleo/mascota_app.dart';
@@ -69,6 +72,7 @@ import 'ui/paginas/aviso_dialogo.dart';
 import 'ui/paginas/gustos_pagina.dart';
 import 'ui/servicios.dart';
 import 'ui/tema.dart';
+import 'ui/tema_cancion_ui.dart';
 import 'ui/adorno_temporada.dart';
 
 // Todo el arranque corre dentro del aviso de errores: lo que nadie atrapa se manda a la nube
@@ -201,6 +205,7 @@ class _CaudalAppState extends State<CaudalApp> {
   void initState() {
     super.initState();
     FondoApp.i.addListener(_alCambiarFondo);
+    TemaCancion.i.addListener(_alCambiarFondo); // «Tema que cambia con la canción»: el tema se funde al nuevo color
     Premium.i.addListener(_alCambiarPremium);
     ModoGamerControl.mascotasOcultas.addListener(_alCambiarFondo); // «Modo gamer»: esconde mascota y personaje
     _arrancar();
@@ -209,6 +214,7 @@ class _CaudalAppState extends State<CaudalApp> {
   @override
   void dispose() {
     FondoApp.i.removeListener(_alCambiarFondo);
+    TemaCancion.i.removeListener(_alCambiarFondo);
     ModoGamerControl.mascotasOcultas.removeListener(_alCambiarFondo);
     Premium.i.removeListener(_alCambiarPremium);
     super.dispose();
@@ -459,6 +465,7 @@ class _CaudalAppState extends State<CaudalApp> {
       _gustosPendientes = preguntarGustos;
       _comprobando = false;
     });
+    TemaCancionApp.i.vincular(s.reproductor);
     // las copias de los originales de «Arreglar etiquetas» se borran solas a los 30 días
     if (!kIsWeb) {
       unawaited(Future<void>.delayed(const Duration(seconds: 45), () => caducarRespaldos(s.coleccion))
@@ -595,7 +602,11 @@ class _CaudalAppState extends State<CaudalApp> {
     await Cuentas.olvidar(s.cuenta);
     FondoApp.i.reiniciar();
     Premium.i.reiniciar();
+    TemaCancionApp.i.desvincular();
     ColoresNombre.i.reiniciar();
+    MisBeneficiosDonador.i.reiniciar();
+    MiTonoAviso.i.reiniciar();
+    DistintivosDonador.i.reiniciar();
     MascotaApp.i.reiniciar();
     Cumpleanos.i.reiniciar();
     Temporadas.i.reiniciar();
@@ -639,9 +650,23 @@ class _CaudalAppState extends State<CaudalApp> {
     final n = await pendiente;
     final ctx = _navegador.currentContext;
     if (n != null && ctx != null && ctx.mounted) await mostrarActualizacion(ctx, n);
+    await _avisosPersonales();
     // por último «Gracias, donador» (solo donadores de verdad, una vez): espera a que no haya nada encima
     _inicioListo = true;
     await _revisarDonador();
+  }
+
+  /// Los avisos dirigidos solo a esta cuenta (nucleo/avisos.dart): los de «cada vez» salen en cada arranque.
+  Future<void> _avisosPersonales() async {
+    final sesion = _s?.cuenta.sesion;
+    if (sesion == null || sesion.acceso.isEmpty) return;
+    final lista = await Avisos.personales(sesion.userId, (m, ruta) => sesion.pedir(m, ruta));
+    for (final a in lista) {
+      if (!await _esperarSinRutas()) return;
+      final ctx = _navegador.currentContext;
+      if (!mounted || ctx == null || !ctx.mounted) return;
+      await mostrarAviso(ctx, a);
+    }
   }
 
   /// Ya pasaron «Somos 100» y las novedades: desde aquí un donador nuevo puede ver su presentación.
@@ -697,6 +722,9 @@ class _CaudalAppState extends State<CaudalApp> {
       title: 'Caudal',
       debugShowCheckedModeBanner: false,
       theme: temaCaudal(),
+      // el «Tema que cambia con la canción» funde los colores en unos 600 ms al cambiar de canción
+      themeAnimationDuration: const Duration(milliseconds: 600),
+      themeAnimationCurve: Curves.easeInOut,
       // en el navegador y en escritorio las listas y carruseles también se arrastran con el ratón
       scrollBehavior: const MaterialScrollBehavior().copyWith(
         dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.stylus,

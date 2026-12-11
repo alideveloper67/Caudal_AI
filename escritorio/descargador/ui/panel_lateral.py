@@ -400,7 +400,7 @@ class PanelLateral(QWidget):
         menu.exec(boton.mapToGlobal(boton.rect().bottomLeft()))
 
     def _ver_si_modera(self):
-        """Muestra «Revisión de música» (con cuántas esperan) solo a quien modera."""
+        """Muestra «Revisión de música» (con cuántas esperan) solo a quien tiene ese módulo de la moderación."""
         try:
             from .paginas.revision import es_moderador
         except Exception:  # noqa: BLE001

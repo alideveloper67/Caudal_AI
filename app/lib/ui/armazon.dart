@@ -159,7 +159,8 @@ class _ArmazonState extends State<Armazon> {
       DescargasPagina.pegar(texto);
     };
     // con la app a la vista, los avisos sociales salen aquí dentro (notificaciones.dart)
-    Novedades.mostrar = (l) => mostrarAvisosEnApp(s, l);
+    Novedades.mostrar = (l) =>
+        mostrarAvisosEnApp(s, l, capa: () => mounted ? Overlay.maybeOf(context, rootOverlay: true) : null);
     _avisos ??= s.reproductor.avisos.listen((t) {
       // al retomar una cancion larga, el aviso lleva el boton «Desde el inicio»
       if (t == avisoRetomado) {

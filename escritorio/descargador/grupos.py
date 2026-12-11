@@ -8,6 +8,7 @@ import re
 import time
 
 from .chat import _fecha, pista_jugable
+from .nube import ErrorNube, SinConexion
 
 ALMACEN_AUDIOS = "audios-grupos"
 MAX_SEGUNDOS_AUDIO = 180
@@ -222,6 +223,15 @@ def inicio_fragmento(p):
     return 0 if d < 60 else max(0, min(600, round(d * 0.3)))
 
 
+def texto_vistos(vistos, total):
+    """«✓✓ Visto por 3», «✓✓ Visto por todos» o «✓» mientras nadie lo ve."""
+    if vistos <= 0:
+        return "✓"
+    if total > 1 and vistos >= total:
+        return "✓✓ Visto por todos"
+    return f"✓✓ Visto por {vistos}"
+
+
 def _mensaje(d):
     d = dict(d or {})
     if isinstance(d.get("pista"), dict):
@@ -300,6 +310,28 @@ class Grupos:
             self._rpc("grupo_leido", p_grupo=gid)
         except Exception:  # noqa: BLE001
             pass
+
+    # ------------------------------------------------------------ «visto» (supabase/visto_mensajes.sql)
+    _con_visto = True
+
+    def vistos(self, gid, ids):
+        """{id: (vistos, total)} de MIS mensajes (hasta los 100 más nuevos). {} con una base vieja o sin red."""
+        ids = sorted({int(i) for i in ids if int(i) > 0})[-100:]
+        if not ids or not self._con_visto:
+            return {}
+        try:
+            filas = self._rpc("grupo_vistos", p_grupo=gid, p_ids=ids) or []
+        except SinConexion:
+            return {}
+        except ErrorNube:
+            self._con_visto = False
+            return {}
+        return {int(f["id"]): (int(f.get("vistos") or 0), int(f.get("total") or 0)) for f in filas if isinstance(f, dict)}
+
+    def info_mensaje(self, mid):
+        """Quién vio mi mensaje y cuándo: {total, vistos: [...], faltan: [...]}."""
+        r = self._rpc("grupo_visto_mensaje", p_mensaje=mid)
+        return r if isinstance(r, dict) else {}
 
     def reportar(self, mid, motivo=""):
         self._rpc("grupo_reportar", p_mensaje=mid, p_motivo=motivo)

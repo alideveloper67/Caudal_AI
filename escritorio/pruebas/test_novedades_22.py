@@ -129,7 +129,7 @@ class SesionFalsa:
         if self.falla and ruta == "mensajes":
             raise SinConexion("sin red")
         ahora = datetime.now(timezone.utc).isoformat()
-        if ruta == "rpc/mis_chats":
+        if ruta in ("rpc/mis_chats", "rpc/mis_chats_v2"):
             return [{"id": "c1", "otro": "o", "usuario": "luis", "nombre": "Luis", "ultimo": ahora,
                      "ultimo_texto": "hola", "ultimo_pista": None, "ultimo_autor": "o", "sin_leer": 0}]
         if ruta.startswith("mensajes?"):

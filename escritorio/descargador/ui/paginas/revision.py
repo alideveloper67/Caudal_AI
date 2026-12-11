@@ -21,15 +21,16 @@ MOTIVOS_RAPIDOS = ["No es tuya", "Mala calidad", "Contenido inadecuado", "Duplic
 
 
 def es_moderador(ctx, al_saber):
-    """Pregunta en segundo plano si esta cuenta modera y llama a `al_saber(bool, pendientes)`.
-    Pensado para el panel lateral: la entrada «Revisión de música» solo se muestra si es True."""
+    """Pregunta en segundo plano si esta cuenta revisa música (módulo «revision» de la moderación) y
+    llama a `al_saber(bool, pendientes)`. Pensado para el panel lateral: la entrada «Revisión de música»
+    solo se muestra si es True."""
     social = S.social_de(ctx)
     if social is None:
         al_saber(False, 0)
         return
 
     def trabajo():
-        if not social.soy_moderador():
+        if not social.puede_moderar("revision"):
             return False, 0
         return True, social.revision_contar()
     en_segundo_plano(trabajo, ok=lambda r: al_saber(*r), error=lambda _e: al_saber(False, 0),
@@ -201,7 +202,7 @@ class PaginaRevision(Pagina):
         social = self.social
 
         def trabajo():
-            if not social.soy_moderador():
+            if not social.puede_moderar("revision"):
                 return None
             return social.revision_pendientes(100)
         en_segundo_plano(trabajo, ok=self._pintar,
