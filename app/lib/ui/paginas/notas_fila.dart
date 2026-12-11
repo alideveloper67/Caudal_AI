@@ -1,5 +1,5 @@
 // La fila de notas de los amigos (como las notas de Instagram): la mía primero (o «+ Tu nota») y
-// después las de mis amigos, cada una como burbuja sobre su foto. Va arriba en Inicio y en Amigos.
+// después las de mis amigos, cada una como burbuja sobre su foto. Va arriba en Inicio y en Mensajes › Chats.
 // Con las historias musicales (historias_ui.dart), la foto lleva el aro de las que faltan por ver.
 // En Inicio, además, el aviso de la semana: «Esta semana 3 personas vieron tu perfil…».
 

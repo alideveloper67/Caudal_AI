@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """Avisos sociales en el escritorio (mensajes, solicitudes, me gusta a tu perfil, reacciones a tu nota,
-canciones en tu mural, grupos y menciones, resumen semanal), como notificaciones de Windows mientras
+canciones en tu mural, grupos y menciones, resumen semanal, música nueva de quien sigues o amigos), como
+notificaciones de Windows mientras
 Caudal está abierta o en la bandeja.
 
 Usa lo mismo que el teléfono (supabase/notificaciones_v2.sql): este equipo registra su propio token de
-dispositivo y pregunta `novedades_dispositivo_v2` cada poco. Aquí vive la parte sin ventana (qué hay de
+dispositivo y pregunta `novedades_dispositivo_v6` (o v3/v2 si el servidor es viejo) cada poco. Aquí vive la parte sin ventana (qué hay de
 nuevo, una sola vez por evento, agrupado, y los textos, iguales a FuenteSondeo.kt); la bandeja la pone
 ui/notificaciones_ui.py.
 
@@ -25,6 +26,7 @@ TIPOS = {
     "mural": "Canciones en tu mural",
     "grupos": "Grupos",
     "resumen": "Resumen semanal",
+    "musica": "Música nueva",
 }
 TOPE_RECUERDOS = 200
 # lo que es del equipo (no de la cuenta): se queda al cambiar de cuenta
@@ -128,6 +130,26 @@ def texto_resumen(visitas, escuchas, reacciones):
     if reacciones > 0:
         partes.append("a 1 le gustó tu nota" if reacciones == 1 else f"a {reacciones} les gustó tu nota")
     return ("Esta semana " + ", ".join(partes)) if partes else None
+
+
+def texto_musica_nueva(quien, titulos, total):
+    """«Beto subió “Luna”» / «Beto subió 3 canciones nuevas» (igual que FuenteSondeo.kt)."""
+    t = [str(x).strip() for x in titulos if str(x or "").strip()]
+    if total <= 1:
+        return (f"{quien} subió “{t[0]}”" if t else f"{quien} subió una canción nueva"), "Escúchala en Caudal"
+    lista = ", ".join(f"“{x}”" for x in t[:2])
+    resto = total - min(len(t), 2)
+    detalle = "" if not lista else (f"{lista} y {resto} más · " if resto > 0 else f"{lista} · ")
+    return f"{quien} subió {total} canciones nuevas", f"{detalle}Escúchalas en Caudal"
+
+
+def texto_musica_resumen(canciones, personas):
+    """«Música nueva en la comunidad» · «5 canciones de 3 personas»."""
+    if canciones <= 0:
+        return None
+    c = "1 canción" if canciones == 1 else f"{canciones} canciones"
+    p = "1 persona" if personas == 1 else f"{personas} personas"
+    return "Música nueva en la comunidad", f"{c} de {p} · Escúchalas en Caudal"
 
 
 def _nombre(o):
@@ -253,6 +275,39 @@ def armar(respuesta, estado):
             avisos.append({"tipo": "resumen", "titulo": "Tu semana en Caudal", "texto": t,
                            "destino": {"pagina": "perfil"}})
 
+    # música nueva (novedades_dispositivo_v6): una por persona, una vez por canción; el resumen del día
+    mus_vistas = list(estado.get("musica") or [])
+    grupos_mus = []
+    for g in r.get("musica") or []:
+        if not isinstance(g, dict) or not g.get("usuario"):
+            continue
+        canciones = [c for c in g.get("canciones") or [] if isinstance(c, dict) and c.get("id")]
+        nuevas_c = [c for c in canciones if str(c["id"]) not in mus_vistas]
+        if not nuevas_c:
+            continue
+        mus_vistas += [str(c["id"]) for c in nuevas_c]
+        grupos_mus.append((g, nuevas_c))
+    if 1 <= len(grupos_mus) <= 3:
+        for g, canciones in grupos_mus:
+            total = max(_int(g.get("total")), _int(g.get("nuevas")), len(canciones))
+            titulo, texto = texto_musica_nueva(_nombre(g), [c.get("titulo") for c in canciones], total)
+            # como en el teléfono: una canción abre esa canción; varias, lo nuevo de esa persona
+            destino = {"pagina": "comunidad", "usuario": str(g["usuario"])}
+            if total == 1:
+                destino["id"] = str(canciones[0]["id"])
+            avisos.append({"tipo": "musica", "titulo": titulo, "texto": texto, "destino": destino})
+    elif grupos_mus:
+        nombres = [_nombre(g) for g, _c in grupos_mus]
+        n = sum(max(_int(g.get("nuevas")), len(c)) for g, c in grupos_mus)
+        avisos.append({"tipo": "musica", "titulo": "Música nueva de " + juntar(nombres, len(nombres)),
+                       "texto": f"{n} canciones nuevas · Escúchalas en Caudal", "destino": {"pagina": "comunidad"}})
+    estado["musica"] = mus_vistas[-TOPE_RECUERDOS:]
+    s = r.get("musica_resumen")
+    if isinstance(s, dict):
+        t = texto_musica_resumen(_int(s.get("canciones")), _int(s.get("personas")))
+        if t:
+            avisos.append({"tipo": "musica", "titulo": t[0], "texto": t[1], "destino": {"pagina": "comunidad"}})
+
     if isinstance(r.get("cursores"), dict):
         estado["cursores"] = r["cursores"]
     return [a for a in avisos if activo(estado, a["tipo"])]
@@ -273,13 +328,18 @@ def revisar(sesion):
         guardar_estado(estado)
         return []
     registrar(sesion, estado)
-    # v3 = v2 + me gusta a mis historias (likes_respuestas.sql); si el servidor aún no la tiene, la v2
-    try:
-        r = sesion.rpc("novedades_dispositivo_v3", p_token=token(estado), p_desde=estado.get("cursores") or {})
-    except SinConexion:
-        raise
-    except ErrorNube:
-        r = sesion.rpc("novedades_dispositivo_v2", p_token=token(estado), p_desde=estado.get("cursores") or {})
+    # v6 = … + música nueva (musica_nueva_avisos.sql); v3 = v2 + me gusta a mis historias
+    # (likes_respuestas.sql). Si el servidor aún no tiene una, se baja a la anterior.
+    r = None
+    for i, fn in enumerate(("novedades_dispositivo_v6", "novedades_dispositivo_v3", "novedades_dispositivo_v2")):
+        try:
+            r = sesion.rpc(fn, p_token=token(estado), p_desde=estado.get("cursores") or {})
+            break
+        except SinConexion:
+            raise
+        except ErrorNube:
+            if i == 2:
+                raise
     if r is None:
         # el token ya no está en el servidor (se cerró sesión en otro lado o se reemplazó): se registra otra vez
         estado.pop("registrado", None)

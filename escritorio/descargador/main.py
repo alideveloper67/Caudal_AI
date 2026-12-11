@@ -145,6 +145,8 @@ def main():
         """Cerrar sesion: se vuelve a abrir Caudal desde la pantalla de entrada."""
         from PySide6.QtCore import QProcess
         servidor.close()
+        from descargador.coleccion import vaciar_escritor
+        vaciar_escritor()
         disco.vaciar()                  # la copia que se abre tiene que leer lo último guardado
         if getattr(sys, "frozen", False):
             QProcess.startDetached(sys.executable, [])
@@ -226,8 +228,11 @@ def main():
         if cuenta.get("sesion") is not None:
             # biblioteca compartida con los demas dispositivos de la cuenta
             from descargador.sincronizacion import Sincronizador
+            from descargador.coleccion import guardar_aparte
+            # el token nuevo se guarda en la fila de guardados (en orden; se vacía al cerrar): en el
+            # hilo de la interfaz esperaba al disco hasta 1,3 s (trabones.txt del 11/12)
             sinc = Sincronizador(coleccion, cuenta, ajustes=ajustes,
-                                 al_renovar=lambda: Cuentas().actualizar_recordada(cuenta))
+                                 al_renovar=lambda: guardar_aparte(Cuentas().actualizar_recordada, cuenta))
             coleccion.sincronizador = sinc
             ctx.sincronizador = sinc
 
@@ -315,6 +320,8 @@ def main():
 
     codigo = app.exec()
     servidor.close()
+    from descargador.coleccion import vaciar_escritor
+    vaciar_escritor()
     disco.vaciar()
     try:
         from descargador import ayudante

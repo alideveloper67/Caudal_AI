@@ -384,6 +384,8 @@ class EstadoTemporadas(QObject):
         self.progreso = Progreso()
         self.ruta = ruta
         try:
+            from . import disco
+            disco.vaciar(ruta, 2.0)            # si quedó un guardado en fila, que se lea lo último
             with open(ruta, encoding="utf-8") as f:
                 self.progreso.cargar(json.load(f))
         except Exception:  # noqa: BLE001 - sin archivo (o roto) se empieza de cero
@@ -393,11 +395,11 @@ class EstadoTemporadas(QObject):
     def guardar(self):
         if not self.ruta:
             return
+        # por el escritor de fondo (disco.py): se guarda en cada canción contada y en el hilo de la
+        # interfaz esperaba al disco hasta 484 ms (trabones.txt del 11/12)
         try:
-            tmp = self.ruta + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.progreso.a_json(), f, ensure_ascii=False)
-            os.replace(tmp, self.ruta)
+            from . import disco
+            disco.escribir(self.ruta, json.dumps(self.progreso.a_json(), ensure_ascii=False))
         except Exception:  # noqa: BLE001
             pass
 

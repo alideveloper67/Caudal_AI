@@ -96,7 +96,7 @@ class _Sesion:
 
     def rpc(self, nombre, **p):
         self.llamadas.append((nombre, p))
-        if nombre in ("novedades_dispositivo_v2", "novedades_dispositivo_v3"):
+        if nombre in ("novedades_dispositivo_v2", "novedades_dispositivo_v3", "novedades_dispositivo_v6"):
             return self.respuesta
         return None
 
@@ -204,7 +204,7 @@ def test_me_gusta_a_historias_y_v2_de_reserva():
 
     class SinV3(_Sesion):
         def rpc(self, nombre, **p):
-            if nombre == "novedades_dispositivo_v3":
+            if nombre in ("novedades_dispositivo_v6", "novedades_dispositivo_v3"):
                 self.llamadas.append((nombre, p))
                 raise nube.ErrorNube("Esta función todavía no está activa en el servidor de Caudal.")
             return super().rpc(nombre, **p)
@@ -212,3 +212,36 @@ def test_me_gusta_a_historias_y_v2_de_reserva():
     assert N.revisar(s) == []
     llamadas = [n for n, _p in s.llamadas]
     assert "novedades_dispositivo_v3" in llamadas and "novedades_dispositivo_v2" in llamadas
+    assert llamadas.index("novedades_dispositivo_v6") < llamadas.index("novedades_dispositivo_v3")
+
+
+def test_musica_nueva_agrupada_una_vez_y_resumen():
+    estado = {"cursores": {"musica": 1}}
+    r = {"musica": [{"usuario": "beto", "nombre": "Beto", "nuevas": 2, "total": 3,
+                     "canciones": [{"id": "c3", "titulo": "Tercera"}, {"id": "c2", "titulo": "Segunda"}]},
+                    {"usuario": "ana", "nombre": "Ana", "nuevas": 1, "total": 1,
+                     "canciones": [{"id": "a1", "titulo": "Luna"}]}],
+         "musica_resumen": {"canciones": 5, "personas": 3}, "cursores": {"musica": 9}}
+    avisos = N.armar(r, estado)
+    assert [(a["tipo"], a["titulo"], a["texto"]) for a in avisos] == [
+        ("musica", "Beto subió 3 canciones nuevas", "“Tercera”, “Segunda” y 1 más · Escúchalas en Caudal"),
+        ("musica", "Ana subió “Luna”", "Escúchala en Caudal"),
+        ("musica", "Música nueva en la comunidad", "5 canciones de 3 personas · Escúchalas en Caudal"),
+    ]
+    # una canción abre esa canción; varias, lo nuevo de esa persona; el resumen, la comunidad
+    assert [a["destino"] for a in avisos] == [
+        {"pagina": "comunidad", "usuario": "beto"},
+        {"pagina": "comunidad", "usuario": "ana", "id": "a1"},
+        {"pagina": "comunidad"},
+    ]
+    sin_resumen = {k: v for k, v in r.items() if k != "musica_resumen"}
+    assert N.armar(sin_resumen, estado) == []           # una vez por canción
+    # con más de 3 personas, un solo aviso agrupado
+    muchos = {"musica": [{"usuario": u, "nombre": u.title(), "nuevas": 1, "canciones": [{"id": u + "x", "titulo": "T"}]}
+                         for u in ("eli", "fer", "gus", "hugo")]}
+    a = N.armar(muchos, estado)
+    assert [(x["titulo"], x["texto"]) for x in a] == [("Música nueva de Eli, Fer y 2 más", "4 canciones nuevas · Escúchalas en Caudal")]
+    # el interruptor la apaga
+    estado["tipos"] = {"musica": False}
+    assert N.armar({"musica_resumen": {"canciones": 4, "personas": 2}}, estado) == []
+    assert N.texto_musica_resumen(1, 1) == ("Música nueva en la comunidad", "1 canción de 1 persona · Escúchalas en Caudal")

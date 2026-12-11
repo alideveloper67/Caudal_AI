@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * La fuente de hoy: pregunta a Supabase (rpc/novedades_dispositivo_v5; si no existe, v4, v3 y luego v2) con
+ * La fuente de hoy: pregunta a Supabase (rpc/novedades_dispositivo_v6; si no existe, v5, v4, v3 y luego v2) con
  * el token del dispositivo, sin
  * sesion. Aqui vive el «una sola vez por evento» y la agrupacion («3 personas le dieron me gusta…»).
  *
@@ -26,6 +26,8 @@ object FuenteSondeo : FuenteNovedades {
     private const val URL_RPC_V4 = RevisorNovedades.BASE + "rpc/novedades_dispositivo_v4"
     // v5 = v4 + seguidores nuevos, juegos, Momento Caudal y emisoras en vivo (novedades_v5.sql)
     private const val URL_RPC_V5 = RevisorNovedades.BASE + "rpc/novedades_dispositivo_v5"
+    // v6 = v5 + musica nueva de quien sigues y amigos, y el resumen del dia (musica_nueva_avisos.sql)
+    private const val URL_RPC_V6 = RevisorNovedades.BASE + "rpc/novedades_dispositivo_v6"
     private const val TOPE_RECUERDOS = 200
 
     // ids fijas: una notificacion por tipo, que se reemplaza (agrupada)
@@ -42,6 +44,8 @@ object FuenteSondeo : FuenteNovedades {
     const val ID_MOMENTO = 30011
     const val ID_PARTIDAS = 30012
     const val ID_EN_VIVO = 30013
+    const val ID_MUSICA = 30014
+    const val ID_MUSICA_RESUMEN = 30015
 
     /** Hasta cuantas etiquetas sueltas (una notificacion cada una); con mas, una sola agrupada. */
     private const val TOPE_ETIQUETAS_SUELTAS = 3
@@ -53,6 +57,8 @@ object FuenteSondeo : FuenteNovedades {
     fun idReto(id: Long) = (33000 + (id and 0x3FF)).toInt()
     fun idPartida(id: Long) = (34000 + (id and 0x3FF)).toInt()
     fun idEnVivo(emisora: String) = 35000 + (emisora.hashCode() and 0x3FF)
+    /** Una notificacion de musica nueva por persona: si sube mas, se reemplaza («Beto subió 3 canciones»). */
+    fun idMusica(usuario: String) = 36000 + (usuario.hashCode() and 0x3FF)
 
     /** Hasta cuantos avisos sueltos de un mismo tipo (retos, partidas, emisoras); con mas, uno agrupado. */
     private const val TOPE_SUELTOS = 3
@@ -66,7 +72,8 @@ object FuenteSondeo : FuenteNovedades {
             JSONObject()
         }
         val cuerpo = JSONObject().put("p_token", token).put("p_desde", cursores).toString()
-        val texto = (RevisorNovedades.peticion(URL_RPC_V5, "POST", cuerpo)
+        val texto = (RevisorNovedades.peticion(URL_RPC_V6, "POST", cuerpo)
+            ?: RevisorNovedades.peticion(URL_RPC_V5, "POST", cuerpo)
             ?: RevisorNovedades.peticion(URL_RPC_V4, "POST", cuerpo)
             ?: RevisorNovedades.peticion(URL_RPC_V3, "POST", cuerpo)
             ?: RevisorNovedades.peticion(URL_RPC, "POST", cuerpo))?.trim() ?: return null
@@ -222,6 +229,9 @@ object FuenteSondeo : FuenteNovedades {
         // ---- v5: seguidores, juegos, Momento Caudal y emisoras en vivo
         armarV5(r, prefs, e, nuevas)
 
+        // ---- v6: musica nueva de quien sigues y amigos, y el resumen del dia
+        armarMusica(r, prefs, e, nuevas)
+
         // ---- resumen semanal (el servidor lo manda una vez por semana)
         r.optJSONObject("resumen")?.let { s ->
             textoResumen(s.optInt("visitas"), s.optInt("escuchas"), s.optInt("reacciones"))?.let {
@@ -322,7 +332,69 @@ object FuenteSondeo : FuenteNovedades {
         guardarLista(e, "en_vivo_avisados", vivoVistos)
     }
 
+    /**
+     * Lo nuevo de novedades_dispositivo_v6 (si el servidor es viejo, no viene nada). El servidor ya agrupa por
+     * persona, respeta el tope diario y no repite (cursor); aqui ademas se recuerda cada cancion avisada.
+     */
+    private fun armarMusica(r: JSONObject, prefs: SharedPreferences, e: SharedPreferences.Editor, nuevas: MutableList<Novedad>) {
+        val vistas = lista(prefs, "musica_avisada")
+        val grupos = (r.optJSONArray("musica") ?: JSONArray()).objetos().mapNotNull { g ->
+            val canciones = (g.optJSONArray("canciones") ?: JSONArray()).objetos()
+                .filter { it.optString("id").isNotBlank() }
+            val nuevasDeEl = canciones.filter { vistas.add(it.optString("id")) }
+            if (g.optString("usuario").isBlank() || nuevasDeEl.isEmpty()) null else g to nuevasDeEl
+        }
+        if (grupos.size in 1..TOPE_SUELTOS) {
+            for ((g, canciones) in grupos) {
+                val total = maxOf(g.optInt("total", 0), g.optInt("nuevas", 0), canciones.size)
+                val (titulo, cuerpo) = textoMusicaNueva(nombre(g), canciones.map { it.optString("titulo") }, total)
+                val u = g.optString("usuario")
+                nuevas.add(Novedad("musica", titulo, cuerpo,
+                    if (total == 1) enlace("musica", "id" to canciones[0].optString("id"), "usuario" to u)
+                    else enlace("musica", "usuario" to u),
+                    idMusica(u), nombre = nombre(g), usuario = u, fotoUrl = g.optString("foto_url")))
+            }
+        } else if (grupos.isNotEmpty()) {
+            val nombres = grupos.map { nombre(it.first) }
+            val canciones = grupos.sumOf { maxOf(it.first.optInt("nuevas", 0), it.second.size) }
+            nuevas.add(Novedad("musica", "Música nueva de " + juntar(nombres, nombres.size),
+                "$canciones canciones nuevas · Escúchalas en Caudal", enlace("musica"), ID_MUSICA))
+        }
+        guardarLista(e, "musica_avisada", vistas)
+
+        // ---- el resumen del dia para lo demas de la comunidad (sin nombres; el servidor lo manda una vez al dia)
+        r.optJSONObject("musica_resumen")?.let { s ->
+            textoMusicaResumen(s.optInt("canciones"), s.optInt("personas"))?.let { (titulo, cuerpo) ->
+                nuevas.add(Novedad("musica", titulo, cuerpo, enlace("musica"), ID_MUSICA_RESUMEN))
+            }
+        }
+    }
+
     // ---------- textos (cortos y naturales) ----------
+
+    /** «Beto subió “Luna”» / «Beto subió 3 canciones nuevas». */
+    fun textoMusicaNueva(quien: String, titulos: List<String>, total: Int): Pair<String, String> {
+        val t = titulos.map { it.trim() }.filter { it.isNotEmpty() }
+        if (total <= 1) {
+            return (if (t.isEmpty()) "$quien subió una canción nueva" else "$quien subió “${t[0]}”") to "Escúchala en Caudal"
+        }
+        val lista = t.take(2).joinToString(", ") { "“$it”" }
+        val resto = total - minOf(t.size, 2)
+        val detalle = when {
+            lista.isEmpty() -> ""
+            resto > 0 -> "$lista y $resto más · "
+            else -> "$lista · "
+        }
+        return "$quien subió $total canciones nuevas" to "${detalle}Escúchalas en Caudal"
+    }
+
+    /** «Música nueva en la comunidad» · «5 canciones de 3 personas». */
+    fun textoMusicaResumen(canciones: Int, personas: Int): Pair<String, String>? {
+        if (canciones <= 0) return null
+        val c = if (canciones == 1) "1 canción" else "$canciones canciones"
+        val p = if (personas == 1) "1 persona" else "$personas personas"
+        return "Música nueva en la comunidad" to "$c de $p · Escúchalas en Caudal"
+    }
 
     /** «Ana empezó a seguirte» / «Ana y Beto empezaron a seguirte» / «Ana y 3 más empezaron a seguirte». */
     fun textoSeguidores(nombres: List<String>, total: Int): Pair<String, String> = when {

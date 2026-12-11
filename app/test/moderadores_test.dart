@@ -135,7 +135,8 @@ void main() {
     expect(find.textContaining('no se le pueden quitar'), findsOneWidget);
     expect(find.text('Guardar'), findsNothing);
     final interruptores = t.widgetList<SwitchListTile>(find.byType(SwitchListTile)).toList();
-    expect(interruptores.length, 4);
+    expect(interruptores.length, 3, reason: 'el Reto de DJ ya no se ofrece');
+    expect(find.text('Retos DJ'), findsNothing);
     expect(interruptores.every((s) => s.value && s.onChanged == null), isTrue);
     await t.pageBack();
     await t.pumpAndSettle();
@@ -205,11 +206,28 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Revisión de música'), findsOneWidget);
     expect(find.text('Abrir Revisión de música'), findsOneWidget);
-    expect(find.text('Retos DJ'), findsOneWidget);
-    expect(find.text('Abrir Reto de DJ'), findsOneWidget);
+    // el Reto de DJ se retiró de Caudal: aunque lo tenga guardado, ya no se enseña
+    expect(find.text('Retos DJ'), findsNothing);
+    expect(find.text('Abrir Reto de DJ'), findsNothing);
     expect(find.textContaining('todavía no está en la app'), findsNothing);
     expect(find.text('Moderadores'), findsNothing);
-    expect(find.textContaining('No tienes: Grupos, Mascotitas'), findsOneWidget);
+    expect(find.textContaining('No tienes: Grupos, Mascotitas.'), findsOneWidget);
+    // con «Revisión de música», las historias destacadas reportadas; los fondos, solo los dueños
+    expect(find.text('Historias destacadas reportadas'), findsOneWidget);
+    expect(find.text('Fondos de perfil reportados'), findsNothing);
+
+    final soloRetos = _Nube({'mi_moderacion': (_) => {'dueno': false, 'modulos': ['retos']}});
+    await t.pumpWidget(_app(ModeracionPagina(key: UniqueKey(), social: Social(soloRetos))));
+    await t.pumpAndSettle();
+    expect(find.text('No tienes nada que moderar'), findsOneWidget);
+
+    final dueno = _Nube({'mi_moderacion': (_) => {'dueno': true, 'modulos': []}});
+    await t.pumpWidget(_app(ModeracionPagina(key: UniqueKey(), social: Social(dueno))));
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('Fondos de perfil reportados'), 300);
+    expect(find.text('Fondos de perfil reportados'), findsOneWidget);
+    expect(find.text('Retos DJ'), findsNothing);
+    expect(ModuloModeracion.vigentes.map((m) => m.clave), ['revision', 'grupos', 'mascotas']);
 
     final nadie = _Nube({'mi_moderacion': (_) => {'dueno': false, 'modulos': []}});
     await t.pumpWidget(_app(ModeracionPagina(key: UniqueKey(), social: Social(nadie))));

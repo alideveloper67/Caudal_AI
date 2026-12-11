@@ -1167,7 +1167,6 @@ class _GrupoPaginaState extends State<GrupoPagina> {
             return SafeArea(
               top: false,
               child: Container(
-                margin: EdgeInsets.only(bottom: sonando != null ? 74 : 0),
                 padding: const EdgeInsets.all(Esp.s),
                 decoration: BoxDecoration(color: C.panel, border: Border(top: BorderSide(color: C.borde))),
                 child: _grabando

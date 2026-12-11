@@ -44,8 +44,19 @@ NOMBRES_ESTILO_NOTA = {"clasica": "Clásica", "degradado": "Degradado", "neon": 
 
 # Los exclusivos de donadores (supabase/disenos_donador.sql): aquí se ven con sus colores; quien no dona y
 # los manda, el servidor se los cambia por su pariente de siempre.
-ESTILOS_NOTA_EXCLUSIVOS = ["aurora_boreal", "cosmos", "oro", "prisma"]
-NOMBRES_NOTA_EXCLUSIVOS = {"aurora_boreal": "Aurora boreal", "cosmos": "Galaxia", "oro": "Oro", "prisma": "Prisma"}
+# Los seis últimos, sobrios y de color entero, llegaron con supabase/disenos_donador_notas.sql.
+ESTILOS_NOTA_EXCLUSIVOS = ["aurora_boreal", "cosmos", "oro", "prisma",
+                           "duotono", "papel", "atardecer", "marmol", "seda", "tinta"]
+NOMBRES_NOTA_EXCLUSIVOS = {"aurora_boreal": "Aurora boreal", "cosmos": "Galaxia", "oro": "Oro", "prisma": "Prisma",
+                           "duotono": "Duotono", "papel": "Papel", "atardecer": "Atardecer", "marmol": "Mármol",
+                           "seda": "Seda", "tinta": "Tinta"}
+
+# El diseño de siempre más parecido a cada exclusivo (lo que publica el servidor si no hay beneficios,
+# nota_diseno_respaldo; y lo que se dibuja si aquí no se conoce su aspecto).
+RESPALDO_NOTA_EXCLUSIVO = {"aurora_boreal": "noche", "cosmos": "noche", "tinta": "noche",
+                           "oro": "vinilo", "seda": "vinilo", "prisma": "holograma",
+                           "duotono": "degradado", "atardecer": "degradado",
+                           "papel": "minimal", "marmol": "minimal"}
 
 
 def estilo_nota_valido(v):
@@ -424,7 +435,21 @@ def perfil_social_limpio(v):
         "pasos": pasos_limpios(m.get("pasos")),
         "ocultar_visitas": _b(m.get("ocultar_visitas")),
         "usar_aro_completo": _b(m.get("usar_aro_completo"), True),
+        # perfil_v2.sql: la presentación solo suena sola si el DUEÑO tiene beneficios de donador (sin la clave,
+        # base sin actualizar, nunca suena sola); cuántos amigos tiene (None si la base no lo cuenta)
+        "suena_sola": _b(m.get("suena_sola")),
+        "dueno_premium": _b(m.get("dueno_premium")),
+        "amigos": _entero_o_nada(m.get("amigos")),
     }
+
+
+def _entero_o_nada(v):
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        return max(0, int(v))
+    except (TypeError, ValueError):
+        return None
 
 
 def entrada_mural(v):
@@ -598,6 +623,79 @@ def toca_resumen(ajustes, cuenta, ahora=None):
         return False
 
 
+# ============================================================ redes sociales (supabase/redes_perfil.sql)
+# Se muestran en el perfil y se editan en «Editar perfil» (ui/paginas/redes_perfil_ui.py). Al guardar, el
+# servidor normaliza «@usuario» o el enlace pegado y responde con un mensaje claro si algo no vale; al
+# enseñarlas se vuelve a comprobar que cada enlace sea http(s) y del dominio de su red.
+
+REDES = [("instagram", "Instagram"), ("tiktok", "TikTok"), ("x", "X"), ("facebook", "Facebook"),
+         ("youtube", "YouTube"), ("spotify", "Spotify"), ("soundcloud", "SoundCloud"), ("web", "Web")]
+NOMBRES_RED = dict(REDES)
+MAX_REDES = 8
+
+_HOSTS_RED = {
+    "instagram": {"www.instagram.com"}, "tiktok": {"www.tiktok.com"}, "x": {"x.com"},
+    "facebook": {"www.facebook.com"}, "youtube": {"www.youtube.com"}, "spotify": {"open.spotify.com"},
+    "soundcloud": {"soundcloud.com"},
+}
+_DOMINIO = re.compile(r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$")
+_RUTA_SEGURA = re.compile(r"^[-A-Za-z0-9._~:/?@!$&()*+,;=%]*$")
+
+
+def red_url_valida(red, url):
+    """¿Se puede abrir este enlace como la red [red]? Solo http(s), sin usuario:clave, del dominio de la red."""
+    from urllib.parse import urlsplit
+    if red not in NOMBRES_RED or not isinstance(url, str) or len(url) > 320:
+        return False
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return False
+    host = (u.hostname or "").lower()
+    if u.scheme not in ("https", "http") or u.username or u.password or u.port or not _DOMINIO.match(host):
+        return False
+    resto = url[len(u.scheme) + 3 + len(u.netloc):]
+    if not _RUTA_SEGURA.match(resto):
+        return False
+    if red == "web":
+        return True
+    return u.scheme == "https" and host in _HOSTS_RED[red] and len(u.path.strip("/")) > 0
+
+
+def visible_red(red, url):
+    """Lo que se lee: «@usuario» en las redes, el dominio en la web."""
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    partes = [x for x in u.path.split("/") if x]
+    if red == "web":
+        host = (u.hostname or "")
+        host = host[4:] if host.startswith("www.") else host
+        return host + ("" if u.path in ("", "/") else u.path)
+    if not partes or partes[0] in ("profile.php", "channel", "artist"):
+        return NOMBRES_RED[red]
+    if red == "spotify":
+        return partes[1] if len(partes) > 1 else NOMBRES_RED[red]
+    if red in ("tiktok", "youtube") and partes[0].startswith("@"):
+        return partes[0]
+    if red == "youtube":
+        return partes[-1]
+    return partes[0] if red == "facebook" else "@" + partes[0]
+
+
+def redes_limpias(v):
+    """[{red, url, nombre, visible}] en el orden de REDES, una por red, como mucho 8; lo raro se descarta."""
+    vistos = {}
+    for x in (v if isinstance(v, list) else []):
+        if not isinstance(x, dict):
+            continue
+        red, url = _s(x.get("red")).lower(), x.get("url")
+        if red in vistos or not red_url_valida(red, url):
+            continue
+        vistos[red] = url
+    return [{"red": r, "url": vistos[r], "nombre": NOMBRES_RED[r], "visible": visible_red(r, vistos[r])}
+            for r, _ in REDES if r in vistos][:MAX_REDES]
+
+
 # ============================================================ la capa de datos
 class PerfilSocialApi:
     """Llama a las funciones de supabase/perfil_social.sql. Si el servidor aún no tiene el archivo
@@ -621,6 +719,23 @@ class PerfilSocialApi:
     # ---- leer
     def de(self, usuario):
         return perfil_social_limpio(self._leer("perfil_social", p_usuario=_u(usuario)))
+
+    def redes(self, usuario):
+        """Las redes que puedo ver de [usuario] (supabase/redes_perfil.sql): vacío si no se pueden ver o el
+        servidor aún no las tiene."""
+        return redes_limpias(self._leer("redes_perfil", p_usuario=_u(usuario)))
+
+    def mis_redes(self, usuario):
+        """Mis redes para editarlas, o None si el servidor aún no tiene redes_perfil.sql (no se enseña
+        el editor)."""
+        r = self._leer("redes_perfil", p_usuario=_u(usuario))
+        return None if r is None else redes_limpias(r)
+
+    def guardar_redes(self, valores):
+        """Guarda TODAS mis redes ({red: "@usuario" o enlace}; lo vacío se borra). Devuelve cómo quedaron.
+        Si algo no vale, ErrorNube con el mensaje del servidor («Ese enlace no es de Instagram…»)."""
+        limpio = {r: str(valores.get(r) or "").strip() for r, _n in REDES}
+        return redes_limpias(self._rpc("guardar_redes_perfil", p_redes=limpio))
 
     def notas_amigos(self):
         r = self._leer("notas_amigos")

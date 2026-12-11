@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io' show SocketException;
+
 import 'package:caudal/nucleo/coleccion.dart' show Json;
 import 'package:caudal/nucleo/juegos_musicales.dart';
 import 'package:caudal/nucleo/mixes.dart' show Escucha;
@@ -14,15 +17,21 @@ import 'package:flutter_test/flutter_test.dart';
 /// se prueban en supabase/pruebas/juegos_musicales.prueba.mjs).
 class JuegosFalsos {
   final llamadas = <String>[];
+  final parametros = <String, Map<String, dynamic>>{};
   int n = 0;
   int puntos = 0;
   final votos = <int, int>{};
   Json? propuesta;
+  String dificultad = 'normal';
+
+  /// ¿La base deja cambiar una canción que no suena? (null = base vieja, sin adivina_cambiar)
+  bool? dejaCambiar = true;
+  int cambios = 0;
 
   static Json cancion(int i) => {'video_id': 'vid${'$i'.padLeft(8, '0')}', 'titulo': 'Tema $i', 'artista': 'Artista $i', 'duracion': 200};
 
   Json partida({bool termine = false}) => {
-        'id': 7, 'modo': 'solo', 'fuente': 'popular', 'total': 3, 'abierta': true,
+        'id': 7, 'modo': 'solo', 'fuente': 'popular', 'total': 3, 'abierta': true, 'dificultad': dificultad,
         'creador': {'usuario': 'yo', 'nombre': 'Yo', 'yo': true},
         'yo': {'puntos': puntos, 'aciertos': n, 'respondidas': n, 'terminado': termine},
         'respuestas': [for (var i = 1; i <= n; i++) {'n': i, 'correcta': true, 'correcta_idx': 2, 'puntos': 200, 'cancion': cancion(i)}],
@@ -51,8 +60,11 @@ class JuegosFalsos {
         ],
       };
 
+  int get _segundos => switch (dificultad) { 'facil' => 12, 'dificil' => 5, _ => 8 };
+
   Future<dynamic> llamar(String nombre, Map<String, dynamic> p) async {
     llamadas.add(nombre);
+    parametros[nombre] = p;
     switch (nombre) {
       case 'juegos_pendientes':
         return {'duelos': 1, 'grupos': 1, 'votar': 4};
@@ -73,7 +85,7 @@ class JuegosFalsos {
       case 'adivina_mias':
         return {
           'pendientes': [
-            {'id': 9, 'modo': 'duelo', 'fuente': 'popular', 'total': 10, 'abierta': true,
+            {'id': 9, 'modo': 'duelo', 'fuente': 'popular', 'total': 10, 'abierta': true, 'dificultad': 'dificil',
               'creador': {'usuario': 'beto', 'nombre': 'Beto'}, 'rival': {'usuario': 'yo', 'nombre': 'Yo', 'yo': true},
               'vence': DateTime.now().add(const Duration(hours: 30)).millisecondsSinceEpoch},
           ],
@@ -89,18 +101,25 @@ class JuegosFalsos {
           'insignias': [],
         };
       case 'adivina_crear':
+        dificultad = '${p['p_dificultad'] ?? 'normal'}';
         return partida();
+      case 'adivina_cambiar':
+        if (dejaCambiar == null) throw const ErrorJuego('Los juegos todavía no están activos en el servidor de Caudal.');
+        cambios++;
+        return {'fin': false, 'n': n + 1, 'total': 3, 'pista': cancion(100 + cambios), 'inicio': 30, 'fragmento_s': _segundos,
+          'puede_cambiar': cambios < 3, 'cambiada': true};
       case 'adivina_partida':
         return partida(termine: n >= 3);
       case 'adivina_pregunta':
         if (n >= 3) return {'fin': true, 'partida': partida(termine: true)};
-        return {'fin': false, 'n': n + 1, 'total': 3, 'pista': cancion(n + 1), 'inicio': 40, 'fragmento_s': 5};
+        return {'fin': false, 'n': n + 1, 'total': 3, 'pista': cancion(n + 1), 'inicio': 40, 'fragmento_s': _segundos,
+          'momento': dificultad == 'dificil' ? 'estribillo' : 'medio', 'puede_cambiar': dejaCambiar == true && cambios < 3};
       case 'adivina_opciones':
         return {'n': n + 1, 'opciones': [for (var i = 0; i < 4; i++) {'titulo': 'Opción $i', 'artista': 'Grupo $i'}], 'restante_ms': 15000};
       case 'adivina_responder':
         n++;
         final ok = p['p_opcion'] == 2;
-        final pts = ok ? ReglasAdivina.puntos(1200, n) : 0;
+        final pts = ok ? ReglasAdivina.puntos(1200, n, dificultad: DificultadAdivina.desde(dificultad)) : 0;
         puntos += pts;
         return {'n': n, 'correcta': ok, 'correcta_idx': 2, 'elegida': p['p_opcion'], 'ms': 1200, 'puntos': pts,
           'racha': ok ? n : 0, 'cancion': cancion(n), 'fin': n >= 3, 'total_puntos': puntos};
@@ -109,38 +128,80 @@ class JuegosFalsos {
   }
 }
 
+/// Cómo se porta el fragmento falso: suena, no suena (falla), o se queda colgado sin sonar nunca.
+enum ModoFalso { suena, falla, nunca }
+
 class FragmentoFalso implements FragmentoJuego {
+  FragmentoFalso({this.modo = ModoFalso.suena, this.soloPrimero = false});
+  ModoFalso modo;
+
+  /// Solo el primero se porta mal; los siguientes suenan.
+  final bool soloPrimero;
   final sonados = <(String, int, Duration)>[];
   int parados = 0;
+  final _colgados = <Completer<bool>>[];
+
   @override
   Future<bool> sonar(Json pista, int inicio, Duration largo, {VoidCallback? alEmpezar}) async {
     sonados.add(('${pista['video_id']}', inicio, largo));
-    alEmpezar?.call();
-    return true;
+    final m = soloPrimero && sonados.length > 1 ? ModoFalso.suena : modo;
+    switch (m) {
+      case ModoFalso.suena:
+        alEmpezar?.call();
+        return true;
+      case ModoFalso.falla:
+        return false;
+      case ModoFalso.nunca:
+        final c = Completer<bool>();
+        _colgados.add(c);
+        return c.future;
+    }
   }
 
   @override
-  void parar() => parados++;
+  void parar() {
+    parados++;
+    for (final c in _colgados) {
+      if (!c.isCompleted) c.complete(false);
+    }
+  }
 }
 
 
 /// Un motor de sonido falso: anota lo que se le pide.
 class MotorFalso implements Jugador {
+  MotorFalso({this.arranca = true, this.abrirCuelga = false});
+
+  /// ¿Empieza a sonar de verdad tras abrir? (false: dice «sonando» pero la posición no avanza y carga siempre)
+  final bool arranca;
+
+  /// ¿open() no termina nunca?
+  final bool abrirCuelga;
   final abiertos = <(Fuente, Duration?)>[];
   bool sonando = false, cerrado = false;
   int pausas = 0;
+  Duration _base = Duration.zero;
+  final _reloj = Stopwatch();
+
+  Duration get posicion => _base + (sonando && arranca ? _reloj.elapsed : Duration.zero);
 
   @override
   EstadoJugador get state => _EstadoFalso(this);
   @override
   Future<void> open(Fuente f, {Duration? inicio, bool play = true}) async {
     abiertos.add((f, inicio));
+    if (abrirCuelga) await Completer<void>().future;
+    _base = inicio ?? Duration.zero;
+    _reloj
+      ..reset()
+      ..start();
     sonando = play;
   }
 
   @override
   Future<void> pause() async {
     pausas++;
+    _base = posicion;
     sonando = false;
   }
 
@@ -158,9 +219,9 @@ class _EstadoFalso implements EstadoJugador {
   @override
   bool get playing => m.sonando;
   @override
-  bool get buffering => false;
+  bool get buffering => !m.arranca;
   @override
-  Duration get position => Duration.zero;
+  Duration get position => m.posicion;
 }
 
 Escucha esc(String vid, String artista, DateTime f, {String titulo = 'X', Map<String, dynamic>? album}) => Escucha({
@@ -185,6 +246,18 @@ void main() {
       expect(ReglasAdivina.puntos(0, 20), ReglasAdivina.maximo); // la racha se topa en +50
       expect(ReglasAdivina.puntos(-50, 1), 200);
       expect(ReglasAdivina.puntos(99999, 1), 100);
+    });
+
+    test('dificultades: segundos, puntos y nombres (como adivina_dificultad.sql)', () {
+      expect([for (final d in DificultadAdivina.values) d.segundos], [12, 8, 5]);
+      expect(ReglasAdivina.puntos(0, 1, dificultad: DificultadAdivina.facil), 150);
+      expect(ReglasAdivina.puntos(0, 1, dificultad: DificultadAdivina.dificil), 300);
+      expect(ReglasAdivina.puntos(10000, 2, dificultad: DificultadAdivina.dificil), 215); // 143 × 1,5
+      expect(DificultadAdivina.desde('dificil'), DificultadAdivina.dificil);
+      expect(DificultadAdivina.desde(null), DificultadAdivina.normal);
+      expect(DificultadAdivina.desde('rara'), DificultadAdivina.normal);
+      expect(DificultadAdivina.dificil.texto, 'Difícil');
+      expect(DificultadAdivina.facil.puntosTexto, '×0,75 puntos');
     });
 
     test('el marcador sigue a la base y cuenta la mejor racha', () {
@@ -221,6 +294,11 @@ void main() {
       expect(t.pregunta!.inicio, 33);
       expect(t.pregunta!.fragmento, const Duration(seconds: 5));
       expect(TurnoAdivina.desde({'fin': true, 'partida': {'id': 3}})!.fin, isTrue);
+      expect(p.dificultad, DificultadAdivina.normal, reason: 'las partidas de antes son Normal');
+      expect(PartidaAdivina.desde({'id': 4, 'dificultad': 'facil'})!.dificultad, DificultadAdivina.facil);
+      final d = TurnoAdivina.desde({'fin': false, 'n': 1, 'total': 10, 'pista': JuegosFalsos.cancion(1), 'inicio': 70,
+        'fragmento_s': 5, 'momento': 'estribillo', 'puede_cambiar': true})!.pregunta!;
+      expect((d.fragmento, d.puedeCambiar, d.queSuena), (const Duration(seconds: 5), true, '5 s del coro'));
       final o = OpcionesAdivina.desde({'n': 2, 'opciones': [{'titulo': 'A', 'artista': 'B'}], 'restante_ms': 9000})!;
       expect(o.opciones.single.texto, 'A — B');
       expect(o.restante, const Duration(seconds: 9));
@@ -346,19 +424,116 @@ void main() {
     });
 
     test('sin red: dice que no sonó y no se queda colgado', () async {
+      final fallos = <ErrorFragmento>[];
       final f = FragmentoAparte(
-        resolver: (vid) async => throw Exception('sin internet'),
+        resolver: (vid) async => throw const SocketException('Failed host lookup'),
         crearMotor: MotorFalso.new,
         musicaSonando: () => false,
         pausarMusica: () async {},
         reanudarMusica: () async {},
+        alFallar: fallos.add,
       );
       expect(await f.sonar(JuegosFalsos.cancion(1), 0, const Duration(seconds: 1)), isFalse);
+      expect(f.ultimoFallo, FalloFragmento.sinRed);
+      expect(fallos.single.videoId, 'vid00000001');
+    });
+
+    FragmentoAparte rapido({required Future<Fuente> Function(String) resolver, Jugador Function()? motor,
+            Future<Fuente> Function(String)? otraVez, Future<String?> Function(Json, String)? otra,
+            Future<void> Function()? pausar, bool sonaba = false, List<ErrorFragmento>? fallos}) =>
+        FragmentoAparte(
+          resolver: resolver,
+          resolverOtraVez: otraVez,
+          buscarOtra: otra,
+          crearMotor: motor ?? MotorFalso.new,
+          musicaSonando: () => sonaba,
+          pausarMusica: pausar ?? () async {},
+          reanudarMusica: () async {},
+          alFallar: fallos?.add,
+          esperaMaxima: const Duration(milliseconds: 300),
+          esperaPaso: const Duration(milliseconds: 150),
+          esperaArranque: const Duration(milliseconds: 400),
+        );
+
+    test('un motor que dice «sonando» pero nunca suena: no cuenta como empezado y se rinde a tiempo', () async {
+      final fallos = <ErrorFragmento>[];
+      final f = rapido(resolver: (v) async => Fuente(url: 'x', videoId: v), motor: () => MotorFalso(arranca: false), fallos: fallos);
+      var empezo = false;
+      final reloj = Stopwatch()..start();
+      final ok = await f.sonar(JuegosFalsos.cancion(1), 30, const Duration(seconds: 5), alEmpezar: () => empezo = true);
+      expect((ok, empezo), (false, false));
+      expect(reloj.elapsed, lessThan(const Duration(seconds: 2)));
+      expect(f.ultimoFallo, FalloFragmento.noArranca);
+      expect(fallos.single.toString(), contains('noArranca'));
+    });
+
+    test('abrir que se cuelga y una música que no se deja pausar: no se queda esperando', () async {
+      final f = rapido(resolver: (v) async => Fuente(url: 'x', videoId: v), motor: () => MotorFalso(abrirCuelga: true),
+          sonaba: true, pausar: () => Completer<void>().future);
+      final reloj = Stopwatch()..start();
+      expect(await f.sonar(JuegosFalsos.cancion(1), 0, const Duration(seconds: 1)), isFalse);
+      expect(reloj.elapsed, lessThan(const Duration(seconds: 2)));
+      expect(f.ultimoFallo, FalloFragmento.abrir);
+    });
+
+    test('el fragmento dura lo pedido de canción que se OYE, no de reloj', () async {
+      final motor = MotorFalso();
+      final f = rapido(resolver: (v) async => Fuente(url: 'x', videoId: v), motor: () => motor);
+      final ok = await f.sonar(JuegosFalsos.cancion(1), 40, const Duration(milliseconds: 600));
+      expect(ok, isTrue);
+      expect(motor.posicion - const Duration(seconds: 40), greaterThanOrEqualTo(const Duration(milliseconds: 600)));
+      expect(motor.sonando, isFalse);
+    });
+
+    test('un enlace que tarda en llegar: se rinde con «tiempo»', () async {
+      final f = rapido(resolver: (v) => Completer<Fuente>().future);
+      expect(await f.sonar(JuegosFalsos.cancion(1), 0, const Duration(seconds: 1)), isFalse);
+      expect(f.ultimoFallo, FalloFragmento.tiempo);
+    });
+
+    test('si YouTube falla a ratos, prueba otra vez con otro cliente', () async {
+      final motor = MotorFalso();
+      final f = rapido(resolver: (v) async => throw Exception('HTTP 500'),
+          otraVez: (v) async => Fuente(url: 'https://otra.vez/$v', videoId: v), motor: () => motor);
+      expect(await f.sonar(JuegosFalsos.cancion(1), 0, const Duration(milliseconds: 150)), isTrue);
+      expect(motor.abiertos.single.$1.url, 'https://otra.vez/vid00000001');
+    });
+
+    test('video borrado o con edad: suena otra subida de la misma canción (y se recuerda)', () async {
+      final motor = MotorFalso();
+      final pedidos = <String>[];
+      var buscadas = 0;
+      final f = rapido(
+        resolver: (v) async {
+          pedidos.add(v);
+          if (v == 'vid00000001') throw Exception('UNPLAYABLE: Este vídeo no está disponible');
+          return Fuente(url: 'https://alterna/$v', videoId: v);
+        },
+        otra: (pista, malo) async {
+          buscadas++;
+          return 'alterna0001';
+        },
+        motor: () => motor,
+      );
+      expect(await f.sonar(JuegosFalsos.cancion(1), 0, const Duration(milliseconds: 150)), isTrue);
+      expect(motor.abiertos.last.$1.url, 'https://alterna/alterna0001');
+      expect(await f.sonar(JuegosFalsos.cancion(1), 0, const Duration(milliseconds: 150)), isTrue);
+      expect(buscadas, 1, reason: 'la otra subida se recuerda');
+      expect(pedidos.where((v) => v == 'vid00000001').length, 1);
+    });
+
+    test('motivos: bloqueo, no disponible, red y tiempo', () {
+      expect(motivoDeFallo(Exception('Sign in to confirm your age')), FalloFragmento.bloqueo);
+      expect(motivoDeFallo(Exception('Video unavailable')), FalloFragmento.noDisponible);
+      expect(motivoDeFallo(TimeoutException('x')), FalloFragmento.tiempo);
+      expect(motivoDeFallo(const SocketException('x')), FalloFragmento.sinRed);
     });
   });
 
   group('pantallas', () {
     testWidgets('Jugar: las tres puertas con lo pendiente y las insignias', (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 1600));
+      addTearDown(() => t.binding.setSurfaceSize(null));
       final f = JuegosFalsos();
       await t.pumpWidget(MaterialApp(home: JugarPagina(api: JuegosApi(f.llamar), fragmento: FragmentoFalso())));
       await esperar(t);
@@ -387,16 +562,17 @@ void main() {
 
       await t.tap(find.text('Jugar solo'));
       await esperar(t);
-      // pregunta 1: sonó el fragmento de 5 s desde su segundo y salen las opciones
+      // pregunta 1: sonó el fragmento de Normal (8 s) desde su segundo y salen las opciones
       expect(frag.sonados.first.$2, 40);
-      expect(frag.sonados.first.$3, const Duration(seconds: 5));
+      expect(frag.sonados.first.$3, const Duration(seconds: 8));
+      expect(f.parametros['adivina_crear']!.containsKey('p_dificultad'), isFalse,
+          reason: 'en Normal no se manda: así funciona también con la base de antes');
       expect(find.text('¿Cuál suena?'), findsOneWidget);
       expect(find.text('Opción 0'), findsOneWidget);
       expect(find.text('Tema 1'), findsNothing); // la respuesta no se enseña antes de responder
       await t.tap(find.text('Opción 2'));
       await esperar(t);
       expect(find.textContaining('¡Acertaste!'), findsOneWidget);
-      expect(find.text('Tema 1'), findsOneWidget);
       await t.tap(find.text('Siguiente canción'));
       await esperar(t);
       await t.tap(find.text('Opción 1'));
@@ -416,7 +592,122 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
+    testWidgets('Jugar: la tarjeta «Descubrir» abre Descubrir', (t) async {
+      final f = JuegosFalsos();
+      var abierta = 0;
+      await t.pumpWidget(MaterialApp(home: JugarPagina(api: JuegosApi(f.llamar), fragmento: FragmentoFalso(),
+          abrirDescubrir: (_) => abierta++)));
+      await esperar(t);
+      await t.scrollUntilVisible(find.text('Descubrir'), 200);
+      expect(find.textContaining('Desliza para quedártelas'), findsOneWidget);
+      await t.tap(find.text('Descubrir'));
+      await t.pump();
+      expect(abierta, 1);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('Adivina: se elige la dificultad y la partida la respeta', (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 1800));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final f = JuegosFalsos();
+      final frag = FragmentoFalso();
+      await t.pumpWidget(MaterialApp(home: AdivinaPagina(api: JuegosApi(f.llamar), fragmento: frag,
+          amigos: () async => [], grupos: () async => [])));
+      await esperar(t);
+      // las tres, cada una con su línea
+      for (final d in DificultadAdivina.values) {
+        expect(find.text(d.texto), findsWidgets);
+        expect(find.text(d.detalle), findsOneWidget);
+      }
+      // el reto pendiente dice su dificultad
+      expect(find.byWidgetPredicate((w) => w is ChipDificultad && w.dificultad == DificultadAdivina.dificil), findsOneWidget);
+      await t.tap(find.text(DificultadAdivina.dificil.detalle));
+      await t.pump();
+      await t.tap(find.text('Jugar solo'));
+      await esperar(t);
+      expect(f.parametros['adivina_crear']!['p_dificultad'], 'dificil');
+      expect(frag.sonados.first.$3, const Duration(seconds: 5));
+      expect(find.byWidgetPredicate((w) => w is ChipDificultad && w.dificultad == DificultadAdivina.dificil), findsOneWidget);
+      await t.tap(find.text('Opción 2'));
+      await esperar(t);
+      expect(find.text('¡Acertaste! +${ReglasAdivina.puntos(1200, 1, dificultad: DificultadAdivina.dificil)}'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Adivina: si no suena en 6 s se ofrece otra canción (no cuenta) y suena la nueva', (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 1400));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final f = JuegosFalsos();
+      final frag = FragmentoFalso(modo: ModoFalso.nunca, soloPrimero: true);
+      final p = PartidaAdivina.desde(f.partida())!;
+      await t.pumpWidget(MaterialApp(home: AdivinaJuegoPagina(partida: p, api: JuegosApi(f.llamar), fragmento: frag)));
+      await esperar(t);
+      expect(find.text('Escucha…'), findsOneWidget);
+      expect(find.text('Tarda en sonar…'), findsNothing);
+      await t.pump(AdivinaJuegoPagina.avisoLento);
+      await esperar(t);
+      expect(find.text('Tarda en sonar…'), findsOneWidget);
+      await t.tap(find.text('Otra canción'));
+      await esperar(t);
+      expect(f.llamadas, contains('adivina_cambiar'));
+      expect(frag.sonados.last.$1, 'vid00000101');
+      expect(find.text('¿Cuál suena?'), findsOneWidget);
+      expect(f.llamadas.where((x) => x == 'adivina_responder'), isEmpty, reason: 'cambiar no cuenta como respuesta');
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 20));
+    });
+
+    testWidgets('Adivina: si no suena y no se puede cambiar, a los 12 s salen las opciones solas', (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 1400));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final f = JuegosFalsos()..dejaCambiar = null;
+      final frag = FragmentoFalso(modo: ModoFalso.nunca);
+      final p = PartidaAdivina.desde(f.partida())!;
+      await t.pumpWidget(MaterialApp(home: AdivinaJuegoPagina(partida: p, api: JuegosApi(f.llamar), fragmento: frag)));
+      await esperar(t);
+      await t.pump(AdivinaJuegoPagina.avisoLento);
+      await esperar(t);
+      expect(find.text('Otra canción'), findsNothing);
+      expect(find.text('Elegir sin oír'), findsOneWidget);
+      await t.pump(AdivinaJuegoPagina.sinEsperarMas - AdivinaJuegoPagina.avisoLento);
+      await esperar(t);
+      expect(find.textContaining('tarda en sonar'), findsOneWidget);
+      expect(find.text('Opción 0'), findsOneWidget);
+      expect(find.text('Volver a oír'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 20));
+    });
+
+    testWidgets('Adivina: si falla del todo, se cambia sola por otra; con la base vieja, se elige igual', (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 1400));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      // base nueva: cambia sola (sin tocar nada) y la nueva suena
+      var f = JuegosFalsos();
+      var frag = FragmentoFalso(modo: ModoFalso.falla, soloPrimero: true);
+      await t.pumpWidget(MaterialApp(home: AdivinaJuegoPagina(partida: PartidaAdivina.desde(f.partida())!,
+          api: JuegosApi(f.llamar), fragmento: frag)));
+      await esperar(t);
+      await esperar(t);
+      expect(f.llamadas, contains('adivina_cambiar'));
+      expect(find.text('¿Cuál suena?'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 20));
+      // base vieja (sin adivina_cambiar): salen las opciones con la explicación
+      f = JuegosFalsos()..dejaCambiar = null;
+      frag = FragmentoFalso(modo: ModoFalso.falla);
+      await t.pumpWidget(MaterialApp(home: AdivinaJuegoPagina(partida: PartidaAdivina.desde(f.partida())!,
+          api: JuegosApi(f.llamar), fragmento: frag)));
+      await esperar(t);
+      expect(f.llamadas, isNot(contains('adivina_cambiar')));
+      expect(find.textContaining('No se pudo oír'), findsOneWidget);
+      expect(find.text('Opción 0'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 20));
+    });
+
     testWidgets('Adivina: el tiempo se acaba solo', (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 1400));
+      addTearDown(() => t.binding.setSurfaceSize(null));
       final f = JuegosFalsos();
       final p = PartidaAdivina.desde(f.partida())!;
       await t.pumpWidget(MaterialApp(home: AdivinaJuegoPagina(partida: p, api: JuegosApi(f.llamar), fragmento: FragmentoFalso())));

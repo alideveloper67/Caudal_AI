@@ -34,6 +34,32 @@ Future<void> abrirPerfil(BuildContext context, String usuario) =>
 String textoSinConexion(BuildContext context) =>
     'Esta función necesita internet. Vuelve a abrir Caudal con conexión.';
 
+// ============================================================ GIF del perfil
+
+/// Deja que los GIF de debajo (la foto y el fondo animados de un perfil) se muevan aunque la app esté
+/// con «quitar animaciones».
+///
+/// Por qué hace falta: el widget [Image] de Flutter PAUSA las imágenes de varios cuadros cuando
+/// [MediaQueryData.disableAnimations] está encendido, y Caudal lo enciende con el modo ligero, con el ahorro
+/// de batería y datos (main.dart) o cuando el sistema pide quitar animaciones. Así, la foto GIF de un donador
+/// se quedaba en su primer cuadro. Un GIF de perfil es algo que la persona eligió enseñar, no un adorno de
+/// la app: se anima siempre. Sigue respetando [TickerMode] (otra pestaña o una pantalla encima lo pausan) y
+/// fuera de pantalla no se pinta, así que no gasta de más.
+class GifSiempreAnimado extends StatelessWidget {
+  const GifSiempreAnimado({super.key, required this.child, this.activo = true});
+  final Widget child;
+
+  /// En false no cambia nada (listas: ahí manda el ajuste de la app).
+  final bool activo;
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.maybeOf(context);
+    if (!activo || mq == null || !mq.disableAnimations) return child;
+    return MediaQuery(data: mq.copyWith(disableAnimations: false), child: child);
+  }
+}
+
 // ============================================================ foto
 
 /// Foto redonda; sin foto, un círculo con la inicial y el color del perfil.
@@ -97,7 +123,8 @@ class AvatarPerfil extends StatelessWidget {
         child: SizedBox(
           width: radio * 2,
           height: radio * 2,
-          child: kIsWeb
+          // la foto GIF de un perfil abierto se mueve siempre (ver GifSiempreAnimado); en listas, como la app diga
+          child: GifSiempreAnimado(activo: animar, child: kIsWeb
               ? ImagenRedWeb(url: url, fit: BoxFit.cover, anchoCache: (radio * 2 * dpr).round(), cargando: (_) => relleno)
               : CachedNetworkImage(
             imageUrl: url,
@@ -106,7 +133,7 @@ class AvatarPerfil extends StatelessWidget {
             fadeInDuration: const Duration(milliseconds: 160),
             placeholder: (_, _) => relleno,
             errorWidget: (_, _, _) => relleno,
-          ),
+          )),
         ),
       ),
     );
@@ -119,7 +146,7 @@ class AvatarPerfil extends StatelessWidget {
 /// con un velo oscuro por encima para que se lea lo que va encima.
 class FondoBanner extends StatelessWidget {
   const FondoBanner({super.key, required this.color, this.bannerUrl = '', this.marca, this.alto = 190,
-      this.radio = 0, this.velo = 0.55});
+      this.radio = 0, this.velo = 0.55, this.animarGif = false});
   final Color color;
   final String bannerUrl;
   final Object? marca;
@@ -128,6 +155,9 @@ class FondoBanner extends StatelessWidget {
 
   /// Qué tan oscuro es el velo de abajo (0 a 1).
   final double velo;
+
+  /// Un fondo GIF se mueve siempre (el del perfil abierto; ver [GifSiempreAnimado]).
+  final bool animarGif;
 
   @override
   Widget build(BuildContext context) {
@@ -151,22 +181,22 @@ class FondoBanner extends StatelessWidget {
           if (url.isEmpty)
             degradado
           else if (kIsWeb)
-            ImagenRedWeb(
+            GifSiempreAnimado(activo: animarGif, child: ImagenRedWeb(
               url: url,
               fit: BoxFit.cover,
               anchoCache: (MediaQuery.sizeOf(context).width * dpr).round().clamp(200, 1280),
               fundido: const Duration(milliseconds: 220),
               cargando: (_) => degradado,
-            )
+            ))
           else
-            CachedNetworkImage(
+            GifSiempreAnimado(activo: animarGif, child: CachedNetworkImage(
               imageUrl: url,
               fit: BoxFit.cover,
               memCacheWidth: (MediaQuery.sizeOf(context).width * dpr).round().clamp(200, 1280),
               fadeInDuration: const Duration(milliseconds: 220),
               placeholder: (_, _) => degradado,
               errorWidget: (_, _, _) => degradado,
-            ),
+            )),
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(

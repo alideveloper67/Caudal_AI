@@ -18,6 +18,7 @@ import '../plataforma.dart';
 import '../servicios.dart';
 import '../tema.dart';
 import '../imagen_red.dart';
+import 'adn_musical_pagina.dart';
 
 // ======================================================================
 // Tu resumen: historias a pantalla completa (semana, mes o año)
@@ -420,6 +421,17 @@ class _ResumenPaginaState extends State<ResumenPagina> with TickerProviderStateM
                   child: _SelectorPeriodo(actual: _periodo, alCambiar: _cambiarPeriodo),
                 ),
               ),
+            ),
+            // «Tu ADN musical» vive aquí, junto a tu resumen (antes estaba en la biblioteca)
+            IconButton(
+              tooltip: 'Tu ADN musical',
+              onPressed: () async {
+                final estaba = _pausado;
+                setState(() => _pausar(true));
+                await AdnMusicalPagina.abrir(context);
+                if (mounted && !estaba) setState(() => _pausar(false));
+              },
+              icon: const Icon(Icons.biotech_rounded, color: Colors.white),
             ),
             IconButton(
               tooltip: _pausado ? 'Seguir' : 'Pausar',

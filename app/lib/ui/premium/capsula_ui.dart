@@ -306,7 +306,7 @@ class CapsulasPagina extends StatelessWidget {
         final vistas = CapsulasTiempo.i.vistas;
         return Scaffold(
           appBar: AppBar(
-            backgroundColor: C.fondoVivo,
+            backgroundColor: C.barraVivo,
             surfaceTintColor: Colors.transparent,
             title: const Text('Cápsula del tiempo', style: estiloTituloBarra),
           ),

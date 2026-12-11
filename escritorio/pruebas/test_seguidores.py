@@ -50,6 +50,12 @@ def _boton(pag, texto):
     return [b for b in pag.findChildren(QPushButton) if b.text().strip() == texto]
 
 
+def _cifra(pag, clave):
+    """(número, rótulo) de una cifra de la cabecera, si se ve."""
+    caja, numero, texto = pag.cifras[clave]
+    return (numero.text(), texto.text()) if not caja.isHidden() else None
+
+
 def test_perfil_ajeno_seguir_y_dejar(app):
     seg = {"seguidores": 4, "seguidos": 2, "lo_sigo": False, "me_sigue": False, "puedo_seguir": True}
     ses = SesionFalsa({"ver_perfil": lambda p: PERFIL, "perfil_seguimiento": lambda p: seg,
@@ -61,15 +67,15 @@ def test_perfil_ajeno_seguir_y_dejar(app):
     pag.resize(1000, 900)
     pag.show()
     esperar(app, lambda: _boton(pag, "Seguir") and _boton(pag, "Seguir")[0].isVisible(), "sale «Seguir»")
-    assert "4 seguidores · 2 seguidos" in textos(pag)
+    assert _cifra(pag, "seguidores") == ("4", "seguidores") and _cifra(pag, "seguidos") == ("2", "siguiendo")
     assert _boton(pag, "Agregar"), "la amistad sigue aparte"
     _boton(pag, "Seguir")[0].click()
     esperar(app, lambda: _boton(pag, "Siguiendo"), "pasa a «Siguiendo»")
-    assert "5 seguidores" in textos(pag)
+    assert _cifra(pag, "seguidores")[0] == "5"
     assert ("seguir", {"p_usuario": "bea"}) in ses.llamadas
     _boton(pag, "Siguiendo")[0].click()
     esperar(app, lambda: _boton(pag, "Seguir"), "vuelve a «Seguir»")
-    assert "4 seguidores" in textos(pag)
+    assert _cifra(pag, "seguidores")[0] == "4"
 
 
 def test_no_disponible_avisa_y_sin_funcion_no_sale_nada(app):
@@ -93,4 +99,4 @@ def test_no_disponible_avisa_y_sin_funcion_no_sale_nada(app):
     for _ in range(20):
         app.processEvents()
     assert not [b for b in _boton(pag2, "Seguir") if b.isVisible()]
-    assert "seguidores" not in textos(pag2)
+    assert pag2.cifras["seguidores"][0].isHidden() and pag2.cifras["seguidos"][0].isHidden()

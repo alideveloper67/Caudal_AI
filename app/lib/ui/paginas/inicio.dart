@@ -16,6 +16,7 @@ import 'musica_libre_pagina.dart';
 import '../../nucleo/gustos.dart';
 import '../../nucleo/mi_foto.dart';
 import '../../nucleo/tema_cancion.dart';
+import '../../nucleo/resumen_anual.dart' show esTemporadaDelResumen;
 import '../../reproduccion/reproductor.dart';
 import '../comunes.dart';
 import '../cumpleanos.dart';
@@ -33,14 +34,18 @@ import '../tu_mes_pasado.dart';
 import '../tarjeta_tu_dia.dart';
 import 'ajustes_pagina.dart';
 import 'estudio_pagina.dart';
-import 'juntos_pagina.dart';
+import 'modos_escucha_pagina.dart';
+import 'perfil_pagina.dart';
+import 'resumen_anual_pagina.dart';
 import 'me_gusta_externos_pagina.dart';
 import 'mensajes_pagina.dart';
 import 'notas_fila.dart';
 import 'perfil_comun.dart';
 import 'resumen.dart';
 
-const espacioInferior = 84.0;
+/// Aire al final de las listas. El mini reproductor ya tiene su propio sitio (no flota
+/// encima del contenido), así que solo hace falta un respiro, no hueco para él.
+const espacioInferior = 24.0;
 
 class InicioPagina extends StatefulWidget {
   const InicioPagina({super.key});
@@ -367,28 +372,36 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
                         ],
                     ],
                   ] else ...[
+                    // c) «Para ti»
                     if (paraTi != null) ...pintarSecciones(context, [paraTi], desde: ++turno),
-                    // «Tu tarde lluviosa»: la hora, el clima y lo que sueles oír a esta hora (sola se oculta)
-                    if (_filtro == 'todo') TarjetaTuDia(refresco: _refresco),
-                    ...pintarSecciones(context, rapidas, desde: ++turno),
-                    if (kIsWeb && _filtro != 'videos') const SeccionMusicaLibre(),
-                    if (_filtro != 'videos' && _descubre != null) ...[
-                      Entrada(indice: ++turno, child: _TarjetaDescubre(mix: _descubre!)),
-                      const SizedBox(height: Esp.entreSecciones),
-                    ],
-                    if (_filtro == 'todo')
-                      // hechos con tu historial; se oculta sola si aun no hay nada
-                      SeccionMixes(refresco: _refresco, alAbrir: (m) => Caudal.leer(context).abrirElemento(context, m)),
-                    if (verAtajos && _parecidos.isNotEmpty) ...[
-                      Entrada(indice: ++turno, child: Carrusel(titulo: 'Artistas parecidos a los que escuchas', elementos: _parecidos)),
-                      const SizedBox(height: Esp.entreSecciones),
-                    ],
-                    // lo nuevo para ti, la semana del domingo y los accesos a los modos
-                    if (verAtajos) TarjetasDelDia(refresco: _refresco),
+                    // d) «Volver a escuchar»
                     if (verAtajos && _recientes.length > 3) ...[
                       Entrada(indice: ++turno, child: Carrusel(titulo: 'Volver a escuchar', elementos: _recientes)),
                       const SizedBox(height: Esp.entreSecciones),
                     ],
+                    // e) «Tu tarde lluviosa»: la hora, el clima y lo que sueles oír a esta hora (sola se oculta)
+                    if (_filtro == 'todo') TarjetaTuDia(refresco: _refresco),
+                    ...pintarSecciones(context, rapidas, desde: ++turno),
+                    if (kIsWeb && _filtro != 'videos') const SeccionMusicaLibre(),
+                    // f) mixes hechos con tu historial y «Mixes de tus artistas», juntos
+                    if (_filtro == 'todo')
+                      // hechos con tu historial; se oculta sola si aun no hay nada
+                      SeccionMixes(refresco: _refresco, alAbrir: (m) => Caudal.leer(context).abrirElemento(context, m)),
+                    if (_filtro == 'todo' && _mixes.isNotEmpty) ...[
+                      Entrada(indice: ++turno,
+                          child: Carrusel(titulo: 'Mixes de tus artistas', elementos: _mixes)),
+                      const SizedBox(height: Esp.entreSecciones),
+                    ],
+                    // g) descubrir: «Descubre para ti» y «Artistas parecidos», juntos
+                    if (_filtro != 'videos' && _descubre != null) ...[
+                      Entrada(indice: ++turno, child: _TarjetaDescubre(mix: _descubre!)),
+                      const SizedBox(height: Esp.entreSecciones),
+                    ],
+                    if (verAtajos && _parecidos.isNotEmpty) ...[
+                      Entrada(indice: ++turno, child: Carrusel(titulo: 'Artistas parecidos a los que escuchas', elementos: _parecidos)),
+                      const SizedBox(height: Esp.entreSecciones),
+                    ],
+                    // h) recuerdos: «Vuelve en el tiempo» y «Máquina del tiempo», juntos
                     if (_filtro == 'todo' && _mesPasado != null) ...[
                       Entrada(indice: ++turno, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         const TituloSeccion('Vuelve en el tiempo'),
@@ -401,11 +414,8 @@ class _InicioPaginaState extends State<InicioPagina> with AutomaticKeepAliveClie
                           child: Carrusel(titulo: 'Máquina del tiempo', elementos: _tiempo)),
                       const SizedBox(height: Esp.entreSecciones),
                     ],
-                    if (_filtro == 'todo' && _mixes.isNotEmpty) ...[
-                      Entrada(indice: ++turno,
-                          child: Carrusel(titulo: 'Mixes de tus artistas', elementos: _mixes)),
-                      const SizedBox(height: Esp.entreSecciones),
-                    ],
+                    // i) tarjetas promocionales al final: lo nuevo para ti, la semana del domingo y los accesos a los modos
+                    if (verAtajos) TarjetasDelDia(refresco: _refresco),
                     // acceso al Modo estudio (música sin letra, sonidos y temporizador)
                     if (verAtajos) const TarjetaEstudio(),
                     if (_catalogo == null && !_sinRed) const Esqueleto(),
@@ -543,14 +553,22 @@ class _CabeceraState extends State<_Cabecera> {
                     portada: _foto(26),
                     titulo: Caudal.leer(context).cuenta.nombre,
                     subtitulo: 'Tu cuenta de Caudal',
+                    // lo tuyo, cómo escuchas y la cuenta; «Escuchar juntos» vive ahora en Comunidad
                     grupos: [
                       [
+                        OpcionMenu(Icons.account_circle_outlined, 'Mi perfil', () => _abrir(const PerfilPagina()),
+                            detalle: 'Tu foto, tus notas y tus seguidores'),
                         OpcionMenu(Icons.insights_rounded, 'Tu resumen', () => ResumenPagina.abrir(context)),
-                        OpcionMenu(Icons.groups_2_outlined, 'Escuchar juntos', () => _abrir(const JuntosPagina())),
+                        OpcionMenu(Icons.auto_awesome_outlined, 'Tu año en Caudal', () => ResumenAnualPagina.abrir(context),
+                            detalle: esTemporadaDelResumen(DateTime.now()) ? 'Ya está listo el de este año' : ''),
+                        OpcionMenu(Icons.self_improvement_rounded, 'Modos de escucha', () => ModosEscuchaPagina.abrir(context),
+                            detalle: 'Concentración, dormir, ejercicio y modo estudio'),
+                      ],
+                      [
                         OpcionMenu(Icons.link_rounded, 'Vincular cuentas', () => _abrir(const MeGustaExternosPagina()),
                             detalle: 'Trae tus me gusta de Spotify, YouTube o SoundCloud'),
+                        OpcionMenu(Icons.settings_outlined, 'Ajustes', () => _abrir(const AjustesPagina())),
                       ],
-                      [OpcionMenu(Icons.settings_outlined, 'Ajustes', () => _abrir(const AjustesPagina()))],
                     ],
                   ),
                   child: Padding(

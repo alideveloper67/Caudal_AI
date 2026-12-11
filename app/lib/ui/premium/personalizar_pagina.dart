@@ -165,7 +165,7 @@ class _PersonalizarPaginaState extends State<PersonalizarPagina> {
         final e = Premium.i.estado;
         return Scaffold(
           appBar: AppBar(
-            backgroundColor: C.fondoVivo,
+            backgroundColor: C.barraVivo,
             surfaceTintColor: Colors.transparent,
             title: const Text('Personalizar', style: estiloTituloBarra),
           ),

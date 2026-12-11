@@ -272,6 +272,12 @@ class DialogoEditarPerfil(QDialog):
         c.addWidget(self.flujo_colores)
         self._repintar_colores()
 
+        # ---- tus redes (Instagram, TikTok, X, Facebook…); se oculta solo si el servidor aún no las tiene
+        from ... import perfil_social as PS_r
+        from .redes_perfil_ui import EditorRedes
+        self.redes = EditorRedes(ctx, PS_r.api_de(ctx), perfil.get("usuario") or "")
+        c.addWidget(self.redes)
+
         # ---- privacidad
         c.addWidget(self._seccion("Privacidad"))
         self.chk_publico = QCheckBox("Perfil público en «Perfiles de Caudal»")
@@ -628,8 +634,12 @@ class DialogoEditarPerfil(QDialog):
         self.bt_guardar.setEnabled(False)
         self.bt_guardar.setText("Guardando…")
         self.estado.setText("")
+        guardar_redes = self.redes.para_guardar()
 
         def trabajo():
+            # primero las redes: si alguna no vale, no se guarda nada más y el mensaje dice cuál
+            if guardar_redes:
+                guardar_redes()
             if foto_gif:
                 campos["foto_url"] = social.subir_foto_gif(foto_gif)
                 social.borrar_variantes(["avatar.jpg"])

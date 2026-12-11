@@ -234,11 +234,12 @@ class _AvisoArribaVistaState extends State<_AvisoArribaVista> with SingleTickerP
     );
   }
 
-  /// Los avisos sin persona (Momento Caudal, insignias, duelos por votar) llevan un icono en vez de una inicial.
+  /// Los avisos sin persona (Momento Caudal, insignias, duelos por votar, resumen de música nueva) llevan un icono en vez de una inicial.
   Widget? _icono(AvisoApp a) {
     final IconData? i = switch (a.tipo) {
       'momento' => Icons.bolt_rounded,
       'juego' when a.foto.isEmpty && a.usuario.isEmpty => Icons.sports_esports_rounded,
+      'musica' when a.foto.isEmpty && a.usuario.isEmpty => Icons.library_music_rounded,
       _ => null,
     };
     if (i == null) return null;

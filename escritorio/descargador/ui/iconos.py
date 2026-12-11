@@ -685,6 +685,13 @@ def flechas_qss():
     """
     from ..config import carpeta_datos
 
+    # Se pide al construir cada ventana y cada diálogo: antes se volvían a dibujar y GRABAR los 5 PNG
+    # cada vez (0,9 s medidos al abrir Caudal con el disco ocupado). Ahora una vez por colores, y el
+    # archivo solo se escribe si su contenido cambió.
+    clave = (str(carpeta_datos()), C["texto2"], C["texto"])
+    hecho = _FLECHAS.get(clave)
+    if hecho is not None:
+        return dict(hecho)
     destino = carpeta_datos() / "tema"
     destino.mkdir(parents=True, exist_ok=True)
     rutas = {}
@@ -710,7 +717,7 @@ def flechas_qss():
         ruta.closeSubpath()
         p.drawPath(ruta)
         p.end()
-        pm.save(str(archivo))
+        _grabar_si_cambia(pm, archivo)
         rutas[nombre] = str(archivo).replace("\\", "/")
 
     # interruptores de las casillas (la bola blanca a un lado u otro)
@@ -725,9 +732,33 @@ def flechas_qss():
         x = 52 if encendido else 20
         p.drawEllipse(QPointF(x, 20), 14, 14)
         p.end()
-        pm.save(str(archivo))
+        _grabar_si_cambia(pm, archivo)
         rutas[nombre] = str(archivo).replace("\\", "/")
+    _FLECHAS[clave] = dict(rutas)
     return rutas
+
+
+_FLECHAS = {}
+
+
+def _grabar_si_cambia(pm, archivo):
+    """Graba el PNG solo si el que hay en el disco es distinto (leer 1 KB cuesta menos que escribirlo)."""
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    datos = QByteArray()
+    buf = QBuffer(datos)
+    buf.open(QIODevice.WriteOnly)
+    pm.save(buf, "PNG")
+    buf.close()
+    nuevo = bytes(datos.data())
+    try:
+        if archivo.read_bytes() == nuevo:
+            return
+    except OSError:
+        pass
+    try:
+        archivo.write_bytes(nuevo)
+    except OSError:
+        pm.save(str(archivo))
 
 
 def icono_app(tam=64):

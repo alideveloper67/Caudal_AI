@@ -91,9 +91,18 @@ void main() {
 
   group('Claves de los exclusivos', () {
     test('aparte de las listas de siempre, con su pariente de respaldo', () {
-      expect(DisenosHistoria.clavesExclusivas,
-          ['aurora_boreal', 'cosmos', 'fuego_liquido', 'disco_oro', 'lluvia_neon', 'prisma']);
-      expect(DisenosNota.clavesExclusivas, ['aurora_boreal', 'cosmos', 'oro', 'prisma']);
+      expect(DisenosHistoria.clavesExclusivas, [
+        'aurora_boreal', 'cosmos', 'fuego_liquido', 'disco_oro', 'lluvia_neon', 'prisma',
+        // disenos_donador_2.sql
+        'duotono', 'papel', 'marmol', 'grano', 'seda', 'crepusculo',
+      ]);
+      // los mismos parientes que historia_donador_respaldo() en el servidor
+      expect({for (final e in ['duotono', 'papel', 'marmol', 'grano', 'seda', 'crepusculo']) e: DisenosHistoria.respaldo(e)}, {
+        'duotono': 'portada', 'papel': 'minimal', 'marmol': 'medianoche', 'grano': 'vinilo', 'seda': 'sakura',
+        'crepusculo': 'atardecer',
+      });
+      expect(DisenosNota.clavesExclusivas,
+          ['aurora_boreal', 'cosmos', 'oro', 'prisma', 'duotono', 'papel', 'atardecer', 'marmol', 'seda', 'tinta']);
       expect(DisenosHistoria.claves.length, 17, reason: 'las de siempre no cambian');
       expect(DisenosNota.claves.length, 10);
       for (final e in DisenosHistoria.clavesExclusivas) {
@@ -122,7 +131,7 @@ void main() {
 
   group('Historias exclusivas: cada una se dibuja', () {
     for (final tam in const [Size(240, 427), Size(390, 844), Size(820, 1460)]) {
-      testWidgets('las 6 en ${tam.width.toInt()}×${tam.height.toInt()}', (t) async {
+      testWidgets('todas en ${tam.width.toInt()}×${tam.height.toInt()}', (t) async {
         await t.binding.setSurfaceSize(tam);
         addTearDown(() => t.binding.setSurfaceSize(null));
         for (final e in DisenosHistoria.clavesExclusivas) {
@@ -217,7 +226,7 @@ void main() {
 
   group('Notas exclusivas', () {
     for (final ancho in const [92.0, 150.0, 230.0]) {
-      testWidgets('las 4 burbujas a $ancho de ancho', (t) async {
+      testWidgets('las burbujas exclusivas a $ancho de ancho', (t) async {
         for (final e in DisenosNota.clavesExclusivas) {
           final n = NotaMusical.desde(_nota(e))!;
           await t.pumpWidget(_app(Scaffold(body: Center(child: BurbujaNota(nota: n, ancho: ancho, usuario: 'dona')))));

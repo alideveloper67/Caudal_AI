@@ -20,11 +20,12 @@ import '../tema.dart';
 import 'amigos_pagina.dart';
 import 'chat_musical_ui.dart';
 import 'grupos_pagina.dart';
-import '../../nucleo/historias.dart' show RespuestaHistoria;
-import '../../nucleo/perfil_social.dart' show RespuestaNota;
+import '../../nucleo/historias.dart' show HistoriasApi, RespuestaHistoria;
+import '../../nucleo/perfil_social.dart' show PerfilSocialApi, RespuestaNota;
 import 'historias_ui.dart' show RespuestaHistoriaEnChat;
 import 'lista_compartida_pagina.dart';
 import 'lista_compartir.dart';
+import 'notas_fila.dart';
 import 'perfil_comun.dart';
 import 'visto_ui.dart';
 
@@ -61,6 +62,9 @@ class _MensajesPaginaState extends State<MensajesPagina> {
   String? _error_;
   ControladorAmigos? _amigos;
 
+  /// Cambia al deslizar para refrescar: la fila de notas vuelve a pedirse.
+  int _vueltaNotas = 0;
+
   /// Cada 8 s, solo con la app a la vista y esta pantalla delante.
   late final Sondeo _sondeo = Sondeo(const Duration(seconds: 8), () async {
     if (!mounted) return;
@@ -72,7 +76,8 @@ class _MensajesPaginaState extends State<MensajesPagina> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      setState(() => _amigos = ControladorAmigos(socialDe(context))..cargar());
+      setState(() => _amigos =
+          ControladorAmigos(socialDe(context), usuario: Caudal.leer(context).cuenta.usuario)..cargar());
       _cargar();
     });
     _sondeo.iniciar();
@@ -122,7 +127,7 @@ class _MensajesPaginaState extends State<MensajesPagina> {
   Widget build(BuildContext context) {
     final amigos = _amigos;
     return DefaultTabController(
-      length: 4,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Mensajes', style: estiloTituloBarra),
@@ -135,8 +140,7 @@ class _MensajesPaginaState extends State<MensajesPagina> {
             tabs: [
               const Tab(text: 'Chats'),
               const Tab(text: 'Grupos'),
-              Tab(child: amigos == null ? const Text('Solicitudes') : EtiquetaSolicitudes(amigos)),
-              const Tab(text: 'Amigos'),
+              Tab(child: amigos == null ? const Text('Amigos') : EtiquetaAmigos(amigos)),
             ],
           ),
         ),
@@ -145,76 +149,108 @@ class _MensajesPaginaState extends State<MensajesPagina> {
             : TabBarView(children: [
                 _listaChats(),
                 const GruposVista(),
-                SolicitudesVista(controlador: amigos),
-                AmigosVista(controlador: amigos),
+                // con solicitudes nuevas se abre directo en ellas
+                AmigosCentro(
+                    controlador: amigos,
+                    inicial: amigos.nuevas > 0 ? SeccionAmigos.solicitudes : SeccionAmigos.amigos),
               ]),
       ),
     );
   }
 
+  /// Arriba de los chats, las notas de tus amigos (la tuya primero), como en Instagram: tocar una la
+  /// abre para verla, reaccionar o responder (la respuesta llega a este mismo chat).
+  Widget? _notas() {
+    final sesion = Caudal.leer(context).cuenta.sesion;
+    if (sesion == null || sesion.acceso.isEmpty) return null;
+    return Padding(
+      padding: const EdgeInsets.only(top: Esp.s),
+      child: FilaNotas(
+        key: ValueKey('notas_chats_$_vueltaNotas'),
+        api: PerfilSocialApi.de(sesion),
+        historiasApi: HistoriasApi.de(sesion),
+        mostrarVacia: true,
+        miNombre: Caudal.leer(context).cuenta.usuario,
+      ),
+    );
+  }
+
+  Future<void> _refrescar() async {
+    setState(() => _vueltaNotas++);
+    await _cargar();
+  }
+
   Widget _listaChats() {
     final chats = _chats;
-    return _error_ != null && chats == null
-        ? Vacio(icono: Icons.wifi_off_rounded, titulo: 'Sin conexión', texto: _error_!, error: true, alAccion: _cargar)
-        : chats == null
-            ? const Center(child: CircularProgressIndicator())
-            : chats.isEmpty
-                ? Builder(builder: (ctx) => Vacio(
-                    icono: Icons.forum_outlined,
-                    titulo: 'Comparte música con tus amigos',
-                    texto: 'Primero agrega a alguien por su usuario de Caudal; cuando acepte, podrán escribirse, '
-                        'mandarse canciones y crear una mezcla con lo que escuchan los dos.',
-                    textoAccion: 'Buscar amigos',
-                    iconoAccion: Icons.person_add_alt_1_rounded,
-                    alAccion: () => DefaultTabController.of(ctx).animateTo(2),
-                  ))
-                : RefreshIndicator(
-                    onRefresh: _cargar,
-                    child: ValueListenableBuilder<Map<String, Escuchando>>(
-                      valueListenable: EscuchandoAmigos.i,
-                      builder: (context, _, _) => ListView.builder(
-                      itemCount: chats.length,
-                      itemBuilder: (_, i) {
-                        final c = chats[i];
-                        final suena = EscuchandoAmigos.i.de(c.otro);
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: Esp.lado, vertical: 4),
-                          leading: AvatarPerfil(nombre: c.visible, fotoUrl: c.fotoUrl, marco: c.marco, userId: c.otro, radio: 24),
-                          title: NombreConColor(c.visible, usuario: c.usuario, efecto: c.efectoNombre, insignia: true,
-                              estilo: TextStyle(fontWeight: c.sinLeer > 0 ? FontWeight.w900 : FontWeight.w700)),
-                          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                            Row(children: [
-                              // mi último mensaje: un check (enviado) o dos en el color de acento (visto)
-                              if (c.ultimoMio && c.confirmaciones) ...[
-                                MarcaVisto(visto: c.ultimoVisto, color: c.ultimoVisto ? C.acento : C.texto3, tamano: 16),
-                                const SizedBox(width: 4),
-                              ],
-                              Expanded(
-                                child: Text(c.vistaPrevia, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: c.sinLeer > 0 ? C.texto : C.texto2)),
-                              ),
-                            ]),
-                            if (suena != null) Padding(padding: const EdgeInsets.only(top: 2), child: LineaEscuchando(e: suena)),
-                          ]),
-                          trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                            Text(_hora(c.ultimo), style: estiloDetalle),
-                            const SizedBox(height: 4),
-                            if (c.sinLeer > 0)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                decoration: BoxDecoration(color: C.acento, borderRadius: BorderRadius.circular(10)),
-                                child: Text('${c.sinLeer}', style: TextStyle(color: C.acentoTexto, fontSize: 11, fontWeight: FontWeight.w900)),
-                              ),
-                          ]),
-                          onTap: () async {
-                            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConversacionPagina(chat: c)));
-                            _cargar();
-                          },
-                        );
-                      },
+    final notas = _notas();
+    if (_error_ != null && chats == null) {
+      return Vacio(icono: Icons.wifi_off_rounded, titulo: 'Sin conexión', texto: _error_!, error: true, alAccion: _cargar);
+    }
+    if (chats == null) return const Center(child: CircularProgressIndicator());
+    return RefreshIndicator(
+      onRefresh: _refrescar,
+      child: ValueListenableBuilder<Map<String, Escuchando>>(
+        valueListenable: EscuchandoAmigos.i,
+        builder: (context, _, _) {
+          final arriba = notas == null ? 0 : 1;
+          return ListView.builder(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: Esp.xl),
+            itemCount: arriba + (chats.isEmpty ? 1 : chats.length),
+            itemBuilder: (_, i) {
+              if (i < arriba) return notas!;
+              if (chats.isEmpty) {
+                return Builder(builder: (ctx) => Vacio(
+                      icono: Icons.forum_outlined,
+                      titulo: 'Comparte música con tus amigos',
+                      texto: 'Primero agrega a alguien por su usuario de Caudal; cuando acepte, podrán escribirse, '
+                          'mandarse canciones y crear una mezcla con lo que escuchan los dos.',
+                      textoAccion: 'Buscar amigos',
+                      iconoAccion: Icons.person_add_alt_1_rounded,
+                      alAccion: () => DefaultTabController.of(ctx).animateTo(2),
+                    ));
+              }
+              final c = chats[i - arriba];
+              final suena = EscuchandoAmigos.i.de(c.otro);
+              return ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: Esp.lado, vertical: 4),
+                leading: AvatarPerfil(nombre: c.visible, fotoUrl: c.fotoUrl, marco: c.marco, userId: c.otro, radio: 24),
+                title: NombreConColor(c.visible, usuario: c.usuario, efecto: c.efectoNombre, insignia: true,
+                    estilo: TextStyle(fontWeight: c.sinLeer > 0 ? FontWeight.w900 : FontWeight.w700)),
+                subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Row(children: [
+                    // mi último mensaje: un check (enviado) o dos en el color de acento (visto)
+                    if (c.ultimoMio && c.confirmaciones) ...[
+                      MarcaVisto(visto: c.ultimoVisto, color: c.ultimoVisto ? C.acento : C.texto3, tamano: 16),
+                      const SizedBox(width: 4),
+                    ],
+                    Expanded(
+                      child: Text(c.vistaPrevia, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: c.sinLeer > 0 ? C.texto : C.texto2)),
                     ),
+                  ]),
+                  if (suena != null) Padding(padding: const EdgeInsets.only(top: 2), child: LineaEscuchando(e: suena)),
+                ]),
+                trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Text(_hora(c.ultimo), style: estiloDetalle),
+                  const SizedBox(height: 4),
+                  if (c.sinLeer > 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(color: C.acento, borderRadius: BorderRadius.circular(10)),
+                      child: Text('${c.sinLeer}', style: TextStyle(color: C.acentoTexto, fontSize: 11, fontWeight: FontWeight.w900)),
                     ),
-                  );
+                ]),
+                onTap: () async {
+                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConversacionPagina(chat: c)));
+                  _cargar();
+                },
+              );
+            },
+          );
+        },
+      ),
+    );
   }
 }
 
@@ -293,7 +329,7 @@ class _DialogoNuevoChatState extends State<_DialogoNuevoChat> {
   void _agregar() {
     final nav = Navigator.of(context);
     nav.pop();
-    nav.push(MaterialPageRoute<void>(builder: (_) => const AmigosPagina(pestana: 1)));
+    nav.push(MaterialPageRoute<void>(builder: (_) => const AmigosPagina()));
   }
 
   @override
@@ -807,8 +843,6 @@ class _ConversacionPaginaState extends State<ConversacionPagina> {
             return SafeArea(
               top: false,
               child: Container(
-                // con algo sonando, el mini reproductor va encima: la barra sube
-                margin: EdgeInsets.only(bottom: sonando != null ? 74 : 0),
                 padding: const EdgeInsets.fromLTRB(Esp.s, Esp.s, Esp.s, Esp.s),
                 decoration: BoxDecoration(color: C.panel, border: Border(top: BorderSide(color: C.borde))),
                 child: Row(children: [

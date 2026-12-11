@@ -856,6 +856,13 @@ class ModuloModeracion {
 
   static final claves = [for (final m in todos) m.clave];
 
+  /// Los que ya no se ofrecen (el «Reto de DJ» se retiró de Caudal). El servidor y lo guardado siguen
+  /// igual: solo dejan de enseñarse al dar módulos y en «Moderación».
+  static const retirados = {retos};
+
+  /// Los que se enseñan y se pueden dar.
+  static final List<ModuloModeracion> vigentes = List.unmodifiable([for (final m in todos) if (!retirados.contains(m.clave)) m]);
+
   /// El módulo con esa clave (`null` si no se conoce).
   static ModuloModeracion? de(String clave) {
     for (final m in todos) {
@@ -1202,6 +1209,13 @@ class Social {
   Future<List<Subida>> explorarSubidas({String busqueda = '', int limite = 30, int desde = 0}) async => [
         for (final d in await _lista('explorar_subidas',
             {'p_busqueda': busqueda.trim(), 'p_limite': limite, 'p_desde': desde}))
+          Subida.desde(d)
+      ];
+
+  /// Lo que abre el aviso «Beto subió …» (musica_nueva_avisos.sql): con [id], esa canción; sin él, lo último
+  /// que publicó [usuario] (hasta 10). Vacío si ya no se puede ver.
+  Future<List<Subida>> musicaNuevaVer({String? id, String? usuario}) async => [
+        for (final d in await _lista('musica_nueva_ver', {'p_usuario': usuario ?? '', 'p_id': id}))
           Subida.desde(d)
       ];
 

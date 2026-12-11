@@ -170,6 +170,10 @@ def test_el_catalogo_de_mascotas_se_lee_una_vez(tmp_path, monkeypatch):
     t = time.time() + 5
     os.utime(tmp_path / "catalogo.json", (t, t))
     monkeypatch.setattr(M, "MIRAR_CADA", 0.0)
+    # la comprobación va en un hilo (un os.stat con el disco dormido paraba la ventana): llega enseguida
+    fin = time.monotonic() + 3
+    while time.monotonic() < fin and not M.por_clave("b"):
+        time.sleep(0.01)
     assert M.por_clave("a")["nombre"] == "Otra" and M.por_clave("b")
     M.olvidar_catalogo()
 

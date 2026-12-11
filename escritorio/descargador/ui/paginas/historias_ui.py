@@ -1308,21 +1308,6 @@ def _letra_de_catalogo(cancion):
     return [(int(ms), str(t)) for ms, t in (d.get("lineas") or [])] if d.get("sincronizada") else []
 
 
-class _Ficha(QPushButton):
-    def __init__(self, texto, ayuda, tam=18, padre=None):
-        super().__init__(texto, padre)
-        self.setCheckable(True)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFocusPolicy(Qt.TabFocus)
-        self.setToolTip(ayuda)
-        self.setAccessibleName(ayuda)
-        self.setFixedSize(40, 40)
-        self.setStyleSheet(f"QPushButton{{background:{C['superficie']};border:1px solid {C['borde']};"
-                           f"border-radius:12px;font-size:{tam}px;}}"
-                           f"QPushButton:checked{{border:2px solid {C['acento']};background:{C['superficie2']};}}"
-                           f"QPushButton:hover{{background:{C['superficie2']};}}")
-
-
 class _MuestraEstilo(QPushButton):
     def __init__(self, estilo, padre=None):
         super().__init__(padre)
@@ -1357,7 +1342,7 @@ class _MuestraEstilo(QPushButton):
 
 
 class DialogoCrearHistoria(QDialog):
-    """Crear una historia: canción, tramo de 15 s, texto, emoji y colores, con la vista previa en vivo.
+    """Crear una historia: canción, tramo de 15 s, texto y diseño, con la vista previa en vivo.
     `historia`: la publicada (o None)."""
 
     def __init__(self, ctx, api, cancion, duracion=0, cargar_letra=None, con_sonido=True, con_paleta=True,
@@ -1372,6 +1357,8 @@ class DialogoCrearHistoria(QDialog):
         self.lineas = []
         self.letra_lista = False
         self.inicio = 0
+        # sin selector de emojis: se escriben con el teclado dentro del texto (el servidor aún acepta
+        # el emoji aparte por las apps viejas; aquí siempre va vacío)
         self.emoji = None
         self.estilo = "portada"
         self.historia = None
@@ -1447,21 +1434,6 @@ class DialogoCrearHistoria(QDialog):
         self.cuenta = PC.etiqueta("", f"color:{C['texto3']};font-size:11px;", False)
         self.cuenta.setAlignment(Qt.AlignRight)
         v.addWidget(self.cuenta)
-        v.addWidget(PC.etiqueta("Un emoji", "font-weight:900;font-size:15px;", False))
-        rejilla = QGridLayout()
-        rejilla.setSpacing(6)
-        self.fichas = {}
-        sin = _Ficha("⊘", "Sin emoji", 16)
-        sin.setChecked(True)
-        sin.clicked.connect(lambda _=False: self.poner_emoji(None))
-        self.fichas[None] = sin
-        rejilla.addWidget(sin, 0, 0)
-        for i, e in enumerate(H.EMOJIS, start=1):
-            f = _Ficha(e, f"Emoji {e}")
-            f.clicked.connect(lambda _=False, x=e: self.poner_emoji(x))
-            self.fichas[e] = f
-            rejilla.addWidget(f, i // 9, i % 9)
-        v.addLayout(rejilla)
         v.addWidget(PC.etiqueta("Diseño", "font-weight:900;font-size:15px;", False))
         # 17 diseños: en filas de 9 para que el diálogo no se ensanche
         estilos = QGridLayout()
@@ -1575,12 +1547,6 @@ class DialogoCrearHistoria(QDialog):
 
     def _cambio_texto(self, *_):
         self.cuenta.setText(f"{len(self.texto.text())}/{H.MAX_TEXTO}")
-        self._refrescar()
-
-    def poner_emoji(self, e):
-        self.emoji = H.emoji_valido(e)
-        for k, f in self.fichas.items():
-            f.setChecked(k == self.emoji)
         self._refrescar()
 
     def poner_estilo(self, e):

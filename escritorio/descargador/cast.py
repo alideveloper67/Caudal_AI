@@ -42,13 +42,21 @@ NADA, CARGANDO, SONANDO, PAUSA, TERMINADO, ERROR, CORTADO = (
     "nada", "cargando", "sonando", "pausa", "terminado", "error", "cortado")
 
 
+_HAY_CAST = None
+
+
 def disponible():
-    """¿Está pychromecast? (va en requirements.txt)."""
-    try:
-        import pychromecast  # noqa: F401
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+    """¿Está pychromecast? (va en requirements.txt).
+    Se mira si está instalado sin importarlo: importarlo (con zeroconf y websocket) costaba ~90 ms al
+    construir la ventana, solo para decidir si se ve el botón. Se importa al buscar una tele."""
+    global _HAY_CAST
+    if _HAY_CAST is None:
+        try:
+            import importlib.util
+            _HAY_CAST = importlib.util.find_spec("pychromecast") is not None
+        except Exception:  # noqa: BLE001
+            _HAY_CAST = False
+    return _HAY_CAST
 
 
 # ------------------------------------------------------------------ utilidades

@@ -13,6 +13,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -705,7 +706,7 @@ class _LetraViva extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     textAlign: alinear,
                     style: grande.copyWith(color: tinta, shadows: [
-                      if (resplandor != null) Shadow(color: resplandor.withValues(alpha: 0.7), blurRadius: 18 * k),
+                      if (resplandor != null) Shadow(color: resplandor.withValues(alpha: 0.45 * resplandor.a), blurRadius: 14 * k),
                       if (clara) Shadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 4 * k, offset: Offset(0, 2 * k)),
                     ])),
               ),
@@ -1869,7 +1870,6 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
   bool buscandoLetra = true;
   int inicio = 0;
   bool _tocado = false;
-  String? emoji;
   String estilo = 'portada';
   final texto = TextEditingController();
 
@@ -1881,6 +1881,9 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
   PaletaPortada? _paleta;
   SonidoHistorias? _sonido;
   Timer? _reescuchar;
+
+  /// Vuelve a empezar el tramo cada 15 s mientras se escucha (suena en bucle, como en Instagram).
+  Timer? _bucle;
   late final AnimationController _previa =
       AnimationController(vsync: this, duration: PaletaHistorias.largo);
 
@@ -1901,7 +1904,7 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
         cancion: cancion,
         inicio: inicio,
         texto: PaletaHistorias.limpiarTexto(texto.text),
-        emoji: emoji,
+        // sin selector de emojis: se escriben con el teclado dentro del texto
         estilo: estilo,
         letra: letraDelTramo(lineas, inicio),
         esMia: true,
@@ -1924,6 +1927,7 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
   @override
   void dispose() {
     _reescuchar?.cancel();
+    _bucle?.cancel();
     _previa.dispose();
     texto.dispose();
     unawaited(_sonido?.cerrar());
@@ -1975,24 +1979,49 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
       inicio = n;
       _tocado = true;
     });
-    if (widget.animar) _previa.forward(from: 0);
+    _reiniciarPrevia();
     if (escuchando) {
+      // mientras se arrastra, el tramo vuelve a sonar desde su nuevo inicio en cuanto el dedo se para
       _reescuchar?.cancel();
-      _reescuchar = Timer(const Duration(milliseconds: 450), _escucharDeNuevo);
+      _reescuchar = Timer(const Duration(milliseconds: 280), _escucharDeNuevo);
     }
   }
 
+  void _reiniciarPrevia() {
+    if (!widget.animar) return;
+    _previa
+      ..value = 0
+      ..repeat();
+  }
+
+  /// El dedo toca la tira: si no sonaba, empieza a sonar el tramo.
+  Future<void> _alEmpezarTira() async {
+    if (!escuchando) await alternarEscuchar();
+  }
+
+  /// El dedo se suelta: suena ya desde el inicio elegido.
+  void _alSoltarTira() {
+    _reescuchar?.cancel();
+    if (escuchando) unawaited(_escucharDeNuevo());
+  }
+
   Future<void> _escucharDeNuevo() async {
+    _bucle?.cancel();
     final s = _sonido;
     if (s == null || !escuchando) return;
     s.soltar();
     final ok = await s.sonar(borrador);
     if (!mounted || !escuchando) return;
-    if (ok && widget.animar) _previa.forward(from: 0);
+    if (ok) {
+      _reiniciarPrevia();
+      _bucle = Timer(PaletaHistorias.largo, _escucharDeNuevo);
+    }
   }
 
   Future<void> alternarEscuchar() async {
     if (escuchando) {
+      _bucle?.cancel();
+      _reescuchar?.cancel();
       setState(() => escuchando = false);
       await _sonido?.pausar();
       return;
@@ -2028,10 +2057,12 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
     });
     try {
       final h = await api.publicar(
-          cancion: b.cancion, inicio: b.inicio, texto: b.texto, emoji: b.emoji, estilo: b.estilo, letra: b.letra,
+          cancion: b.cancion, inicio: b.inicio, texto: b.texto, emoji: null, estilo: b.estilo, letra: b.letra,
           etiquetas: [for (final p in etiquetas) p.usuario]);
       if (!mounted) return;
       escuchando = false;
+      _bucle?.cancel();
+      _reescuchar?.cancel();
       await _sonido?.cerrar();
       if (mounted) Navigator.of(context).pop(h);
     } catch (e) {
@@ -2073,7 +2104,8 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
           ),
         ),
         ListView(
-          padding: EdgeInsets.fromLTRB(Esp.lado, MediaQuery.paddingOf(context).top + kToolbarHeight + 6, Esp.lado, 120 + abajo),
+          padding: EdgeInsets.fromLTRB(
+              Esp.lado, MediaQuery.paddingOf(context).top + kToolbarHeight + 6, Esp.lado, 130 + BarraTramo.altoTotal + abajo),
           children: [
             // vista previa en vivo (un toque la escucha)
             Center(
@@ -2185,74 +2217,16 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
                 ),
               ),
             ),
-            const SizedBox(height: 14),
-            // el tramo
-            _TarjetaCreador(
-              icono: Icons.content_cut_rounded,
-              titulo: 'El fragmento',
-              color: colores.acento,
-              extra: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: colores.acento.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10)),
-                child: Text('${_tiempo(inicio)} – ${_tiempo(inicio + PaletaHistorias.largo.inSeconds)}',
-                    style: TextStyle(fontWeight: FontWeight.w900, color: colores.acento, fontSize: 14)),
-              ),
-              children: [
-                const Text('Arrastra la ventana a la parte que más te guste. Las marcas son las líneas de la letra.',
+            // sin letra con tiempos: se avisa una vez, sin más controles (el tramo se elige en la tira de abajo)
+            if (!buscandoLetra && lineas.isEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 10, 4, 0),
+                child: Text(
+                    'Esta canción no tiene letra con tiempos: tu historia se verá con la carátula, tu texto y unas barras que bailan.',
                     style: estiloDetalle),
-                const SizedBox(height: 10),
-                BarraTramo(
-                  duracion: duracion > 0 ? duracion : maxInicio + PaletaHistorias.largo.inSeconds,
-                  inicio: inicio,
-                  maxInicio: maxInicio,
-                  lineas: lineas,
-                  color: colores.acento,
-                  alCambiar: ponerInicio,
-                ),
-                const SizedBox(height: 8),
-                Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  _BotonPaso(texto: '−5 s', alPulsar: () => ponerInicio(inicio - 5)),
-                  _BotonPaso(texto: '−1 s', alPulsar: () => ponerInicio(inicio - 1)),
-                  const SizedBox(width: 6),
-                  FilledButton.tonalIcon(
-                    onPressed: alternarEscuchar,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: colores.acento.withValues(alpha: 0.2),
-                      foregroundColor: C.texto,
-                      shape: const StadiumBorder(),
-                    ),
-                    icon: Icon(escuchando ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                    label: Text(escuchando ? 'Pausar' : 'Escuchar'),
-                  ),
-                  const SizedBox(width: 6),
-                  _BotonPaso(texto: '+1 s', alPulsar: () => ponerInicio(inicio + 1)),
-                  _BotonPaso(texto: '+5 s', alPulsar: () => ponerInicio(inicio + 5)),
-                ]),
-                const SizedBox(height: 6),
-                Row(children: [
-                  Icon(
-                    buscandoLetra ? Icons.hourglass_top_rounded : (b.letra.isEmpty ? Icons.music_note_rounded : Icons.lyrics_rounded),
-                    size: 16,
-                    color: C.texto3,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      buscandoLetra
-                          ? 'Buscando la letra…'
-                          : (lineas.isEmpty
-                              ? 'Esta canción no tiene letra con tiempos: tu historia se verá con la carátula, tu texto y unas barras que bailan.'
-                              : (b.letra.isEmpty
-                                  ? 'En este tramo no se canta nada. Mueve la ventana si quieres que salga la letra.'
-                                  : 'En tu historia saldrán ${b.letra.length == 1 ? '1 línea' : '${b.letra.length} líneas'} de la letra, a su tiempo.')),
-                      style: estiloDetalle,
-                    ),
-                  ),
-                ]),
-              ],
-            ),
+              ),
             const SizedBox(height: 14),
-            // texto y emoji
+            // el texto (los emojis, si se quieren, se escriben con el teclado)
             _TarjetaCreador(
               icono: Icons.edit_rounded,
               titulo: 'Tu texto',
@@ -2269,24 +2243,6 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
                   ),
                 ),
-                const SizedBox(height: 4),
-                const Text('Un emoji', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: C.texto2)),
-                const SizedBox(height: 8),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  _Ficha(
-                    elegida: emoji == null,
-                    alPulsar: () => setState(() => emoji = null),
-                    etiqueta: 'Sin emoji',
-                    child: const Icon(Icons.block_rounded, size: 18, color: C.texto2),
-                  ),
-                  for (final e in PaletaHistorias.emojis)
-                    _Ficha(
-                      elegida: emoji == e,
-                      alPulsar: () => setState(() => emoji = e),
-                      etiqueta: e,
-                      child: Text(e, style: const TextStyle(fontSize: 20)),
-                    ),
-                ]),
               ],
             ),
             const SizedBox(height: 14),
@@ -2371,26 +2327,41 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
                 'No se sube ningún video: cada teléfono la reproduce en vivo.', style: estiloDetalle, textAlign: TextAlign.center),
           ],
         ),
-        // abajo, siempre a mano: el botón de compartir
+        // abajo, siempre a mano: la tira del fragmento (como en Instagram) y el botón de compartir
         Positioned(
           left: 0,
           right: 0,
           bottom: 0,
           child: Container(
-            padding: EdgeInsets.fromLTRB(Esp.lado, 14, Esp.lado, 12 + abajo),
+            padding: EdgeInsets.fromLTRB(Esp.lado, 18, Esp.lado, 12 + abajo),
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [C.fondo.withValues(alpha: 0), C.fondo.withValues(alpha: 0.95), C.fondo],
-                stops: const [0, 0.35, 1],
+                colors: [C.fondo.withValues(alpha: 0), C.fondo, C.fondo],
+                stops: const [0, 0.14, 1],
               ),
             ),
-            child: _BotonCompartirHistoria(
-              colores: colores,
-              publicando: publicando,
-              alPulsar: publicando || widget.api == null || exclusivoBloqueado ? null : publicar,
-            ),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              BarraTramo(
+                key: const ValueKey('tira_fragmento'),
+                duracion: duracion > 0 ? duracion : maxInicio + PaletaHistorias.largo.inSeconds,
+                inicio: inicio,
+                maxInicio: maxInicio,
+                lineas: lineas,
+                color: colores.acento,
+                semilla: cancion.videoId,
+                alCambiar: ponerInicio,
+                alEmpezar: _alEmpezarTira,
+                alSoltar: _alSoltarTira,
+              ),
+              const SizedBox(height: 12),
+              _BotonCompartirHistoria(
+                colores: colores,
+                publicando: publicando,
+                alPulsar: publicando || widget.api == null || exclusivoBloqueado ? null : publicar,
+              ),
+            ]),
           ),
         ),
       ]),
@@ -2507,53 +2478,14 @@ class _BotonCompartirHistoria extends StatelessWidget {
 
 String _tiempo(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
 
-class _BotonPaso extends StatelessWidget {
-  const _BotonPaso({required this.texto, required this.alPulsar});
-  final String texto;
-  final VoidCallback alPulsar;
-
-  @override
-  Widget build(BuildContext context) => TextButton(
-        onPressed: alPulsar,
-        style: TextButton.styleFrom(foregroundColor: C.texto2, padding: const EdgeInsets.symmetric(horizontal: 8),
-            minimumSize: const Size(44, 40)),
-        child: Text(texto, style: const TextStyle(fontWeight: FontWeight.w800)),
-      );
-}
-
-class _Ficha extends StatelessWidget {
-  const _Ficha({required this.elegida, required this.alPulsar, required this.etiqueta, required this.child});
-  final bool elegida;
-  final VoidCallback alPulsar;
-  final String etiqueta;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        selected: elegida,
-        label: etiqueta,
-        child: GestureDetector(
-          onTap: alPulsar,
-          child: AnimatedContainer(
-            duration: Mov.rapido,
-            width: 44,
-            height: 44,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: elegida ? C.acento.withValues(alpha: 0.18) : C.superficie,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: elegida ? C.acento : C.borde, width: elegida ? 2 : 1),
-            ),
-            child: child,
-          ),
-        ),
-      );
-}
-
-/// La barra del tramo: la canción entera de lado a lado, una marca por cada línea de la letra (donde
-/// se canta) y la ventana de 15 s que se arrastra. Con el teclado también: flechas = 1 s.
-class BarraTramo extends StatelessWidget {
+/// La tira del fragmento, como en Instagram: las barras de la canción pasan por debajo de un recuadro
+/// fijo de 15 s y se arrastran con el dedo (toda la tira es zona táctil, más alta que 48 px). Encima del
+/// recuadro, el segundo en que empieza. Sin botones: el tramo suena en bucle mientras se elige.
+/// Con el teclado también: flechas = 1 s.
+///
+/// Las barras no son el audio de verdad (no se descarga la canción para dibujarla): salen de la propia
+/// canción (siempre las mismas para ella) y suben donde se canta, para orientarse con la letra.
+class BarraTramo extends StatefulWidget {
   const BarraTramo({
     super.key,
     required this.duracion,
@@ -2562,6 +2494,9 @@ class BarraTramo extends StatelessWidget {
     required this.lineas,
     required this.color,
     required this.alCambiar,
+    this.alEmpezar,
+    this.alSoltar,
+    this.semilla = '',
   });
 
   /// Lo que dura la canción, en segundos.
@@ -2572,51 +2507,149 @@ class BarraTramo extends StatelessWidget {
   final Color color;
   final void Function(int) alCambiar;
 
+  /// El dedo toca la tira (para que empiece a sonar) y se suelta (para que suene desde el nuevo inicio).
+  final VoidCallback? alEmpezar;
+  final VoidCallback? alSoltar;
+
+  /// Para que las barras de cada canción salgan siempre iguales.
+  final String semilla;
+
+  static const altoTira = 56.0;
+  static const altoTiempo = 24.0;
+  static const altoTotal = altoTira + altoTiempo;
+
+  /// Cuántos píxeles mide un segundo: el recuadro de 15 s ocupa algo menos de la mitad de la tira.
+  static double pixelesPorSegundo(double ancho) => math.min(ancho * 0.42, 170.0) / PaletaHistorias.largo.inSeconds;
+
+  @override
+  State<BarraTramo> createState() => _BarraTramoState();
+}
+
+class _BarraTramoState extends State<BarraTramo> {
+  /// Mientras se arrastra: el inicio con decimales (la tira se mueve suave, no a saltos de 1 s).
+  double? _arrastre;
+  late List<double> _alturas = _calcularAlturas();
+
+  /// Cada barra es medio segundo.
+  static const _paso = 0.5;
+
+  @override
+  void didUpdateWidget(BarraTramo old) {
+    super.didUpdateWidget(old);
+    if (old.semilla != widget.semilla || old.duracion != widget.duracion || !identical(old.lineas, widget.lineas)) {
+      _alturas = _calcularAlturas();
+    }
+  }
+
+  List<double> _calcularAlturas() {
+    final total = math.max(widget.duracion, PaletaHistorias.largo.inSeconds + 1);
+    final n = (total / _paso).ceil();
+    final azar = math.Random(widget.semilla.codeUnits.fold<int>(17, (a, b) => (a * 31 + b) & 0x7FFFFFFF));
+    // dónde se canta: las barras suben ahí
+    final cantado = List<bool>.filled(n, false);
+    final ls = widget.lineas;
+    for (var i = 0; i < ls.length; i++) {
+      final ini = ls[i].$1 / 1000;
+      final fin = i + 1 < ls.length ? math.min(ls[i + 1].$1 / 1000, ini + 8) : ini + 5;
+      for (var b = (ini / _paso).floor(); b < math.min(n, (fin / _paso).ceil()); b++) {
+        if (b >= 0) cantado[b] = true;
+      }
+    }
+    final alturas = <double>[];
+    var previa = 0.4;
+    for (var i = 0; i < n; i++) {
+      final base = ls.isEmpty ? 0.35 + 0.4 * azar.nextDouble() : (cantado[i] ? 0.5 + 0.45 * azar.nextDouble() : 0.18 + 0.3 * azar.nextDouble());
+      previa = previa * 0.35 + base * 0.65;
+      // los primeros y los últimos segundos, más bajos (entra y se va la canción)
+      final t = i * _paso;
+      final borde = math.min(1.0, math.min(t / 4, (total - t) / 4).clamp(0.25, 1.0));
+      alturas.add((previa * borde).clamp(0.12, 1.0));
+    }
+    return alturas;
+  }
+
+  void _mover(double dx, double pps) {
+    final a = ((_arrastre ?? widget.inicio.toDouble()) - dx / pps).clamp(0.0, widget.maxInicio.toDouble());
+    setState(() => _arrastre = a);
+    final s = a.round();
+    if (s != widget.inicio) widget.alCambiar(s);
+  }
+
+  void _soltar() {
+    if (_arrastre == null) return;
+    setState(() => _arrastre = null);
+    widget.alSoltar?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final total = math.max(duracion, PaletaHistorias.largo.inSeconds + 1);
+    final inicio = widget.inicio;
+    final maxInicio = widget.maxInicio;
     return LayoutBuilder(builder: (context, caja) {
       final ancho = caja.maxWidth;
-      int aSegundos(double x, double agarre) =>
-          (((x - agarre) / ancho) * total).round().clamp(0, maxInicio);
-      final ventana = PaletaHistorias.largo.inSeconds / total * ancho;
-      double agarre = ventana / 2;
+      final pps = BarraTramo.pixelesPorSegundo(ancho);
       return Semantics(
         slider: true,
-        label: 'Inicio del fragmento',
+        label: 'Inicio del fragmento. Arrastra para elegir los 15 segundos',
         value: _tiempo(inicio),
         increasedValue: _tiempo(math.min(maxInicio, inicio + 1)),
         decreasedValue: _tiempo(math.max(0, inicio - 1)),
-        onIncrease: () => alCambiar(inicio + 1),
-        onDecrease: () => alCambiar(inicio - 1),
+        onIncrease: () => widget.alCambiar(inicio + 1),
+        onDecrease: () => widget.alCambiar(inicio - 1),
         child: Focus(
           onKeyEvent: (_, e) {
             if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
             if (e.logicalKey == LogicalKeyboardKey.arrowRight) {
-              alCambiar(inicio + 1);
+              widget.alCambiar(inicio + 1);
               return KeyEventResult.handled;
             }
             if (e.logicalKey == LogicalKeyboardKey.arrowLeft) {
-              alCambiar(inicio - 1);
+              widget.alCambiar(inicio - 1);
               return KeyEventResult.handled;
             }
             return KeyEventResult.ignored;
           },
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapDown: (d) => alCambiar(aSegundos(d.localPosition.dx, ventana / 2)),
-            onHorizontalDragStart: (d) {
-              final x0 = inicio / total * ancho;
-              final x = d.localPosition.dx;
-              agarre = (x >= x0 && x <= x0 + ventana) ? x - x0 : ventana / 2;
-            },
-            onHorizontalDragUpdate: (d) => alCambiar(aSegundos(d.localPosition.dx, agarre)),
+            dragStartBehavior: DragStartBehavior.down,
+            onHorizontalDragDown: (_) => widget.alEmpezar?.call(),
+            onHorizontalDragStart: (_) => setState(() => _arrastre = inicio.toDouble()),
+            // la tira va con el dedo: hacia la izquierda avanza la canción
+            onHorizontalDragUpdate: (d) => _mover(d.delta.dx, pps),
+            onHorizontalDragEnd: (_) => _soltar(),
+            onHorizontalDragCancel: _soltar,
             child: SizedBox(
-              height: 64,
+              height: BarraTramo.altoTotal,
               width: double.infinity,
-              child: CustomPaint(
-                painter: _PintorTramo(total: total, inicio: inicio, lineas: lineas, color: color),
-              ),
+              child: Column(children: [
+                SizedBox(
+                  height: BarraTramo.altoTiempo,
+                  child: Center(
+                    child: Text(_tiempo(inicio),
+                        style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: C.texto,
+                            fontFeatures: [FontFeature.tabularFigures()])),
+                  ),
+                ),
+                SizedBox(
+                  height: BarraTramo.altoTira,
+                  width: double.infinity,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _PintorTira(
+                        alturas: _alturas,
+                        paso: _paso,
+                        inicio: _arrastre ?? inicio.toDouble(),
+                        pps: pps,
+                        color: widget.color,
+                        activa: _arrastre != null,
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
             ),
           ),
         ),
@@ -2625,61 +2658,62 @@ class BarraTramo extends StatelessWidget {
   }
 }
 
-class _PintorTramo extends CustomPainter {
-  _PintorTramo({required this.total, required this.inicio, required this.lineas, required this.color});
-  final int total;
-  final int inicio;
-  final List<(int, String)> lineas;
+class _PintorTira extends CustomPainter {
+  _PintorTira({required this.alturas, required this.paso, required this.inicio, required this.pps, required this.color,
+      required this.activa});
+  final List<double> alturas;
+  final double paso;
+  final double inicio;
+  final double pps;
   final Color color;
+  final bool activa;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final largo = PaletaHistorias.largo.inSeconds;
+    final anchoVentana = largo * pps;
+    final x0 = (size.width - anchoVentana) / 2;
+    final ventana = Rect.fromLTWH(x0, 2, anchoVentana, size.height - 4);
     final medio = size.height / 2;
-    final base = RRect.fromRectAndRadius(Rect.fromLTWH(0, medio - 14, size.width, 28), const Radius.circular(14));
-    canvas.drawRRect(base, Paint()..color = C.superficie2);
-    // las líneas de la letra: un trazo donde se canta (más alto si son líneas largas)
-    final paso = Paint()
-      ..color = C.texto3
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round;
-    for (final l in lineas) {
-      final x = l.$1 / 1000 / total * size.width;
-      if (x < 2 || x > size.width - 2) continue;
-      final alto = 6 + math.min(10, l.$2.length / 4);
-      canvas.drawLine(Offset(x, medio - alto), Offset(x, medio + alto), paso);
+    final altoMax = size.height - 18;
+    final anchoBarra = math.max(2.0, paso * pps * 0.58);
+    final fuera = Paint()..color = C.texto.withValues(alpha: 0.28);
+    final dentro = Paint()..color = C.texto;
+    // las barras que caben en pantalla (desde el segundo que queda en el borde izquierdo)
+    final desde = math.max(0, ((inicio - x0 / pps) / paso).floor() - 1);
+    final hasta = math.min(alturas.length, ((inicio + (size.width - x0) / pps) / paso).ceil() + 1);
+    for (var i = desde; i < hasta; i++) {
+      final x = x0 + (i * paso - inicio) * pps;
+      final h = alturas[i] * altoMax;
+      final r = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(x + anchoBarra / 2, medio), width: anchoBarra, height: h), Radius.circular(anchoBarra / 2));
+      final centro = x + anchoBarra / 2;
+      canvas.drawRRect(r, centro >= ventana.left && centro <= ventana.right ? dentro : fuera);
     }
-    // la ventana de 15 s
-    final x0 = inicio / total * size.width;
-    final ancho = math.max(18.0, PaletaHistorias.largo.inSeconds / total * size.width);
-    final ventana = RRect.fromRectAndRadius(Rect.fromLTWH(x0, 4, ancho, size.height - 8), const Radius.circular(12));
-    canvas.drawRRect(ventana, Paint()..color = color.withValues(alpha: 0.22));
-    canvas.save();
-    canvas.clipRRect(ventana);
-    final dentro = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 2.4
-      ..strokeCap = StrokeCap.round;
-    for (final l in lineas) {
-      final x = l.$1 / 1000 / total * size.width;
-      final alto = 6 + math.min(10, l.$2.length / 4);
-      canvas.drawLine(Offset(x, medio - alto), Offset(x, medio + alto), dentro);
-    }
-    canvas.restore();
-    canvas.drawRRect(ventana, Paint()
-      ..color = color
+    // el recuadro de 15 s: un velo del color de la historia y un borde claro
+    final rr = RRect.fromRectAndRadius(ventana, const Radius.circular(12));
+    canvas.drawRRect(rr, Paint()..color = color.withValues(alpha: activa ? 0.22 : 0.14));
+    canvas.drawRRect(rr, Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5);
-    // asas
-    for (final x in [x0 + 4, x0 + ancho - 4]) {
-      canvas.drawRRect(
-          RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(x, medio), width: 4, height: 18), const Radius.circular(2)),
-          Paint()..color = color);
+      ..strokeWidth = 2.5
+      ..color = C.texto.withValues(alpha: 0.95));
+    // los bordes de la tira se desvanecen
+    for (final izquierda in [true, false]) {
+      final franja = Rect.fromLTWH(izquierda ? 0 : size.width - 28, 0, 28, size.height);
+      canvas.drawRect(
+          franja,
+          Paint()
+            ..shader = LinearGradient(
+              begin: izquierda ? Alignment.centerLeft : Alignment.centerRight,
+              end: izquierda ? Alignment.centerRight : Alignment.centerLeft,
+              colors: [C.fondo, C.fondo.withValues(alpha: 0)],
+            ).createShader(franja));
     }
   }
 
   @override
-  bool shouldRepaint(_PintorTramo old) =>
-      old.total != total || old.inicio != inicio || old.color != color || !identical(old.lineas, lineas);
+  bool shouldRepaint(_PintorTira old) =>
+      old.inicio != inicio || old.pps != pps || old.color != color || old.activa != activa || !identical(old.alturas, alturas);
 }
 
 // ============================================================ la respuesta en el chat

@@ -411,7 +411,7 @@ class _EditarModeradorPaginaState extends State<EditarModeradorPagina> {
             Text(_dueno ? _textoDueno : 'Activa solo lo que le encargas. Puedes cambiarlo cuando quieras.',
                 style: estiloSecundario),
             const SizedBox(height: Esp.s),
-            for (final m in ModuloModeracion.todos)
+            for (final m in ModuloModeracion.vigentes)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Material(

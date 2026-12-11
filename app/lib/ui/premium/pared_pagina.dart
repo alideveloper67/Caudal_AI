@@ -47,7 +47,7 @@ class _ParedPaginaState extends State<ParedPagina> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
-          backgroundColor: C.fondoVivo,
+          backgroundColor: C.barraVivo,
           surfaceTintColor: Colors.transparent,
           title: const Text('Pared de agradecimiento', style: estiloTituloBarra),
         ),

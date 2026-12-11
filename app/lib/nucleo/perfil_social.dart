@@ -413,6 +413,9 @@ class PerfilSocial {
     this.pasos,
     this.ocultarVisitas = false,
     this.usarAroCompleto = true,
+    this.suenaSola = false,
+    this.duenoPremium = false,
+    this.amigos,
   });
 
   final bool esMio;
@@ -436,6 +439,16 @@ class PerfilSocial {
   final bool ocultarVisitas;
   final bool usarAroCompleto;
 
+  /// ¿Puede sonar sola la presentación al abrir el perfil? Solo si el DUEÑO tiene beneficios de donador y no es
+  /// el mío (lo decide el servidor: supabase/perfil_v2.sql). Sin esa clave (base sin actualizar), nunca suena sola.
+  final bool suenaSola;
+
+  /// El dueño del perfil tiene beneficios de donador ahora.
+  final bool duenoPremium;
+
+  /// Cuántos amigos tiene (null si la base aún no lo cuenta).
+  final int? amigos;
+
   static const vacio = PerfilSocial();
 
   static PerfilSocial? desde(Object? v) {
@@ -458,6 +471,9 @@ class PerfilSocial {
       pasos: PasosPerfil.desde(m['pasos']),
       ocultarVisitas: _b(m['ocultar_visitas']),
       usarAroCompleto: _b(m['usar_aro_completo'], true),
+      suenaSola: _b(m['suena_sola']),
+      duenoPremium: _b(m['dueno_premium']),
+      amigos: m['amigos'] is num ? (m['amigos'] as num).toInt().clamp(0, 1 << 30) : null,
     );
   }
 
@@ -467,6 +483,7 @@ class PerfilSocial {
         presentacion: presentacion, racha: racha, animo: animo, vitrina: vitrina, muralAbierto: muralAbierto,
         puedoEscribirMural: puedoEscribirMural, cumpleHoy: cumpleHoy, completo: completo, aro: aro,
         pasos: pasos ?? this.pasos, ocultarVisitas: ocultarVisitas, usarAroCompleto: usarAroCompleto,
+        suenaSola: suenaSola, duenoPremium: duenoPremium, amigos: amigos,
       );
 
   static const Object _igual = Object();

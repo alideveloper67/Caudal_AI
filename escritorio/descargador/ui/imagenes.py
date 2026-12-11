@@ -172,7 +172,10 @@ class _Bajada(QRunnable):
                     hechos[spec] = formar_imagen(img, *spec)
                 except Exception:  # noqa: BLE001 - se hará en el hilo principal
                     pass
-        _senales.listo.emit(self.url, img, hechos)
+        try:
+            _senales.listo.emit(self.url, img, hechos)
+        except RuntimeError:
+            pass  # la app ya se cerró mientras llegaba la imagen: no hay a quién avisar
 
 
 # las originales se guardan por peso, no por cantidad: una miniatura de

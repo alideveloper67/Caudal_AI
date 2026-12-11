@@ -8,7 +8,7 @@ import org.json.JSONObject
  * Notificaciones sociales de Caudal, en tres piezas separadas:
  *
  *  1. DE DONDE LLEGA la novedad: una [FuenteNovedades]. Hoy es [FuenteSondeo] (pregunta a Supabase con
- *     el token del dispositivo: novedades_dispositivo_v5, o v4/v3/v2 si el servidor es viejo). Quien la despierta: el revisor de WorkManager
+ *     el token del dispositivo: novedades_dispositivo_v6, o v5/v4/v3/v2 si el servidor es viejo). Quien la despierta: el revisor de WorkManager
  *     (cada ~15 min), la app al irse a segundo plano o al volver la red, y [ConexionAtenta] (un ping de
  *     Supabase Realtime, al instante). Un push real (p. ej. FCM) solo tendria que llamar a
  *     [ProcesadorNovedades.recibir] con las novedades ya armadas.
@@ -17,7 +17,7 @@ import org.json.JSONObject
  *     ([PuenteNovedades]); si no, notificacion de Android ([NotificacionesCaudal]).
  */
 data class Novedad(
-    /** mensaje, solicitud, like, reaccion, mural, grupo, mencion, resumen, etiqueta, seguidor, juego, momento, en_vivo */
+    /** mensaje, solicitud, like, reaccion, mural, grupo, mencion, resumen, etiqueta, seguidor, juego, momento, en_vivo, musica */
     val tipo: String,
     val titulo: String,
     val texto: String,
@@ -123,6 +123,7 @@ object AjustesAviso {
         "juego" -> activo(ctx, "juegos")
         "momento" -> activo(ctx, "momento")
         "en_vivo" -> activo(ctx, "en_vivo")
+        "musica" -> activo(ctx, "musica")
         "mencion" -> activo(ctx, "grupos")
         "grupo" -> activo(ctx, "grupos") && !activo(ctx, "grupos_solo_menciones", false)
         else -> true

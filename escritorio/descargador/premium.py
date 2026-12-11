@@ -39,6 +39,8 @@ def _archivo():
 
 def leer_copia_local():
     try:
+        from . import disco
+        disco.vaciar(_archivo(), 2.0)          # si quedó un guardado en fila, que se lea lo último
         return json.loads(_archivo().read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
         return {}
@@ -118,8 +120,10 @@ class GestorPremium(QObject):
             d.update(marco=self.marco, efecto=self.efecto, tema=self.tema,
                      color_nombre=self.color_nombre, en_pared=self.en_pared,
                      aspecto_previo=self.aspecto_previo, aviso_dia=self._aviso_dia)
-            _archivo().write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-        except OSError:
+            # por el escritor de fondo (disco.py): en el hilo de la interfaz llegó a esperar 565 ms
+            from . import disco
+            disco.escribir(str(_archivo()), json.dumps(d, ensure_ascii=False))
+        except (OSError, TypeError, ValueError):
             pass
 
     # ------------------------------------------------------------ lectura

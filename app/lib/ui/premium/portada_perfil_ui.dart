@@ -514,7 +514,7 @@ class _PortadaPaginaState extends State<PortadaPagina> {
         final mascotas = MascotaApp.i.disponibles;
         return Scaffold(
           appBar: AppBar(
-            backgroundColor: C.fondoVivo,
+            backgroundColor: C.barraVivo,
             surfaceTintColor: Colors.transparent,
             title: const Text('Portada del perfil', style: estiloTituloBarra),
           ),

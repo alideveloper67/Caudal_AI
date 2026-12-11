@@ -103,3 +103,34 @@ def test_sin_mantener_la_sesion_renovar_no_crea_el_archivo(monkeypatch):
     cuentas._cuenta(s, "ana", "Ana")
     s.token()
     assert _guardado() is None
+
+
+def test_con_el_token_de_acceso_vigente_se_entra_sin_red(monkeypatch):
+    """Al abrir con el token aún vigente no se espera a la red ni se gasta una renovación."""
+    import time as _t
+    pedidos = []
+
+    def peticion(metodo, ruta, token=None, **kw):
+        pedidos.append(kw.get("json", {}).get("refresh_token"))
+        return _buena(f"r{len(pedidos) + 1}")
+    monkeypatch.setattr(nube, "_peticion", peticion)
+    _guardar("r1")
+    c = cuentas.Cuentas().recordada()            # sin token guardado: renueva (como siempre)
+    assert pedidos == ["r1"] and _guardado() == "r2"
+    d = cuentas._leer("sesion.json", {})
+    assert d["acceso"] == "a-r2" and d["expira"] > _t.time() + 3000
+    c2 = cuentas.Cuentas().recordada()           # ahora vale: ni una petición
+    assert pedidos == ["r1"] and not c2["sin_conexion"]
+    assert c2["sesion"].token() == "a-r2" and c2["sesion"].user_id == "u1"
+    # al vencer se renueva sola y el nuevo queda guardado
+    c2["sesion"].expira = 0
+    assert c2["sesion"].token() == "a-r3" and _guardado() == "r3"
+
+
+@pytest.mark.parametrize("resta", [100, 9000])
+def test_un_token_por_vencer_o_con_el_reloj_cambiado_se_renueva(resta):
+    import time as _t
+    g = {"id": "u1", "refresh": "r1", "acceso": "a", "expira": _t.time() + resta}
+    assert cuentas.sesion_vigente(g) is None
+    assert cuentas.sesion_vigente({**g, "expira": _t.time() + 1800}) is not None
+    assert cuentas.sesion_vigente({**g, "acceso": ""}) is None

@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Lo que hace falta para que la interfaz no dé tirones, en un solo sitio (lo llama main al abrir).
 
-- Escribir en disco, el reconocedor de voz y las letras guardadas, fuera del hilo que pinta.
+- Escribir en disco (archivos y guardados de la base que nadie espera), el reconocedor de voz y las
+  letras guardadas, fuera del hilo que pinta.
 - El turno entre hilos de Python pasa de 5 a 1,5 ms: con un hilo de fondo trabajando, el que pinta
   esperaba 5 ms cada vez que quería dibujar (a 60 cuadros por segundo hay 16 ms para todo).
 - El recolector de memoria: repasar todos los objetos de la app paraba la interfaz decenas de ms cada
@@ -47,10 +48,11 @@ _empezado = False
 
 def preparar(carpeta_datos):
     """Al abrir, antes de construir nada."""
-    from . import ayudante, disco, letras_cache
+    from . import ayudante, coleccion, disco, letras_cache
     sys.setswitchinterval(TURNO_S)
     gc.set_threshold(*UMBRALES_GC)
     disco.activar()
+    coleccion.activar_escritor()
     letras_cache.activar(carpeta_datos)
     ayudante.activar()
 

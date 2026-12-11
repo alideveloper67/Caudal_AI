@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Revisión de música (solo moderación): las canciones nuevas y las reportadas esperan aquí.
 Se escucha antes de decidir; se aprueba, o se rechaza con un motivo que verá quien la subió.
+Debajo, si hay alguna, las historias destacadas reportadas: se mantienen o se quitan (con confirmación).
 
     PaginaRevision(ctx)      # destino: {"pagina": "revision"}
     es_moderador(ctx, al_saber)   # para mostrar u ocultar la entrada del panel lateral
@@ -10,8 +11,11 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QVBoxLayout, QWidget)
 
+from ... import historias as H
+from ... import moderacion_reportes as MR
 from ... import social as S
 from ...hilos import en_segundo_plano
+from ...nube import ErrorNube
 from .. import iconos
 from ..componentes import Pagina, Portada, SinResultados
 from ..estilos import C, hoja
@@ -160,6 +164,68 @@ class TarjetaRevision(QFrame):
             b.setEnabled(not si)
 
 
+class TarjetaDestacadaReportada(QFrame):
+    """Una historia destacada reportada: su carátula, de quién es, cuántos la reportaron y qué escribieron,
+    y las dos decisiones."""
+    mantener = Signal(dict)
+    quitar = Signal(dict)
+    perfil = Signal(str)
+
+    def __init__(self, d, padre=None):
+        super().__init__(padre)
+        self.d = d
+        h_ = d["historia"]
+        self.setObjectName("tarjeta_revision")
+        self.setStyleSheet(f"QFrame#tarjeta_revision{{background:{C['panel']};border:1px solid {C['borde']};"
+                           "border-radius:16px;}")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(16, 16, 16, 16)
+        h.setSpacing(16)
+        por = Portada(112, radio=14)
+        por.set_url(h_["cancion"]["miniatura"])
+        h.addWidget(por, 0, Qt.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(3)
+        col.addWidget(PC.etiqueta(h_["cancion"]["titulo"], "font-size:17px;font-weight:800;", False))
+        detalle = [f"Diseño {H.nombre_estilo(h_['estilo'])}"]
+        if h_["texto"]:
+            detalle.append(f"«{h_['texto']}»")
+        col.addWidget(PC.etiqueta(" · ".join(detalle), f"color:{C['texto2']};font-size:13px;"))
+        quien = QHBoxLayout()
+        quien.setSpacing(6)
+        quien.addWidget(PC.etiqueta("Historia destacada de", f"color:{C['texto3']};font-size:12px;", False))
+        b = QPushButton(f"@{d['usuario']}")
+        b.setCursor(Qt.PointingHandCursor)
+        b.setStyleSheet(f"QPushButton{{background:transparent;border:none;padding:0;color:{C['acento']};"
+                        "font-size:12px;font-weight:700;}QPushButton:hover{text-decoration:underline;}")
+        b.clicked.connect(lambda _=False: self.perfil.emit(d["usuario"]))
+        quien.addWidget(b)
+        quien.addStretch(1)
+        col.addLayout(quien)
+        n = d["reportes"]
+        col.addWidget(PC.etiqueta(f"Reportada por {n} {'persona' if n == 1 else 'personas'}"
+                                  + (" · oculta hasta que decidas" if d["retirada"] else " · todavía se ve"),
+                                  f"color:{C['aviso']};font-size:12.5px;font-weight:800;", False))
+        for m in d["motivos"][:4]:
+            col.addWidget(PC.etiqueta(f"• {m}", f"color:{C['texto2']};font-size:12px;"))
+        if not d["motivos"]:
+            col.addWidget(PC.etiqueta("No escribieron un motivo.", f"color:{C['texto3']};font-size:12px;", False))
+        col.addStretch(1)
+        h.addLayout(col, 1)
+        acc = QVBoxLayout()
+        acc.setSpacing(8)
+        self.bt_ok = PC.boton("Mantener", "principal", "listo", al_pulsar=lambda: self.mantener.emit(d))
+        acc.addWidget(self.bt_ok)
+        self.bt_no = PC.boton("Quitar", "contorno", "cerrar", C["error"], al_pulsar=lambda: self.quitar.emit(d))
+        acc.addWidget(self.bt_no)
+        acc.addStretch(1)
+        h.addLayout(acc)
+
+    def ocupado(self, si):
+        for b in (self.bt_ok, self.bt_no):
+            b.setEnabled(not si)
+
+
 class PaginaRevision(Pagina):
     def __init__(self, ctx, padre=None):
         super().__init__(ctx, padre)
@@ -183,6 +249,19 @@ class PaginaRevision(Pagina):
         self.caja = QVBoxLayout()
         self.caja.setSpacing(12)
         self.col.addLayout(self.caja)
+        # las historias destacadas reportadas (solo aparece si hay alguna)
+        self.destacadas = {}
+        self.titulo_destacadas = QLabel("Historias destacadas reportadas")
+        self.titulo_destacadas.setStyleSheet("font-size:18px;font-weight:900;margin-top:18px;")
+        self.ayuda_destacadas = PC.etiqueta(
+            "Con 3 reportes de personas distintas se ocultan solas hasta que decidas. Lo que mantengas vuelve a "
+            "verse; lo que quites deja de verse para todos.", f"color:{C['texto2']};")
+        self.col.addWidget(self.titulo_destacadas)
+        self.col.addWidget(self.ayuda_destacadas)
+        self.caja_destacadas = QVBoxLayout()
+        self.caja_destacadas.setSpacing(12)
+        self.col.addLayout(self.caja_destacadas)
+        self._ver_destacadas(False)
         self.cuerpo.addStretch(1)
         if self.social is None:
             self.bt_actualizar.hide()
@@ -208,6 +287,66 @@ class PaginaRevision(Pagina):
         en_segundo_plano(trabajo, ok=self._pintar,
                          error=lambda e: self._mensaje("aviso", "No se pudo cargar",
                                                        S.explicar(e, "cargar la revisión")),
+                         dueno=self, urgente=True)
+
+        def destacadas():
+            if not social.puede_moderar("revision"):
+                return []
+            try:
+                return MR.destacadas_reportadas(social)
+            except ErrorNube:
+                return []    # el servidor aún no tiene las destacadas: la sección no sale
+        en_segundo_plano(destacadas, ok=self._pintar_destacadas, error=lambda _e: self._pintar_destacadas([]),
+                         dueno=self)
+
+    # ------------------------------------------------------------ historias destacadas reportadas
+    def _ver_destacadas(self, si):
+        self.titulo_destacadas.setVisible(si)
+        self.ayuda_destacadas.setVisible(si)
+
+    def _pintar_destacadas(self, lista):
+        PC.limpiar(self.caja_destacadas)
+        self.destacadas = {}
+        self._ver_destacadas(bool(lista))
+        for d in lista or []:
+            t = TarjetaDestacadaReportada(d)
+            t.mantener.connect(lambda d: self._decidir_destacada(d, True))
+            t.quitar.connect(lambda d: self._decidir_destacada(d, False))
+            t.perfil.connect(lambda u: self.ctx.navegar({"pagina": "perfil", "usuario": u}))
+            self.destacadas[d["id"]] = t
+            self.caja_destacadas.addWidget(t)
+
+    def _decidir_destacada(self, d, mantener):
+        u = d["usuario"]
+        if mantener:
+            si = PC.confirmar(self, "Mantener esta historia",
+                              f"Vuelve a verse en el perfil de @{u} y los reportes ya no la ocultarán.", "Mantener")
+        else:
+            si = PC.confirmar(self, "Quitar esta historia",
+                              f"Deja de verse para todos. @{u} verá que se la retiraron.", "Quitar", peligro=True)
+        if not si:
+            return
+        t = self.destacadas.get(d["id"])
+        if t is not None:
+            t.ocupado(True)
+
+        def listo(_r):
+            PC.aviso(self.ctx, f"Listo: la historia de @{u} se queda." if mantener
+                     else f"Listo: quitamos la historia de @{u}.")
+            tj = self.destacadas.pop(d["id"], None)
+            if tj is not None:
+                self.caja_destacadas.removeWidget(tj)
+                tj.deleteLater()
+            self._ver_destacadas(bool(self.destacadas))
+
+        def fallo(e):
+            if t is not None:
+                try:
+                    t.ocupado(False)
+                except RuntimeError:
+                    pass
+            PC.aviso(self.ctx, S.explicar(e, "guardar tu decisión"))
+        en_segundo_plano(MR.moderar_destacada, self.social, d["id"], mantener, ok=listo, error=fallo,
                          dueno=self, urgente=True)
 
     def _pintar(self, lista):

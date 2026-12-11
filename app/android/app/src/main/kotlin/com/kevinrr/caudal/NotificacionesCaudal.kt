@@ -28,7 +28,7 @@ import java.util.concurrent.Executors
  *
  * Canales separados para que la persona apague en Android lo que no quiera (ademas de los interruptores
  * de Ajustes › Notificaciones dentro de Caudal): Mensajes, Amigos, Tu perfil, Grupos, Juegos, Momento Caudal,
- * En vivo, Avisos de Caudal y
+ * En vivo, Música nueva, Avisos de Caudal y
  * el de «Avisos al instante» (importancia minima, solo para la notificacion fija del servicio).
  *
  * Mensajes y grupos salen como en WhatsApp: estilo conversacion (foto de cada persona y los ultimos
@@ -50,6 +50,7 @@ object NotificacionesCaudal : PresentadorNovedades {
     const val CANAL_JUEGOS = "app.caudal.juegos"
     const val CANAL_MOMENTO = "app.caudal.momento"
     const val CANAL_EN_VIVO = "app.caudal.envivo"
+    const val CANAL_MUSICA = "app.caudal.musica"
     const val CANAL_ATENTO = "app.caudal.atento"
 
     /** Los tonos de donador (las mismas claves que supabase/tono_donador.sql y lib/nucleo/tonos_aviso.dart). */
@@ -100,6 +101,9 @@ object NotificacionesCaudal : PresentadorNovedades {
             NotificationManager.IMPORTANCE_HIGH),
         Canal(CANAL_EN_VIVO, "En vivo", "Cuando alguien que sigues empieza una emisora en vivo",
             NotificationManager.IMPORTANCE_DEFAULT),
+        Canal(CANAL_MUSICA, "Música nueva",
+            "Cuando alguien que sigues o un amigo sube música, y un resumen al día de la comunidad",
+            NotificationManager.IMPORTANCE_DEFAULT),
         Canal(CANAL_AVISOS, "Avisos de Caudal", "Novedades del equipo de Caudal", NotificationManager.IMPORTANCE_DEFAULT),
         Canal(CANAL_ATENTO, "Avisos al instante", "La notificación fija mientras Caudal está atento",
             NotificationManager.IMPORTANCE_MIN),
@@ -114,6 +118,7 @@ object NotificacionesCaudal : PresentadorNovedades {
         "juego" -> CANAL_JUEGOS
         "momento" -> CANAL_MOMENTO
         "en_vivo" -> CANAL_EN_VIVO
+        "musica" -> CANAL_MUSICA
         "like", "reaccion", "mural", "resumen", "etiqueta" -> CANAL_PERFIL
         "grupo", "mencion" -> CANAL_GRUPOS
         else -> CANAL_AVISOS
@@ -255,7 +260,8 @@ object NotificacionesCaudal : PresentadorNovedades {
         } else {
             b.setStyle(NotificationCompat.BigTextStyle().bigText(n.texto))
             // etiquetas y demas: la foto de quien lo hizo, si la hay
-            if (n.fotoUrl.isNotBlank() || n.tipo == "etiqueta" || n.tipo == "seguidor" || n.tipo == "en_vivo") {
+            if (n.fotoUrl.isNotBlank() || n.tipo == "etiqueta" || n.tipo == "seguidor" || n.tipo == "en_vivo" ||
+                (n.tipo == "musica" && n.usuario.isNotBlank())) {
                 FotosAviso.circulo(ctx, n.nombre.ifBlank { n.titulo }, n.fotoUrl, FotosAviso.Plazo())
                     ?.let { b.setLargeIcon(it) }
             }

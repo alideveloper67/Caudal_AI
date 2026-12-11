@@ -14,10 +14,20 @@ import time
 
 from . import nube
 
-try:
-    import websocket  # websocket-client (ya lo usa «Escuchar juntos»)
-except ImportError:  # pragma: no cover
-    websocket = None
+_HAY_WS = None
+
+
+def _hay_websocket():
+    """¿Está websocket-client? Sin importarlo (arrastra numpy: ~110 ms en el hilo de la ventana);
+    se importa en el hilo de los avisos, al conectarse."""
+    global _HAY_WS
+    if _HAY_WS is None:
+        try:
+            import importlib.util
+            _HAY_WS = importlib.util.find_spec("websocket") is not None
+        except Exception:  # noqa: BLE001
+            _HAY_WS = False
+    return _HAY_WS
 
 LATIDO_S = 25
 ESPERA_MAX_S = 300
@@ -72,10 +82,10 @@ class Conexion:
 
     @property
     def disponible(self):
-        return websocket is not None
+        return _hay_websocket()
 
     def iniciar(self):
-        if websocket is None or self._hilo is not None:
+        if not _hay_websocket() or self._hilo is not None:
             return
         self._hilo = threading.Thread(target=self._vivir, name="caudal-avisos", daemon=True)
         self._hilo.start()
@@ -125,6 +135,7 @@ class Conexion:
                 except Exception:  # noqa: BLE001
                     pass
 
+        import websocket  # websocket-client: aquí, en el hilo de los avisos
         ws = websocket.WebSocketApp(url_socket(), on_open=al_abrir, on_message=al_mensaje)
         self._ws = ws
 

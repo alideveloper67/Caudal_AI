@@ -238,10 +238,9 @@ class CacheSonoridad:
         while len(self.datos) > MAX_CACHE:
             self.datos.pop(next(iter(self.datos)))
         if self.col is not None:
-            try:
-                self.col.guardar_estado(CLAVE_CACHE, self.datos)
-            except Exception:  # noqa: BLE001
-                pass
+            # una copia, guardada aparte: en el hilo de la interfaz esperaba al disco hasta 4,5 s
+            from .coleccion import guardar_aparte
+            guardar_aparte(self.col.guardar_estado, CLAVE_CACHE, dict(self.datos))
 
 
 # ================================================================ descargas

@@ -166,20 +166,34 @@ class _Vivo(QWidget):
 # «clasica» es la blanca de siempre; uno desconocido se dibuja como ella.
 ASPECTO_NOTA = {
     "degradado": (("#FF7A45", "#FF4FA3", "#7C5CFF"), "#FFFFFF", "#FFF1F7", None, "#FF4FA3"),
-    "neon": (("#0C0B14", "#14121F"), "#FFFFFF", "#FF9CEB", "#9AF9FF", "#3DF5FF"),
-    "cristal": (("#59FFFFFF", "#24FFFFFF"), "#FFFFFF", "#E6FFFFFF", "#99FFFFFF", None),
+    "neon": (("#0F0F17", "#15141E"), "#F4F6FA", "#B5F3F8", "#CC5CE8F2", "#5CE8F2"),
+    "cristal": (("#3DFFFFFF", "#1AFFFFFF"), "#FFFFFF", "#CCFFFFFF", "#4DFFFFFF", None),
     "vinilo": (("#26262E", "#111115"), "#FFFFFF", "#FFC56B", "#1FFFFFFF", None),
     "pastel": (("#FFD6E8", "#E3D9FF", "#D4F5EC"), "#3A2E4F", "#7A6C8F", None, "#E3B5FF"),
     "noche": (("#0B1033", "#1B2366", "#2B1B5C"), "#FFFFFF", "#C9D4FF", "#268FA2FF", "#4B5CFF"),
     "fuego": (("#B3141F", "#FF4A1C", "#FF9A1F", "#FFC23D"), "#FFFFFF", "#FFF3D6", None, "#FF5A1F"),
-    "holograma": (("#FFB8EC", "#B8E4FF", "#C9FFD8", "#FFF4B0", "#D9C2FF"), "#1B1530", "#4A4060", "#B3FFFFFF", "#C7A6FF"),
+    "holograma": (("#F1E6FF", "#DDEBFF", "#E2F7EE", "#F6E8F3"), "#1B1530", "#4A4060", "#80FFFFFF", "#B9A6E6"),
     "minimal": (("#F7F7F5", "#F7F7F5"), "#15161A", "#77787C", "#1F15161A", None),
     # exclusivos de donadores (en la app, animados)
     "aurora_boreal": (("#03101F", "#0A2A3A", "#0B1530"), "#FFFFFF", "#B8FFE6", "#663DFFB0", "#3DFFB0"),
     "cosmos": (("#0A0320", "#2A0B4F", "#0A0320"), "#FFFFFF", "#E3C8FF", "#66C77DFF", "#9D4EDD"),
     "oro": (("#2B1A04", "#6B450A", "#2B1A04"), "#FFF1C9", "#F2CD6B", "#FFCF5A", "#FFB800"),
-    "prisma": (("#0B0F24", "#1B1446", "#0B0F24"), "#FFFFFF", "#CFEFFF", "#99FFFFFF", "#9BE7FF"),
+    "prisma": (("#0E1226", "#181634", "#0E1226"), "#FFFFFF", "#D2E6F5", "#47FFFFFF", "#8FB8E8"),
+    # exclusivos sobrios, de color entero (supabase/disenos_donador_notas.sql)
+    "duotono": (("#163F45", "#1D4C8A"), "#FFFFFF", "#BDFFFFFF", "#14FFFFFF", None),
+    "papel": (("#F5F3EE", "#EBE7DF"), "#221F1B", "#6E6A64", "#1A221F1B", None),
+    "atardecer": (("#3F2A63", "#8E3F60", "#B5573F"), "#FFFFFF", "#F2E6EA", None, None),
+    "marmol": (("#F3F3F1", "#E3E3E0"), "#1D1E21", "#6B6C6F", "#1F1D1E21", None),
+    "seda": (("#3A1020", "#5A1A2E", "#3A1020"), "#F7EADF", "#D9C9C0", "#1AF7EADF", None),
+    "tinta": (("#0D121C", "#1B2440", "#12302F"), "#EDEFF5", "#C9D2E6", "#14EDEFF5", None),
 }
+
+
+def aspecto_nota(estilo):
+    """El aspecto de un diseño de nota. Un exclusivo que aquí no se conozca se dibuja como su pariente de
+    siempre; uno desconocido (o «clasica»), como la clásica (None)."""
+    e = (estilo or "clasica").strip().lower()
+    return ASPECTO_NOTA.get(e) or ASPECTO_NOTA.get(PS.RESPALDO_NOTA_EXCLUSIVO.get(e, ""))
 
 
 class BurbujaNota(_Vivo):
@@ -269,7 +283,7 @@ class BurbujaNota(_Vivo):
         h = float(self.alto_burbuja)
         r = QRectF(x0, y0, w, h)
         vacia = self.nota is None
-        aspecto = None if vacia else ASPECTO_NOTA.get(self.nota.get("estilo") or "clasica")
+        aspecto = None if vacia else aspecto_nota(self.nota.get("estilo"))
         relleno = QColor(255, 255, 255, 242)
         if not vacia:
             # resplandor del color del perfil (o del diseño) y una sombra corta
@@ -2193,3 +2207,141 @@ class AjustesPerfilSocial(QWidget):
             fin(self.ps)          # vuelve a como estaba
             PC.aviso(self.ctx, S.explicar(e, "guardar ese ajuste"))
         en_segundo_plano(self.api.guardar, cambio, ok=fin, error=fallo, dueno=self, urgente=True)
+
+
+# ============================================================ redes sociales (supabase/redes_perfil.sql)
+# Íconos sobrios, de un solo color (el del texto secundario), dibujados aquí como en la app
+# (app/lib/ui/paginas/redes_perfil_ui.dart). El enlace se abre AFUERA, en el navegador del equipo.
+
+def _pixmap_red(red, color, lado=18):
+    """El ícono de la red dibujado en una caja de 24×24 y escalado a [lado] (nítido en pantallas HiDPI)."""
+    from PySide6.QtGui import QGuiApplication, QPainter, QPainterPath, QPen, QPixmap
+    escala = 2.0
+    pantalla = QGuiApplication.primaryScreen()
+    if pantalla is not None:
+        escala = max(1.0, float(pantalla.devicePixelRatio()))
+    pm = QPixmap(int(lado * escala), int(lado * escala))
+    pm.setDevicePixelRatio(escala)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(lado / 24.0, lado / 24.0)
+    col = QColor(color)
+
+    def trazo(ancho=1.8):
+        pen = QPen(col, ancho)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+
+    def relleno():
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+
+    def curva(x0, y0, cx, cy, x1, y1, ancho):
+        c = QPainterPath(QPointF(x0, y0))
+        c.quadTo(QPointF(cx, cy), QPointF(x1, y1))
+        trazo(ancho)
+        p.drawPath(c)
+
+    if red == "instagram":
+        trazo()
+        p.drawRoundedRect(QRectF(3.5, 3.5, 17, 17), 5.5, 5.5)
+        p.drawEllipse(QPointF(12, 12), 4, 4)
+        relleno()
+        p.drawEllipse(QPointF(16.9, 7.1), 1.1, 1.1)
+    elif red == "tiktok":
+        trazo()
+        p.drawEllipse(QPointF(9, 15.6), 3.6, 3.6)
+        c = QPainterPath(QPointF(12.6, 15.6))
+        c.lineTo(12.6, 3.6)
+        c.quadTo(QPointF(13.6, 8), QPointF(18.4, 8.4))
+        p.drawPath(c)
+    elif red == "x":
+        trazo(2.2)
+        p.drawLine(QPointF(5, 4.5), QPointF(19, 19.5))
+        trazo(1.6)
+        p.drawLine(QPointF(18.8, 4.5), QPointF(13.4, 10.4))
+        p.drawLine(QPointF(10.6, 13.6), QPointF(5.2, 19.5))
+    elif red == "facebook":
+        trazo()
+        p.drawEllipse(QPointF(12, 12), 8.8, 8.8)
+        c = QPainterPath(QPointF(12.8, 20.6))
+        c.lineTo(12.8, 10.6)
+        c.quadTo(QPointF(12.8, 7.6), QPointF(16, 7.6))
+        p.drawPath(c)
+        p.drawLine(QPointF(10, 12.8), QPointF(15.6, 12.8))
+    elif red == "youtube":
+        trazo()
+        p.drawRoundedRect(QRectF(2.5, 5.5, 19, 13), 4.5, 4.5)
+        relleno()
+        t = QPainterPath(QPointF(10, 9))
+        t.lineTo(15.4, 12)
+        t.lineTo(10, 15)
+        t.closeSubpath()
+        p.drawPath(t)
+    elif red == "spotify":
+        trazo()
+        p.drawEllipse(QPointF(12, 12), 8.8, 8.8)
+        curva(7.2, 9.6, 12, 8, 16.8, 10.2, 1.7)
+        curva(7.8, 12.6, 12, 11.4, 16, 13.2, 1.5)
+        curva(8.4, 15.4, 11.8, 14.6, 15.2, 16, 1.3)
+    elif red == "soundcloud":
+        nube = QPainterPath()
+        nube.addEllipse(QPointF(14.6, 12.6), 4.4, 4.4)
+        otra = QPainterPath()
+        otra.addEllipse(QPointF(19.2, 14.4), 2.6, 2.6)
+        base = QPainterPath()
+        base.addRect(QRectF(10.6, 13.2, 8.6, 3.8))
+        trazo(1.6)
+        p.drawPath(nube.united(otra).united(base))
+        trazo(1.5)
+        for x, y in ((3, 14), (5.6, 12), (8.2, 10.4)):
+            p.drawLine(QPointF(x, y), QPointF(x, 17))
+    else:  # web
+        trazo()
+        p.drawEllipse(QPointF(12, 12), 8.8, 8.8)
+        trazo(1.5)
+        p.drawEllipse(QPointF(12, 12), 4, 8.8)
+        p.drawLine(QPointF(3.4, 12), QPointF(20.6, 12))
+    p.end()
+    return pm
+
+
+def abrir_red(red):
+    """Abre el enlace en el navegador del equipo, solo si sigue siendo un enlace válido de su red."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    if PS.red_url_valida(red.get("red"), red.get("url")):
+        return QDesktopServices.openUrl(QUrl(red["url"]))
+    return False
+
+
+class FilaRedes(QWidget):
+    """Los íconos de las redes del perfil, con su @usuario al lado; un clic abre la red afuera."""
+
+    def __init__(self, redes, padre=None):
+        super().__init__(padre)
+        from PySide6.QtGui import QIcon
+        flujo = PC.FlujoChips(self)
+        caja = QVBoxLayout(self)
+        caja.setContentsMargins(0, 4, 0, 0)
+        caja.addWidget(flujo)
+        self.botones = []
+        for r in (redes or [])[:PS.MAX_REDES]:
+            texto = r["visible"] if r["visible"] != r["nombre"] else r["nombre"]
+            b = QPushButton(texto)
+            b.setIcon(QIcon(_pixmap_red(r["red"], C["texto2"])))
+            b.setIconSize(QSize(18, 18))
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(f"Abrir {r['nombre']}: {r['visible']}")
+            b.setAccessibleName(f"Abrir {r['nombre']}: {r['visible']}")
+            b.setFlat(True)
+            b.setStyleSheet(
+                f"QPushButton{{color:{C['texto2']};background:transparent;border:none;padding:4px 8px;"
+                f"font-size:12.5px;text-align:left;}}"
+                f"QPushButton:hover{{color:{C['texto']};background:{C['superficie2']};border-radius:10px;}}")
+            b.clicked.connect(lambda _=False, red=r: abrir_red(red))
+            flujo.agregar(b)
+            self.botones.append(b)

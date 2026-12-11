@@ -74,7 +74,8 @@ object PuenteNovedades {
                                 .remove("cursores_v2").remove("likes_avisados").remove("reac_avisadas")
                                 .remove("chats_mostrados").remove("grupos_mostrados")
                                 .remove("etiquetas_avisadas").remove("seguidores_avisados")
-                                .remove("juegos_avisados").remove("en_vivo_avisados").remove("momento_avisado").apply()
+                                .remove("juegos_avisados").remove("en_vivo_avisados").remove("momento_avisado")
+                                .remove("musica_avisada").apply()
                             NotificacionesCaudal.olvidarTodo(app)
                         } else {
                             // token nuevo: la conexion y el servicio se ponen al dia

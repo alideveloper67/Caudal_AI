@@ -777,14 +777,14 @@ class _MezcladorPaginaState extends State<MezcladorPagina> {
   }
 
   /// Abajo, siempre a la vista: cuantas canciones, cuanto dura y Guardar / Reproducir.
-  /// Deja sitio al mini reproductor, que flota sobre esta zona cuando suena algo.
+  /// (El mini reproductor no se ve en esta pantalla: no hace falta dejarle sitio.)
   Widget _barraInferior(int n) {
     final total = duracionDelSet(_pasos);
     final r = Caudal.leer(context).reproductor;
     return ListenableBuilder(
       listenable: r,
       builder: (context, _) => Container(
-        padding: EdgeInsets.fromLTRB(Esp.lado, Esp.m, Esp.lado, r.actual != null ? 78 : Esp.m),
+        padding: EdgeInsets.fromLTRB(Esp.lado, Esp.m, Esp.lado, Esp.m),
         decoration: BoxDecoration(
           color: C.superficie,
           border: Border(top: BorderSide(color: C.borde)),

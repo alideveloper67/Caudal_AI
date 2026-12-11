@@ -37,15 +37,37 @@ MIRAR_CADA = 60.0     # segundos entre comprobaciones del archivo (preguntar al 
 def _catalogo_vivo():
     ruta = ARTE / "catalogo.json"
     c = _CATALOGO
-    ahora = time.monotonic()
-    if c["ruta"] == str(ruta) and ahora - c["mirado"] < MIRAR_CADA:
+    if c["ruta"] != str(ruta):
+        _releer_catalogo(ruta)          # la primera vez (o otra carpeta): hace falta ya
         return c
+    ahora = time.monotonic()
+    if ahora - c["mirado"] >= MIRAR_CADA and not c.get("mirando"):
+        # La comprobación va en un hilo: aunque sea cada minuto, un os.stat con el disco de platos
+        # dormido paró la ventana 33 s dentro de un paintEvent (trabones.txt del 11/12). Mientras
+        # tanto se sigue pintando con lo que ya hay.
+        c["mirado"] = ahora
+        c["mirando"] = True
+        import threading
+        threading.Thread(target=_releer_catalogo, args=(ruta,), name="mascotas-catalogo", daemon=True).start()
+    return c
+
+
+def _releer_catalogo(ruta):
+    c = _CATALOGO
+    try:
+        _releer_catalogo_ya(ruta)
+    finally:
+        c["mirando"] = False
+
+
+def _releer_catalogo_ya(ruta):
+    c = _CATALOGO
     try:
         st = os.stat(ruta)
         huella = (st.st_mtime_ns, st.st_size)
     except OSError:
         huella = None
-    c["mirado"] = ahora
+    c["mirado"] = time.monotonic()
     if c["ruta"] == str(ruta) and huella == c["huella"]:
         return c
     lista = []

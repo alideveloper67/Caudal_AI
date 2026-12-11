@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Mensajes (como los de Spotify): conversaciones a la izquierda y el chat a
-la derecha, con canciones que se tocan para sonar, emojis y «Mezcla»."""
+la derecha, con canciones que se tocan para sonar, emojis y «Mezcla». Arriba de los chats, como en
+Instagram, las notas de tus amigos (notas_fila.py)."""
 
 import time
 
@@ -316,6 +317,20 @@ class PaginaMensajes(QWidget):
             tabs.addWidget(b)
         tabs.addStretch(1)
         izq.addLayout(tabs)
+        # las notas de mis amigos (la mía primero o «+ Tu nota»), solo en «Chats»; sin cuenta no sale
+        self.caja_notas = QWidget()
+        cn = QVBoxLayout(self.caja_notas)
+        cn.setContentsMargins(0, 4, 0, 0)
+        self.notas = None
+        if self.chat is not None:
+            from ... import perfil_social as PS
+            from .notas_fila import FilaNotas
+            cuenta = getattr(ctx, "cuenta", None) or {}
+            self.notas = FilaNotas(ctx, PS.api_de(ctx),
+                                   mi_nombre=cuenta.get("nombre") or cuenta.get("usuario") or "",
+                                   mi_foto=cuenta.get("foto_url"), mostrar_vacia=True)
+            cn.addWidget(self.notas)
+        izq.addWidget(self.caja_notas)
         self.scroll_lista = QScrollArea()
         self.scroll_lista.setWidgetResizable(True)
         self.scroll_lista.setFrameShape(QFrame.NoFrame)
@@ -493,6 +508,7 @@ class PaginaMensajes(QWidget):
         for k, w in self.paneles.items():
             w.setVisible(k == clave)
             self.tabs[k].setChecked(k == clave)
+        self.caja_notas.setVisible(clave == "chats" and self.notas is not None)
 
     def _badge_solicitudes(self, n):
         self.tabs["solicitudes"].setText(f"Solicitudes ({n})" if n else "Solicitudes")

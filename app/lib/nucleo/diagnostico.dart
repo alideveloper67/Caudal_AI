@@ -129,9 +129,14 @@ class Diagnostico {
 
   /// Anota el paso en curso. Sincrono a proposito: si el paso congela la app,
   /// lo anotado ya esta en disco.
+  ///
+  /// Sin `flush` (fsync): lo escrito queda en el sistema aunque Caudal se cuelgue, se caiga o Android
+  /// la mate (solo se perdería si se apaga el teléfono en ese instante). Con fsync, cada uno de los ~12
+  /// pasos del arranque esperaba al almacenamiento en el hilo que pinta (de 5 a 50 ms cada uno en
+  /// teléfonos modestos).
   static void marcar(String paso) {
     try {
-      _marca?.writeAsStringSync('$versionApp|$paso|${modoSeguro ? 1 : 0}|$_restanSeguro', flush: true);
+      _marca?.writeAsStringSync('$versionApp|$paso|${modoSeguro ? 1 : 0}|$_restanSeguro');
     } catch (_) {}
   }
 

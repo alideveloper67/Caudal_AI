@@ -710,7 +710,7 @@ void main() {
       });
     }
 
-    testWidgets('el creador: tramo sugerido, letra del tramo, texto, emoji y publicar', (t) async {
+    testWidgets('el creador: tramo sugerido, tira del fragmento, texto y publicar', (t) async {
       final f = _ApiFalsa()..respuestas['publicar_historia'] = _historia(10, mia: true);
       final lineas = [(55000, 'Antes del estribillo'), (61000, 'El estribillo'), (66000, 'Sigue')];
       Historia? publicada;
@@ -735,22 +735,32 @@ void main() {
       await t.pumpAndSettle();
       final estado = t.state<CrearHistoriaPaginaState>(find.byType(CrearHistoriaPagina));
       expect(estado.inicio, 61, reason: 'cerca de un tercio, pegado a la línea más cercana');
-      await t.scrollUntilVisible(find.text('1:01 – 1:16'), 200, scrollable: find.byType(Scrollable).first);
-      expect(find.text('1:01 – 1:16'), findsOneWidget);
-      expect(find.byType(BarraTramo), findsOneWidget);
-      // el botón de compartir va fijo abajo: se sube un poco más para que no tape los botones
-      await t.scrollUntilVisible(find.text('−5 s'), 200, scrollable: find.byType(Scrollable).first);
-      Scrollable.ensureVisible(t.element(find.text('−5 s')), alignment: 0.4);
-      await t.pumpAndSettle();
-      await t.tap(find.text('−5 s'));
+      // la tira del fragmento va fija abajo, como en Instagram: se ve el inicio y no hay botones de pasos
+      final tira = find.byKey(const ValueKey('tira_fragmento'));
+      expect(tira, findsOneWidget);
+      expect(find.descendant(of: tira, matching: find.text('1:01')), findsOneWidget);
+      expect(find.text('−5 s'), findsNothing);
+      expect(find.text('Escuchar'), findsNothing);
+      // zona táctil cómoda para el dedo
+      expect(t.getSize(tira).height, greaterThanOrEqualTo(48));
+      // arrastrar la tira 5 s hacia la derecha vuelve 5 s atrás (la canción va con el dedo)
+      final pps = BarraTramo.pixelesPorSegundo(t.getSize(tira).width);
+      await t.drag(tira, Offset(5 * pps, 0));
       await t.pump();
       expect(estado.inicio, 56);
-      await t.scrollUntilVisible(find.textContaining('3 líneas'), 200, scrollable: find.byType(Scrollable).first);
-      expect(find.textContaining('3 líneas'), findsOneWidget, reason: 'la que sonaba hace 1 s entra en 0');
-      await t.enterText(find.byType(TextField), 'Mi canción del día');
+      expect(find.descendant(of: tira, matching: find.text('0:56')), findsOneWidget);
+      // y hacia la izquierda avanza
+      await t.drag(tira, Offset(-2 * pps, 0));
       await t.pump();
-      await t.scrollUntilVisible(find.text('✨'), 200, scrollable: find.byType(Scrollable).first);
-      await t.tap(find.text('✨'));
+      expect(estado.inicio, 58);
+      await t.drag(tira, Offset(2 * pps, 0));
+      await t.pump();
+      expect(estado.inicio, 56);
+      // el texto ya no tiene selector de emojis: se escriben con el teclado
+      expect(find.text('Un emoji'), findsNothing);
+      expect(find.text('✨'), findsNothing);
+      await t.scrollUntilVisible(find.byType(TextField), 200, scrollable: find.byType(Scrollable).first);
+      await t.enterText(find.byType(TextField), 'Mi canción del día 🌙');
       await t.pump();
       // el selector de diseños es un carrusel: primero se baja hasta él y luego se corre de lado
       final selector = find.byKey(const ValueKey('selector_disenos_historia'));
@@ -765,8 +775,8 @@ void main() {
       await t.pumpAndSettle();
       final p = f.de('publicar_historia').single;
       expect(p['p_inicio'], 56);
-      expect(p['p_texto'], 'Mi canción del día');
-      expect(p['p_emoji'], '✨');
+      expect(p['p_texto'], 'Mi canción del día 🌙');
+      expect(p['p_emoji'], isNull, reason: 'el servidor aún lo acepta, pero la app ya no lo manda');
       expect(p['p_estilo'], 'sakura');
       expect(p['p_letra'], [
         [0, 'Antes del estribillo'],

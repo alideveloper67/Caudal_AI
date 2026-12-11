@@ -175,6 +175,8 @@ SOCIAL_BEA = {
                                               "miniatura": "", "publica": True}],
     "mural_abierto": True, "puedo_escribir_mural": True, "cumple_hoy": True, "completo": False, "aro": True,
     "pasos": None, "ocultar_visitas": False, "usar_aro_completo": True,
+    # Bea es donadora: la nube (perfil_v2.sql) avisa que su presentación puede sonar sola
+    "suena_sola": True, "dueno_premium": True, "amigos": 4,
 }
 
 PERFIL_BEA = {"id": "u2", "usuario": "bea", "nombre": "Bea Luna", "foto_url": None, "bio": "Amo el indie",
@@ -430,6 +432,20 @@ def test_presentacion_no_pisa_lo_que_suena(app):
     ctx, pag = _abrir(app, SesionFalsa(_social_completo()), reproductor=r)
     dejar_correr(app, 0.6)
     assert r.tramos == [] and not pag.franja.sonando and "SU PRESENTACIÓN" in textos(pag)
+
+
+def test_presentacion_sin_beneficios_no_suena_sola_pero_se_puede_escuchar(app):
+    """perfil_v2.sql: solo suena sola si la dueña del perfil es donadora (suena_sola). Si no lo es, o la
+    nube aún no manda la clave, nada suena al entrar: queda la franja para escucharla tocando."""
+    for social in (dict(SOCIAL_BEA, suena_sola=False, dueno_premium=False),
+                   {k: v for k, v in SOCIAL_BEA.items() if k not in ("suena_sola", "dueno_premium")}):
+        r = ReproductorFalso("parado")
+        datos = _social_completo()
+        datos["perfil_social"] = lambda p, s=social: s
+        ctx, pag = _abrir(app, SesionFalsa(datos), reproductor=r)
+        dejar_correr(app, 0.6)
+        assert r.tramos == [] and not pag.franja.sonando
+        assert "SU PRESENTACIÓN" in textos(pag), "la franja sigue ahí para escucharla a mano"
 
 
 def test_presentacion_apagada_en_este_equipo_no_suena(app):

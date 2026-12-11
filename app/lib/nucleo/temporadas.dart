@@ -19,6 +19,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'nube.dart';
+import 'vida_app.dart';
 
 /// Cómo se gana la insignia de cada temporada.
 enum CriterioTemporada {
@@ -540,7 +541,10 @@ class Temporadas extends ChangeNotifier {
     reproductor?.addListener(_alReproductor);
     if (reproductor != null) _tic = Timer.periodic(const Duration(seconds: 5), (_) => contar());
     if (_llamar != null) {
-      _nube = Timer.periodic(const Duration(minutes: 10), (_) => unawaited(sincronizar()));
+      // con Caudal fuera de la vista no se pregunta (nadie lo ve); al ganar una insignia se sube igual
+      _nube = Timer.periodic(const Duration(minutes: 10), (_) {
+        if (VidaApp.primerPlano.value) unawaited(sincronizar());
+      });
       unawaited(Future<void>.delayed(const Duration(seconds: 6), sincronizar));
     }
     notifyListeners();

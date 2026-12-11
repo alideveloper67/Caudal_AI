@@ -68,6 +68,7 @@ class Sincronizador(QObject):
     cambio_remoto = Signal()        # llegaron cambios: la interfaz se refresca
     ajustes_remotos = Signal(dict)  # otro dispositivo cambio los ajustes comunes
     estado = Signal(str)            # "sincronizado" | "pendiente" | "sin_conexion" | "error"
+    _pedido_aparte = Signal()       # `pronto` pedido desde otro hilo (Qt lo pasa al de la interfaz)
 
     def __init__(self, coleccion, cuenta, al_renovar=None, padre=None, ajustes=None):
         super().__init__(padre)
@@ -91,6 +92,7 @@ class Sincronizador(QObject):
         self._pronto.setSingleShot(True)
         self._pronto.setInterval(1500)
         self._pronto.timeout.connect(self.ligera)
+        self._pedido_aparte.connect(self.pronto)
 
     def iniciar(self):
         if not self.sesion:
@@ -100,7 +102,11 @@ class Sincronizador(QObject):
 
     def pronto(self):
         """Un cambio local: se envia en un momento (se agrupan los seguidos).
-        Solo SE ENVÍA lo pendiente: no se vuelve a bajar toda la biblioteca."""
+        Solo SE ENVÍA lo pendiente: no se vuelve a bajar toda la biblioteca.
+        Se puede pedir desde cualquier hilo (un temporizador de Qt solo arranca en el suyo)."""
+        if threading.current_thread() is not threading.main_thread():
+            self._pedido_aparte.emit()
+            return
         self._pronto.start()
 
     def ligera(self):

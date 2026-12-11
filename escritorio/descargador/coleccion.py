@@ -17,6 +17,50 @@ from pathlib import Path
 from .config import carpeta_datos, carpeta_perfil
 
 
+# ------------------------------------------------------------ guardados aparte
+#
+# Lo que la interfaz guarda y no necesita esperar (contar una escucha, la sonoridad medida...) va a un
+# hilo propio, en fila y en orden. En trabones.txt (PC real, disco de platos) esos guardados paraban la
+# ventana entre 0,5 y 4,5 s cuando SQLite esperaba al disco. Sin activar (pruebas) se hace en el momento.
+
+_escritor = None
+
+
+def activar_escritor():
+    global _escritor
+    if _escritor is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _escritor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="guardar-base")
+
+
+def guardar_aparte(funcion, *args, **kwargs):
+    """Corre `funcion` en el hilo de los guardados (o ya, si no está activado). Nunca lanza."""
+    def correr():
+        try:
+            funcion(*args, **kwargs)
+        except Exception:  # noqa: BLE001 - un guardado que falla no debe tumbar nada
+            pass
+    if _escritor is None:
+        correr()
+        return
+    try:
+        _escritor.submit(correr)
+    except RuntimeError:                 # cerrando la app: se hace ya
+        correr()
+
+
+def vaciar_escritor(segundos=3.0):
+    """Al cerrar: espera a que se escriba lo que quedó en la fila."""
+    if _escritor is None:
+        return
+    hecho = threading.Event()
+    try:
+        _escritor.submit(hecho.set)
+    except RuntimeError:
+        return
+    hecho.wait(segundos)
+
+
 def _video_id_de_url(url):
     m = re.search(r"(?:v=|youtu\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{11})", url or "")
     return m.group(1) if m else ""

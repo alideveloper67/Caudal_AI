@@ -2,8 +2,11 @@
 """Seguir a alguien sin ser su amigo (supabase/seguidores.sql), igual que en la app.
 
 Seguir NO abre el chat: escribirse sigue siendo solo entre amigos. Aquí solo se llaman las funciones
-de la nube y se convierten sus respuestas; la pantalla está en ui/paginas/perfil.py.
+de la nube y se convierten sus respuestas; las pantallas: el botón en ui/paginas/perfil.py y las listas
+de seguidores y seguidos en ui/paginas/amigos.py (PanelSeguidores).
 """
+
+POR_PAGINA = 30
 
 
 def _limpio(usuario):
@@ -28,6 +31,19 @@ def seguimiento(dato):
         "me_sigue": dato.get("me_sigue") is True,
         "puedo_seguir": dato.get("puedo_seguir") is True,
     }
+
+
+def seguidor_limpio(v):
+    """Una fila de seguidores_de / seguidos_de como diccionario limpio (None si no sirve)."""
+    if not isinstance(v, dict):
+        return None
+    u = str(v.get("usuario") or "").strip()
+    if not u:
+        return None
+    return {"id": str(v.get("id") or ""), "usuario": u, "nombre": str(v.get("nombre") or ""),
+            "foto_url": v.get("foto_url") or None, "desde": str(v.get("desde") or ""),
+            "lo_sigo": v.get("lo_sigo") is True, "me_sigue": v.get("me_sigue") is True,
+            "es_yo": v.get("es_yo") is True}
 
 
 def numero_corto(n):
@@ -77,3 +93,16 @@ class Seguidores:
     def dejar_de_seguir(self, usuario):
         r = self.sesion.rpc("dejar_de_seguir", p_usuario=_limpio(usuario))
         return r if isinstance(r, dict) else {"estado": "no_sigues", "seguidores": 0}
+
+    def _lista(self, funcion, usuario, busqueda="", desde=0, limite=POR_PAGINA):
+        filas = self.sesion.rpc(funcion, p_usuario=_limpio(usuario), p_limite=limite, p_desde=max(0, int(desde)),
+                                p_busqueda=str(busqueda or "").strip()) or []
+        return [x for x in (seguidor_limpio(f) for f in filas) if x]
+
+    def seguidores(self, usuario, busqueda="", desde=0, limite=POR_PAGINA):
+        """Quién sigue a [usuario] (lo más reciente primero)."""
+        return self._lista("seguidores_de", usuario, busqueda, desde, limite)
+
+    def seguidos(self, usuario, busqueda="", desde=0, limite=POR_PAGINA):
+        """A quién sigue [usuario]."""
+        return self._lista("seguidos_de", usuario, busqueda, desde, limite)

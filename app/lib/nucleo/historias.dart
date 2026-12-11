@@ -63,7 +63,9 @@ class PaletaHistorias {
 
   static String limpiarTexto(String t) {
     final limpio = t.replaceAll(RegExp(r'\s+'), ' ').trim();
-    return limpio.length <= maxTexto ? limpio : limpio.substring(0, maxTexto).trimRight();
+    // por letras de verdad (como cuenta el servidor): un emoji del teclado no se parte por la mitad
+    final letras = limpio.runes;
+    return letras.length <= maxTexto ? limpio : String.fromCharCodes(letras.take(maxTexto)).trimRight();
   }
 
   static String limpiarRespuesta(String t) {

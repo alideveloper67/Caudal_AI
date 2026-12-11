@@ -34,10 +34,14 @@ from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from . import nube
 
-try:
-    import websocket  # websocket-client
-except ImportError:  # pragma: no cover - se avisa al abrir una sala
-    websocket = None
+def _websocket():
+    """websocket-client, importado al abrir una sala (None si falta: se avisa al abrir).
+    No al arrancar: arrastra numpy y costaba ~110 ms al construir la ventana."""
+    try:
+        import websocket  # websocket-client
+        return websocket
+    except ImportError:  # pragma: no cover
+        return None
 
 DESFASE_MAXIMO_MS = 1500
 EMOJIS = ["❤️", "🔥", "😂", "😍", "👏", "🎉", "😮", "🕺"]
@@ -265,7 +269,7 @@ class CanalRealtime:
     # ---------------------------------------------------------------- abrir
     def abrir(self):
         """Conecta en segundo plano; `al_abierto(None)` al entrar, o con el error."""
-        if websocket is None:
+        if _websocket() is None:
             self._avisar_abierto(ErrorJuntos(
                 "Falta el componente websocket-client: reinstala Caudal."))
             return
@@ -287,7 +291,7 @@ class CanalRealtime:
         intentos = 0
         while not self._cerrado.is_set():
             try:
-                ws = websocket.create_connection(self.url, timeout=10, enable_multithread=True)
+                ws = _websocket().create_connection(self.url, timeout=10, enable_multithread=True)
             except Exception as e:  # noqa: BLE001
                 texto = str(e)
                 if not self._abierto_avisado:

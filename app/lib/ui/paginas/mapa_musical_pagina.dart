@@ -73,15 +73,6 @@ class _MapaMusicalPaginaState extends State<MapaMusicalPagina> {
     }
   }
 
-  String get _region {
-    if (widget.region != null) return widget.region!.toUpperCase();
-    try {
-      return Caudal.leer(context).ajustes.texto('region').toUpperCase();
-    } catch (_) {
-      return '';
-    }
-  }
-
   Future<LugarClima?> _leerTuDia() async {
     try {
       if (widget.lugar != null) return await widget.lugar!();
@@ -101,7 +92,8 @@ class _MapaMusicalPaginaState extends State<MapaMusicalPagina> {
     });
     try {
       final estado = await api.estado();
-      final pedir = pais ?? _pais ?? estado.ciudad?.pais ?? (RegExp(r'^[A-Z]{2}$').hasMatch(_region) ? _region : null);
+      // por defecto, Perú; con tu ciudad guardada, su país
+      final pedir = pais ?? _pais ?? estado.ciudad?.pais ?? 'PE';
       final vista = await api.pais(pedir);
       final tuDia = await _leerTuDia();
       if (!mounted) return;

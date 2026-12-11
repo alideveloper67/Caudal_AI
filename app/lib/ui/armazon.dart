@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 
 import '../nucleo/cuentas_vinculadas.dart';
@@ -91,7 +93,20 @@ class _ArmazonState extends State<Armazon> {
   bool _vioParado = false;
   String _claveOculta = '';
 
+  // deslizar el mini hacia abajo lo deja en una pastilla en la esquina (la música sigue)
+  bool _miniPequeno = false;
+
   final _navegadores = List.generate(4, (_) => GlobalKey<NavigatorState>());
+
+  /// Cuántas pantallas hay apiladas en cada pestaña: el mini reproductor solo se ve en la
+  /// pantalla de inicio de cada una (en las demás se esconde y la pantalla usa todo el alto).
+  late final List<VigiaPantallas> _vigias = List.generate(4, (_) => VigiaPantallas(_rutasCambiaron));
+  late final List<List<NavigatorObserver>> _observadores = [
+    for (final v in _vigias) [v],
+  ];
+
+  /// Avisa al pie (mini, pastilla, marca de la barra) de que se abrió o cerró una pantalla.
+  final _rutas = ValueNotifier<int>(0);
   StreamSubscription<String>? _avisos;
   EjecutorAtajos? _atajos;
   Timer? _alDia;
@@ -408,7 +423,94 @@ class _ArmazonState extends State<Armazon> {
     if (_esperaDonador case final c? when !c.isCompleted) c.complete(false);
     _avisos?.cancel();
     _alDia?.cancel();
+    _rutas.dispose();
     super.dispose();
+  }
+
+  /// Los navegadores avisan en medio de su propia construcción (la primera pantalla):
+  /// entonces el cambio se deja para después del cuadro.
+  void _rutasCambiaron() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _rutas.value++;
+      });
+    } else {
+      _rutas.value++;
+    }
+  }
+
+  /// ¿La pestaña visible está en su pantalla de inicio (sin nada apilado encima)?
+  bool get _enRaiz => _vigias[_pestana].pantallas <= 1;
+
+  /// Qué enseña el pie ahora mismo.
+  _Pie _pie(Reproductor r, {required bool teclado, required bool seleccion}) {
+    if (r.actual == null || _sigueOculto(r)) return _Pie.nada;
+    // eligiendo canciones, la barra de la selección ocupa su lugar
+    if (seleccion) return _Pie.nada;
+    if (!_enRaiz) return _Pie.escondido;
+    // con el teclado abierto no tapa el campo
+    if (teclado) return _Pie.nada;
+    return _miniPequeno ? _Pie.pastilla : _Pie.mini;
+  }
+
+  void _achicarMini() {
+    Haptico.seleccion();
+    setState(() => _miniPequeno = true);
+  }
+
+  void _agrandarMini() {
+    Haptico.toque();
+    setState(() => _miniPequeno = false);
+  }
+
+  /// El mini reproductor (o su pastilla) en su propio sitio, nunca encima de la pantalla:
+  /// el contenido de la pestaña termina justo donde empieza. Aparece y se va con suavidad.
+  Widget _zonaMini({required bool teclado, required bool version}) {
+    final s = Caudal.of(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([s.reproductor, s.seleccion, _rutas]),
+      builder: (context, _) {
+        final pie = _pie(s.reproductor, teclado: teclado, seleccion: s.seleccion.activa);
+        final Widget hijo = switch (pie) {
+          _Pie.mini => RepaintBoundary(
+              key: const ValueKey('mini'),
+              child: MiniReproductor(alQuitar: _quitarMini, alAchicar: _achicarMini),
+            ),
+          _Pie.pastilla => Row(key: const ValueKey('pastilla'), children: [
+              // en el teléfono, la versión comparte fila con la pastilla
+              Expanded(child: version ? const FranjaVersion() : const SizedBox.shrink()),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
+                child: PastillaReproductor(alAbrir: _agrandarMini),
+              ),
+            ]),
+          _ => const SizedBox(key: ValueKey('nada'), width: double.infinity),
+        };
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          // la barra de la selección, en su sitio (no tapa el final de la lista)
+          const BarraSeleccion(),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 240),
+            reverseDuration: const Duration(milliseconds: 200),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (h, a) => SizeTransition(
+              sizeFactor: a,
+              alignment: Alignment.bottomCenter,
+              child: FadeTransition(opacity: a, child: h),
+            ),
+            layoutBuilder: (actual, previos) => Stack(
+              alignment: Alignment.bottomCenter,
+              children: [...previos, ?actual],
+            ),
+            child: hijo,
+          ),
+          // la versión, bajo el mini (salvo cuando va en la fila de la pastilla)
+          if (version && pie != _Pie.pastilla) const FranjaVersion(),
+        ]);
+      },
+    );
   }
 
   /// Detiene la musica y esconde el mini reproductor. Vuelve solo al empezar
@@ -472,45 +574,31 @@ class _ArmazonState extends State<Armazon> {
       child: LayoutBuilder(builder: (context, medidas) {
         // pantallas anchas (navegador en la PC, tablets): el menu va a la izquierda
         final ancho = medidas.maxWidth >= 900;
-        final contenido = Stack(children: [
-          IndexedStack(
-            index: _pestana,
-            children: [
-              for (var i = 0; i < 4; i++)
-                TickerMode(
-                  enabled: i == _pestana,
-                  child: Navigator(
-                    key: _navegadores[i],
-                    onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => paginas[i]),
-                  ),
+        // con el teclado abierto el mini se aparta (se lee aquí: dentro del Scaffold ya no se ve)
+        final teclado = MediaQuery.viewInsetsOf(context).bottom > 0;
+        final pestanas = IndexedStack(
+          index: _pestana,
+          children: [
+            for (var i = 0; i < 4; i++)
+              TickerMode(
+                enabled: i == _pestana,
+                child: Navigator(
+                  key: _navegadores[i],
+                  observers: _observadores[i],
+                  onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => paginas[i]),
                 ),
-            ],
-          ),
-          // capa propia: lo que cambia en el mini reproductor no repinta la pagina de debajo
-          ListenableBuilder(
-            listenable: Caudal.of(context).reproductor,
-            builder: (context, _) {
-              final r = Caudal.of(context).reproductor;
-              if (r.actual == null || (kIsWeb && ancho) || _sigueOculto(r)) return const SizedBox.shrink();
-              return Stack(children: [
-                Positioned(left: 0, right: 0, bottom: 0,
-                    child: RepaintBoundary(child: MiniReproductor(alQuitar: _quitarMini))),
-                // la equis: en la esquina de arriba a la derecha, a caballo del borde para no
-                // tapar los botones; 32x32 de zona de toque y un icono de 17 px
-                Positioned(
-                  right: 6,
-                  bottom: 64 - 16,
-                  child: _EquisMini(alPulsar: _quitarMini),
-                ),
-              ]);
-            },
-          ),
-          // el modo selección: tapa el mini reproductor mientras se eligen canciones
-          const Positioned(left: 0, right: 0, bottom: 0, child: BarraSeleccion()),
-        ]);
+              ),
+          ],
+        );
         // el navegador de un teléfono de lado: la barra de abajo se hace fina para dejar sitio
         final bajita = kIsWeb && medidas.maxHeight < 480;
         if (ancho) {
+          // el mini reproductor va bajo las pestañas, en su propio sitio (en el navegador de la
+          // PC manda la barra de reproducción de abajo, que tampoco tapa nada)
+          final contenido = Column(children: [
+            Expanded(child: pestanas),
+            if (kIsWeb) const BarraSeleccion() else _zonaMini(teclado: teclado, version: false),
+          ]);
           final cuerpo = Row(children: [
               _BarraLateral(pestana: _pestana, alIr: _ir, alAbrir: _abrirEnPestana),
               VerticalDivider(width: 1, thickness: 1, color: C.borde),
@@ -520,25 +608,46 @@ class _ArmazonState extends State<Armazon> {
           // en el navegador, la barra de reproducción de abajo como en Caudal Escritorio
           return Scaffold(body: kIsWeb ? Column(children: [Expanded(child: cuerpo), const BarraWeb()]) : cuerpo);
         }
+        final s = Caudal.of(context);
         return Scaffold(
-        // la version, en una franja chiquita bajo todo el contenido (y sobre la barra):
-        // asi nunca tapa una pagina ni el mini reproductor
-        body: Column(children: [Expanded(child: contenido), if (!bajita) const FranjaVersion()]),
-        bottomNavigationBar: NavigationBar(
-          height: bajita ? 52 : null,
-          selectedIndex: _pestana,
-          onDestinationSelected: _ir,
-          labelBehavior: bajita ? NavigationDestinationLabelBehavior.alwaysHide
-              : NavigationDestinationLabelBehavior.alwaysShow,
-          destinations: [
-            const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Inicio'),
-            const NavigationDestination(icon: Icon(Icons.search_rounded), selectedIcon: Icon(Icons.manage_search_rounded), label: 'Buscar'),
-            const NavigationDestination(icon: Icon(Icons.library_music_outlined), selectedIcon: Icon(Icons.library_music_rounded), label: 'Tu biblioteca'),
-            const NavigationDestination(icon: Icon(kIsWeb ? Icons.headphones_outlined : Icons.download_outlined),
-                selectedIcon: Icon(kIsWeb ? Icons.headphones_rounded : Icons.download_rounded),
-                label: kIsWeb ? 'Tu música' : 'Descargar'),
-          ],
-        ),
+        body: pestanas,
+        // abajo, por orden: el mini reproductor (o la barra de la selección), la versión en una
+        // franja chiquita y la barra de pestañas. Todo en su propio sitio: el contenido de la
+        // pestaña termina encima y los avisos flotan sobre el mini, nunca debajo
+        bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+          MediaQuery.removePadding(
+            context: context,
+            removeBottom: true,
+            child: _zonaMini(teclado: teclado, version: !bajita),
+          ),
+          ListenableBuilder(
+            listenable: Listenable.merge([s.reproductor, s.seleccion, _rutas]),
+            builder: (context, _) {
+              // en una pantalla de dentro, la pestaña lleva una onda: la música sigue y,
+              // al tocarla, se vuelve al inicio de la pestaña con el reproductor a la vista
+              final onda = _pie(s.reproductor, teclado: teclado, seleccion: s.seleccion.activa) == _Pie.escondido;
+              Widget icono(IconData i, int n) => onda && n == _pestana ? _IconoConOnda(icono: i) : Icon(i);
+              return NavigationBar(
+                height: bajita ? 52 : null,
+                selectedIndex: _pestana,
+                onDestinationSelected: _ir,
+                labelBehavior: bajita ? NavigationDestinationLabelBehavior.alwaysHide
+                    : NavigationDestinationLabelBehavior.alwaysShow,
+                destinations: [
+                  NavigationDestination(icon: const Icon(Icons.home_outlined),
+                      selectedIcon: icono(Icons.home_rounded, 0), label: 'Inicio'),
+                  NavigationDestination(icon: const Icon(Icons.search_rounded),
+                      selectedIcon: icono(Icons.manage_search_rounded, 1), label: 'Buscar'),
+                  NavigationDestination(icon: const Icon(Icons.library_music_outlined),
+                      selectedIcon: icono(Icons.library_music_rounded, 2), label: 'Tu biblioteca'),
+                  NavigationDestination(icon: const Icon(kIsWeb ? Icons.headphones_outlined : Icons.download_outlined),
+                      selectedIcon: icono(kIsWeb ? Icons.headphones_rounded : Icons.download_rounded, 3),
+                      label: kIsWeb ? 'Tu música' : 'Descargar'),
+                ],
+              );
+            },
+          ),
+        ]),
       );
       }),
     );
@@ -582,6 +691,17 @@ class _BarraLateral extends StatelessWidget {
             ),
           ),
         );
+    // el título chiquito de cada grupo
+    Widget seccion(String t) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 18, 16, 6),
+          child: Semantics(
+            header: true,
+            child: Text(t.toUpperCase(),
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1, color: C.texto3)),
+          ),
+        );
+    Widget entrada(EntradaComunidad e, IconData icono) =>
+        item(icono, e.icono, e.titulo, false, () => alAbrir(e.crear(context)));
     return SizedBox(
       width: 232,
       child: SafeArea(
@@ -604,52 +724,55 @@ class _BarraLateral extends StatelessWidget {
           item(Icons.library_music_outlined, Icons.library_music_rounded, 'Tu biblioteca', pestana == 2, () => alIr(2)),
           item(kIsWeb ? Icons.headphones_outlined : Icons.download_outlined,
               kIsWeb ? Icons.headphones_rounded : Icons.download_rounded, kIsWeb ? 'Tu música' : 'Descargar', pestana == 3, () => alIr(3)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 18, 16, 6),
-            child: Text('TÚ Y TUS AMIGOS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800,
-                letterSpacing: 1, color: C.texto3)),
-          ),
+          // lo demás, en los mismos grupos que la hoja «Comunidad» y el menú «Tú» del teléfono
+          seccion('Tu gente'),
           item(Icons.forum_outlined, Icons.forum_rounded, 'Mensajes', false, () => alAbrir(const MensajesPagina())),
-          item(Icons.account_circle_outlined, Icons.account_circle_rounded, 'Mi perfil', false,
-              () => alAbrir(MenuComunidad.pantalla(0, context))),
-          item(Icons.explore_outlined, Icons.explore_rounded, 'Perfiles de Caudal', false,
-              () => alAbrir(MenuComunidad.pantalla(1, context))),
-          item(Icons.library_music_outlined, Icons.library_music_rounded, kIsWeb ? 'Comunidad' : 'Música de la comunidad', false,
-              () => alAbrir(MenuComunidad.pantalla(3, context))),
-          if (kIsWeb) ...[
-            item(Icons.phonelink_lock_rounded, Icons.phonelink_lock_rounded, 'Suena bloqueado', false,
-                () => alAbrir(const MusicaLibrePagina())),
-            item(Icons.group_add_outlined, Icons.group_add_rounded, 'Amigos y solicitudes', false,
-                () => alAbrir(MenuComunidad.pantalla(2, context))),
-            item(Icons.cloud_upload_outlined, Icons.cloud_upload_rounded, 'Subir mi música', false,
-                () => alAbrir(MenuComunidad.pantalla(4, context))),
+          entrada(MenuComunidad.amigos, Icons.group_outlined),
+          entrada(MenuComunidad.perfil, Icons.account_circle_outlined),
+          entrada(MenuComunidad.directorio, Icons.explore_outlined),
+          entrada(MenuComunidad.juntos, Icons.groups_2_outlined),
+          if (kIsWeb)
             item(Icons.celebration_outlined, Icons.celebration_rounded, 'Fiesta', false,
                 () => alAbrir(const FiestaPagina())),
+          seccion('Música de la gente'),
+          item(Icons.library_music_outlined, Icons.library_music_rounded, kIsWeb ? 'Comunidad' : 'Música de la comunidad', false,
+              () => alAbrir(MenuComunidad.musica.crear(context))),
+          if (kIsWeb) ...[
+            entrada(MenuComunidad.subir, Icons.cloud_upload_outlined),
+            item(Icons.phonelink_lock_rounded, Icons.phonelink_lock_rounded, 'Suena bloqueado', false,
+                () => alAbrir(const MusicaLibrePagina())),
           ],
-          item(Icons.album_outlined, Icons.album_rounded, 'Mezclador', false,
-              () => alAbrir(MenuComunidad.pantalla(5, context))),
-          item(Icons.groups_2_outlined, Icons.groups_2_rounded, 'Escuchar juntos', false,
-              () => alAbrir(const JuntosPagina())),
+          entrada(MenuComunidad.mapa, Icons.travel_explore_outlined),
+          seccion('Juega y mezcla'),
+          entrada(MenuComunidad.jugar, Icons.sports_esports_outlined),
+          entrada(MenuComunidad.mezclador, Icons.album_outlined),
+          seccion('Para ti'),
           item(Icons.insights_rounded, Icons.insights_rounded, 'Tu resumen', false, () => ResumenPagina.abrir(context)),
           // «Tu año en Caudal»: siempre ahí; en diciembre (y la primera quincena de enero) con «nuevo»
           item(Icons.auto_awesome_outlined, Icons.auto_awesome_rounded,
               esTemporadaDelResumen(DateTime.now()) ? 'Tu año en Caudal · nuevo' : 'Tu año en Caudal', false,
               () => alAbrir(const ResumenAnualPagina())),
+          if (kIsWeb)
+            item(Icons.tune_rounded, Icons.tune_rounded, 'Modos de escucha', false,
+                () => alAbrir(const ModosEscuchaPagina())),
           item(Icons.self_improvement_outlined, Icons.self_improvement_rounded, 'Modo estudio', false,
               () => alAbrir(const EstudioPagina())),
           if (kIsWeb) ...[
+            seccion('Herramientas'),
+            item(Icons.mic_none_rounded, Icons.mic_rounded, '¿Qué suena?', false, () => alAbrir(const QueSuenaPagina())),
+            item(Icons.alarm_rounded, Icons.alarm_rounded, 'Despertador', false, () => alAbrir(const DespertadorPagina())),
             item(Icons.blur_on_rounded, Icons.blur_on_rounded, 'Visualizador', false, () => VisualizadorPagina.abrir(context)),
             item(Icons.desktop_windows_outlined, Icons.desktop_windows_rounded, 'Escena', false,
                 () => EscenaWebPagina.abrir(context)),
-            item(Icons.alarm_rounded, Icons.alarm_rounded, 'Despertador', false, () => alAbrir(const DespertadorPagina())),
-            item(Icons.mic_none_rounded, Icons.mic_rounded, '¿Qué suena?', false, () => alAbrir(const QueSuenaPagina())),
-            item(Icons.tune_rounded, Icons.tune_rounded, 'Modos de escucha', false,
-                () => alAbrir(const ModosEscuchaPagina())),
             if (s.gamer != null)
               item(Icons.sports_esports_outlined, Icons.sports_esports_rounded, 'Modo gamer', false,
                   () => alAbrir(ModoGamerPagina(control: s.gamer!))),
           ],
-          const Spacer(),
+          const SizedBox(height: 12),
+              ])),
+            ),
+          ))),
+          // Ajustes y tu cuenta, fijos al pie: siempre a la vista aunque el menú se desplace
           item(Icons.settings_outlined, Icons.settings_rounded, 'Ajustes', false, () => alAbrir(const AjustesPagina())),
           Padding(
             padding: const EdgeInsets.fromLTRB(22, 10, 16, 8),
@@ -662,9 +785,6 @@ class _BarraLateral extends StatelessWidget {
                   style: const TextStyle(fontWeight: FontWeight.w700))),
             ]),
           ),
-              ])),
-            ),
-          ))),
           const Padding(padding: EdgeInsets.only(left: 8, bottom: 6), child: FranjaVersion()),
         ]),
       ),
@@ -710,6 +830,7 @@ class _EquisMini extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
+        container: true,
         button: true,
         label: 'Quitar la canción y cerrar el reproductor',
         excludeSemantics: true,
@@ -736,12 +857,145 @@ class _EquisMini extends StatelessWidget {
       );
 }
 
+/// Qué hay en el pie, sobre la barra de pestañas.
+enum _Pie {
+  /// El mini reproductor entero (pantalla de inicio de una pestaña).
+  mini,
+
+  /// Achicado a una pastilla en la esquina.
+  pastilla,
+
+  /// Suena algo pero se está en una pantalla de dentro: no se ve (la pestaña lleva una onda).
+  escondido,
+
+  /// Nada: no suena nada, se quitó, se eligen canciones o el teclado está abierto.
+  nada,
+}
+
+/// Lleva la cuenta de las pantallas apiladas en el navegador de una pestaña. Solo cuentan
+/// las pantallas (no las hojas ni los diálogos: con ellos el mini no se mueve).
+class VigiaPantallas extends NavigatorObserver {
+  VigiaPantallas(this.alCambiar);
+  final VoidCallback alCambiar;
+
+  int pantallas = 0;
+
+  void _suma(Route<dynamic>? ruta, int n) {
+    if (ruta is! PageRoute) return;
+    pantallas = (pantallas + n).clamp(0, 1 << 20);
+    alCambiar();
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _suma(route, 1);
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _suma(route, -1);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _suma(route, -1);
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    _suma(oldRoute, -1);
+    _suma(newRoute, 1);
+  }
+}
+
+/// El icono de la pestaña con una onda pequeña: algo suena aunque el reproductor no se vea.
+class _IconoConOnda extends StatelessWidget {
+  const _IconoConOnda({required this.icono});
+  final IconData icono;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: 'Sigue sonando música. Toca la pestaña para ver el reproductor',
+        child: Badge(
+          key: const ValueKey('onda_pestana'),
+          backgroundColor: C.acento,
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          offset: const Offset(9, -5),
+          label: Icon(Icons.graphic_eq_rounded, size: 11, color: C.acentoTexto),
+          child: Icon(icono),
+        ),
+      );
+}
+
+/// El mini reproductor achicado: una pastilla en la esquina, en su propia fila (no tapa
+/// nada). Tocarla (o deslizarla hacia arriba) lo vuelve a abrir; su botón pausa o sigue.
+class PastillaReproductor extends StatelessWidget {
+  const PastillaReproductor({super.key, required this.alAbrir});
+  final VoidCallback alAbrir;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Caudal.of(context);
+    final r = s.reproductor;
+    final p = r.actual;
+    if (p == null) return const SizedBox.shrink();
+    final titulo = '${p['titulo'] ?? ''}';
+    return Material(
+      color: C.superficie3,
+      shape: StadiumBorder(side: BorderSide(color: C.borde)),
+      clipBehavior: Clip.antiAlias,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Semantics(
+          button: true,
+          label: 'Mostrar el reproductor: $titulo',
+          excludeSemantics: true,
+          child: InkWell(
+            onTap: alAbrir,
+            child: GestureDetector(
+              onVerticalDragEnd: (d) {
+                if ((d.primaryVelocity ?? 0) < -150) alAbrir();
+              },
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
+                child: SizedBox(
+                  height: 36,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.graphic_eq_rounded, size: 18, color: C.acento),
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.38),
+                      child: Text(titulo, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    ),
+                    const SizedBox(width: 2),
+                    const Icon(Icons.keyboard_arrow_up_rounded, size: 20, color: C.texto2),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 40,
+          height: 36,
+          child: IconButton(
+            padding: EdgeInsets.zero,
+            tooltip: r.estado == EstadoRepro.sonando ? 'Pausar' : 'Seguir',
+            icon: IconoPlayPausa(sonando: r.estado == EstadoRepro.sonando, tamano: 22),
+            onPressed: () {
+              Haptico.toque();
+              r.alternar();
+            },
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
 /// Lo que suena, siempre a mano encima de la barra.
 class MiniReproductor extends StatefulWidget {
-  const MiniReproductor({super.key, this.alQuitar});
+  const MiniReproductor({super.key, this.alQuitar, this.alAchicar});
 
-  /// Si se da, deslizar el mini hacia abajo lo quita (y la equis hace lo mismo).
+  /// Si se da, la equis del mini quita la canción y lo cierra.
   final VoidCallback? alQuitar;
+
+  /// Si se da, deslizar el mini hacia abajo lo achica a una pastilla (la música sigue).
+  final VoidCallback? alAchicar;
 
   @override
   State<MiniReproductor> createState() => _MiniReproductorState();
@@ -791,14 +1045,14 @@ class _MiniReproductorState extends State<MiniReproductor> {
           _claveVista = clave;
         }
         final gusta = s.coleccion.meGusta(clave);
-        return GestureDetector(
+        final mini = GestureDetector(
           onTapDown: (_) => _apretar(true),
           onTapUp: (_) => _apretar(false),
           onTapCancel: () => _apretar(false),
           onTap: () => s.abrirReproductor(context),
           onVerticalDragEnd: (d) {
             if ((d.primaryVelocity ?? 0) < -200) s.abrirReproductor(context);
-            if ((d.primaryVelocity ?? 0) > 300) widget.alQuitar?.call();
+            if ((d.primaryVelocity ?? 0) > 300) widget.alAchicar?.call();
           },
           onHorizontalDragEnd: (d) {
             // deslizar de lado salta de cancion, como en Spotify
@@ -873,8 +1127,19 @@ class _MiniReproductorState extends State<MiniReproductor> {
                           ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                // la equis, dentro del mini (antes asomaba por encima y pisaba la pantalla)
+                if (widget.alQuitar != null)
+                  Padding(padding: const EdgeInsets.only(right: 4), child: _EquisMini(alPulsar: widget.alQuitar!))
+                else
+                  const SizedBox(width: 10),
               ]),
+              // el asa: se puede deslizar hacia abajo para achicarlo
+              if (widget.alAchicar != null)
+                Positioned(
+                  top: 4, left: 0, right: 0,
+                  child: IgnorePointer(child: Center(child: Container(width: 28, height: 3,
+                      decoration: BoxDecoration(color: const Color(0x40FFFFFF), borderRadius: BorderRadius.circular(2))))),
+                ),
               Positioned(
                 left: 0, right: 0, bottom: 0,
                 // la barrita avanza varias veces por segundo: que repinte sola
@@ -897,6 +1162,14 @@ class _MiniReproductorState extends State<MiniReproductor> {
             ]),
           ),
           ),
+        );
+        if (widget.alAchicar == null) return mini;
+        // para el lector de pantalla: achicarlo sin tener que deslizar
+        return Semantics(
+          customSemanticsActions: {
+            const CustomSemanticsAction(label: 'Achicar el reproductor'): widget.alAchicar!,
+          },
+          child: mini,
         );
       },
     );

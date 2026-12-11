@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../nucleo/beneficios_donador.dart';
 import '../../nucleo/premium.dart';
 import '../../nucleo/social.dart' show Social;
-import '../paginas/perfil_comun.dart' show socialDe;
+import '../paginas/perfil_comun.dart' show GifSiempreAnimado, socialDe;
 import '../servicios.dart';
 import 'fondos_animados.dart';
 
@@ -119,7 +119,8 @@ class _FondoPerfilDonadorState extends State<FondoPerfilDonador> {
   Widget _dibujar(FondoPerfil? f) {
     if (f == null) return const SizedBox.shrink();
     return Stack(fit: StackFit.expand, children: [
-      FondoAnimado(clave: f.fondo, color: widget.color, url: f.urlCompleta),
+      // un GIF propio se mueve aunque la app esté con «quitar animaciones» (los fondos de la app, no)
+      GifSiempreAnimado(activo: f.propio, child: FondoAnimado(clave: f.fondo, color: widget.color, url: f.urlCompleta)),
       IgnorePointer(
         child: DecoratedBox(
           decoration: BoxDecoration(

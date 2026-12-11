@@ -241,27 +241,36 @@ class SeguidoresPagina extends StatelessWidget {
             ),
           ),
           body: TabBarView(children: [
-            _ListaSeguidores(usuario: usuario, nombre: nombre, propio: propio, seguidos: false, api: api),
-            _ListaSeguidores(usuario: usuario, nombre: nombre, propio: propio, seguidos: true, api: api),
+            ListaSeguidores(usuario: usuario, nombre: nombre, propio: propio, seguidos: false, api: api),
+            ListaSeguidores(usuario: usuario, nombre: nombre, propio: propio, seguidos: true, api: api),
           ]),
         ),
       );
 }
 
-class _ListaSeguidores extends StatefulWidget {
-  const _ListaSeguidores(
-      {required this.usuario, required this.nombre, required this.propio, required this.seguidos, this.api});
+/// Una de las dos listas (seguidores o seguidos) con su buscador y paginación. También la usa la
+/// pantalla de Amigos: allí el buscador es el de arriba de la pantalla ([busqueda]) y no se dibuja otro.
+class ListaSeguidores extends StatefulWidget {
+  const ListaSeguidores(
+      {super.key, required this.usuario, required this.nombre, required this.propio, required this.seguidos, this.api,
+      this.busqueda, this.alCambiarSeguimiento});
   final SeguidoresApi? api;
   final String usuario;
   final String nombre;
   final bool propio;
   final bool seguidos;
 
+  /// El texto de un buscador de fuera. Con él, la lista no lleva buscador propio.
+  final String? busqueda;
+
+  /// Tras seguir o dejar de seguir desde la lista (para refrescar contadores).
+  final VoidCallback? alCambiarSeguimiento;
+
   @override
-  State<_ListaSeguidores> createState() => _ListaSeguidoresState();
+  State<ListaSeguidores> createState() => _ListaSeguidoresState();
 }
 
-class _ListaSeguidoresState extends State<_ListaSeguidores> with AutomaticKeepAliveClientMixin {
+class _ListaSeguidoresState extends State<ListaSeguidores> with AutomaticKeepAliveClientMixin {
   final _campo = TextEditingController();
   final _scroll = ScrollController();
   final _ocupados = <String>{};
@@ -288,6 +297,15 @@ class _ListaSeguidoresState extends State<_ListaSeguidores> with AutomaticKeepAl
   }
 
   @override
+  void didUpdateWidget(ListaSeguidores old) {
+    super.didUpdateWidget(old);
+    if (widget.busqueda != old.busqueda) {
+      _espera?.cancel();
+      _espera = Timer(const Duration(milliseconds: 350), _cargar);
+    }
+  }
+
+  @override
   void dispose() {
     _espera?.cancel();
     _campo.dispose();
@@ -295,14 +313,17 @@ class _ListaSeguidoresState extends State<_ListaSeguidores> with AutomaticKeepAl
     super.dispose();
   }
 
+  String get _busqueda => widget.busqueda ?? _campo.text;
+
   Future<List<Seguidor>> _pedir(int desde) {
     final api = _api!;
     return widget.seguidos
-        ? api.seguidos(widget.usuario, busqueda: _campo.text, desde: desde)
-        : api.seguidores(widget.usuario, busqueda: _campo.text, desde: desde);
+        ? api.seguidos(widget.usuario, busqueda: _busqueda, desde: desde)
+        : api.seguidores(widget.usuario, busqueda: _busqueda, desde: desde);
   }
 
   Future<void> _cargar() async {
+    if (!mounted) return;
     if (_api == null) {
       setState(() {
         _cargando = false;
@@ -373,6 +394,7 @@ class _ListaSeguidoresState extends State<_ListaSeguidores> with AutomaticKeepAl
       final r = seguir ? await api.seguir(x.usuario) : await api.dejarDeSeguir(x.usuario);
       if (!mounted) return;
       poner(x.conLoSigo(r.sigue));
+      if (r.sigue == seguir) widget.alCambiarSeguimiento?.call();
       final aviso = seguir ? r.aviso : null;
       if (aviso != null) Caudal.leer(context).avisar(aviso);
     } catch (e) {
@@ -386,7 +408,7 @@ class _ListaSeguidoresState extends State<_ListaSeguidores> with AutomaticKeepAl
   }
 
   Widget _vacio() {
-    final busca = _campo.text.trim();
+    final busca = _busqueda.trim();
     if (busca.isNotEmpty) {
       return Vacio(
           icono: Icons.search_off_rounded,
@@ -407,7 +429,7 @@ class _ListaSeguidoresState extends State<_ListaSeguidores> with AutomaticKeepAl
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final buscador = Padding(
+    final Widget buscador = widget.busqueda != null ? const SizedBox.shrink() : Padding(
       padding: const EdgeInsets.fromLTRB(Esp.lado, Esp.m, Esp.lado, Esp.s),
       child: TextField(
         controller: _campo,

@@ -167,13 +167,15 @@ void main() {
       expect(t.takeException(), isNull);
     });
 
-    testWidgets('con el teclado abierto no rompe nada y queda sobre el', (t) async {
+    testWidgets('con el teclado abierto no rompe nada y el mini se aparta', (t) async {
       await _montar(t, const Size(360, 640));
       t.view.viewInsets = const FakeViewPadding(bottom: 500);
       addTearDown(t.view.resetViewInsets);
       await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      // la versión va con la barra de abajo (bajo el teclado, como la barra); el mini no tapa el campo
       expect(find.text(etiqueta), findsOneWidget);
-      expect(t.getRect(find.text(etiqueta)).bottom, lessThanOrEqualTo(640 - 500 / 2 + 0.5));
+      expect(find.byType(MiniReproductor), findsNothing);
       expect(t.takeException(), isNull);
     });
 
@@ -188,6 +190,7 @@ void main() {
       await _montar(t, const Size(360, 640));
       expect(find.text('Inicio 0'), findsOneWidget);
       await t.tap(find.text('Buscar'));
+      await t.pump();
       await t.pump(const Duration(milliseconds: 400));
       expect(find.text('Buscar 0'), findsOneWidget);
       expect(find.text(etiqueta), findsOneWidget);
@@ -206,14 +209,14 @@ void main() {
         expect(zona.width, 32);
         expect(zona.height, 32);
         expect(t.getSize(icono).width, 17);
-        // arriba a la derecha del mini
-        expect(zona.center.dy, closeTo(mini.top, 1));
+        // a la derecha, dentro del mini: ya no asoma por encima a pisar la pantalla
+        expect(zona.top, greaterThanOrEqualTo(mini.top));
+        expect(zona.bottom, lessThanOrEqualTo(mini.bottom));
         expect(mini.right - zona.right, inInclusiveRange(2, 24));
         // no se come el boton de play: su centro queda fuera de la zona
         final play = t.getRect(find.ancestor(of: find.byType(IconoPlayPausa), matching: find.byType(IconButton)));
         expect(zona.contains(play.center), isFalse);
-        final cruce = zona.intersect(play);
-        expect(cruce.height, lessThanOrEqualTo(12), reason: 'la equis pisa demasiado el play');
+        expect(zona.overlaps(play.deflate(4)), isFalse, reason: 'la equis pisa el play');
         // ni el corazon
         final corazon = t.getRect(find.byType(CorazonAnimado));
         expect(zona.overlaps(corazon.deflate(2)), isFalse);
@@ -225,6 +228,7 @@ void main() {
       final s = await _montar(t, const Size(360, 640));
       final r = s.reproductor as _ReproductorFalso;
       await t.tap(find.byIcon(Icons.close_rounded));
+      await t.pump();
       await t.pump(const Duration(milliseconds: 400));
       expect(r.detenciones, 1);
       expect(find.byType(MiniReproductor), findsNothing);
@@ -236,6 +240,7 @@ void main() {
       r.actual = {..._cancion, 'clave': 'yt:otra', 'titulo': 'Otra canción'};
       r.estado = EstadoRepro.cargando;
       r.notifyListeners();
+      await t.pump();
       await t.pump(const Duration(milliseconds: 400));
       expect(find.byType(MiniReproductor), findsOneWidget);
       expect(find.text('Otra canción'), findsOneWidget);
@@ -245,10 +250,12 @@ void main() {
       final s = await _montar(t, const Size(360, 640));
       final r = s.reproductor as _ReproductorFalso;
       await t.tap(find.byIcon(Icons.close_rounded));
+      await t.pump();
       await t.pump(const Duration(milliseconds: 400));
       expect(find.byType(MiniReproductor), findsNothing);
       r.estado = EstadoRepro.cargando; // la misma pista
       r.notifyListeners();
+      await t.pump();
       await t.pump(const Duration(milliseconds: 400));
       expect(find.byType(MiniReproductor), findsOneWidget);
     });
@@ -257,19 +264,23 @@ void main() {
       final s = await _montar(t, const Size(360, 640));
       final r = s.reproductor as _ReproductorFalso;
       await t.tap(find.byType(IconoPlayPausa));
+      await t.pump();
       await t.pump(const Duration(milliseconds: 400));
       expect(r.estado, EstadoRepro.pausa);
       expect(r.detenciones, 0);
       expect(find.byType(MiniReproductor), findsOneWidget);
     });
 
-    testWidgets('deslizar el mini hacia abajo lo quita', (t) async {
+    testWidgets('deslizar el mini hacia abajo lo achica a una pastilla (la música sigue)', (t) async {
       final s = await _montar(t, const Size(360, 640));
       final r = s.reproductor as _ReproductorFalso;
       await t.fling(find.byType(MiniReproductor), const Offset(0, 160), 1500);
+      await t.pump();
       await t.pump(const Duration(milliseconds: 500));
-      expect(r.detenciones, 1);
+      expect(r.detenciones, 0);
+      expect(r.estado, EstadoRepro.sonando);
       expect(find.byType(MiniReproductor), findsNothing);
+      expect(find.byType(PastillaReproductor), findsOneWidget);
     });
 
     testWidgets('sin musica no hay equis', (t) async {
@@ -298,6 +309,8 @@ void main() {
         // no pisa el nombre de la cuenta ni "Ajustes"
         expect(v.overlaps(t.getRect(find.text('Prueba'))), isFalse);
         expect(v.overlaps(t.getRect(find.text('Ajustes'))), isFalse);
+        // Ajustes queda fijo al pie, siempre a la vista (aunque el menú se desplace)
+        expect(t.getRect(find.text('Ajustes')).bottom, lessThan(v.top));
         // la letra de las pruebas (Ahem) es muy ancha: los textos del menu se salen de su fila
         // aunque con la letra real caben; solo se recoge, no se juzga
         t.takeException();

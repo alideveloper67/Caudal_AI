@@ -14,6 +14,7 @@ import '../nucleo/momento_caudal.dart';
 import '../nucleo/nube.dart';
 import '../nucleo/notificaciones.dart' show Novedades;
 import '../nucleo/social.dart' show CancionFav;
+import '../nucleo/vida_app.dart' show Sondeo;
 import 'comunes.dart';
 import 'paginas/perfil_comun.dart';
 import 'premium/elegir_cancion.dart';
@@ -53,7 +54,9 @@ class TarjetaMomentoInicio extends StatefulWidget {
 
 class _TarjetaMomentoInicioState extends State<TarjetaMomentoInicio> {
   EstadoMomento? _estado;
-  Timer? _sondeo;
+  // solo con Caudal a la vista e Inicio sin tapar (antes: cada 3 min toda la noche, 20 peticiones por hora
+  // con la pantalla apagada); al volver a verse pregunta en el acto
+  late final Sondeo _sondeo = Sondeo(widget.cadaCuanto, _cargar);
   Timer? _segundero;
   bool _cargando = false;
 
@@ -61,14 +64,20 @@ class _TarjetaMomentoInicioState extends State<TarjetaMomentoInicio> {
   void initState() {
     super.initState();
     Novedades.pulsoMomento.addListener(_cargar);
-    _sondeo = Timer.periodic(widget.cadaCuanto, (_) => _cargar());
+    _sondeo.iniciar();
     WidgetsBinding.instance.addPostFrameCallback((_) => _cargar());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sondeo.seguirPantalla(context);
   }
 
   @override
   void dispose() {
     Novedades.pulsoMomento.removeListener(_cargar);
-    _sondeo?.cancel();
+    _sondeo.detener();
     _segundero?.cancel();
     super.dispose();
   }

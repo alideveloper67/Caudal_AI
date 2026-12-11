@@ -12,6 +12,7 @@ import 'ajustes.dart';
 import 'gamer.dart';
 import 'gamer_xp.dart';
 import 'nube.dart';
+import 'vida_app.dart';
 
 /// Un uuid v4 (aleatorio) con el generador seguro de Dart.
 String generarUuidV4() {
@@ -48,7 +49,7 @@ class ModoGamerControl extends ChangeNotifier {
     // sin cuenta no hay nada que sincronizar: no se arma ningún reloj
     if (sesion != null) {
       _inicioSync = Timer(const Duration(seconds: 5), () => sincronizar());
-      _periodoSync = Timer.periodic(const Duration(minutes: 5), (_) => sincronizar());
+      _periodoSync = Timer.periodic(const Duration(minutes: 5), (_) => _sincronizarPeriodico());
     }
   }
 
@@ -399,17 +400,34 @@ class ModoGamerControl extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sincroniza con la cuenta: escribe la fila de este equipo y lee la de los demás.
+  /// Lo último que se subió de este equipo (para no repetirlo en segundo plano).
+  String? _aporteSubido;
+
+  /// El latido de cada 5 min. Con Caudal fuera de la vista (pantalla apagada, otra app) solo se sube lo de
+  /// este equipo si cambió, sin leer lo de los demás (nadie lo está viendo): antes eran dos peticiones cada
+  /// 5 min toda la noche, sonara o no la música.
+  void _sincronizarPeriodico() {
+    if (VidaApp.primerPlano.value) {
+      unawaited(sincronizar());
+    } else if (jsonEncode(_progreso.aporte()) != _aporteSubido) {
+      unawaited(sincronizar(leer: false));
+    }
+  }
+
+  /// Sincroniza con la cuenta: escribe la fila de este equipo y (con [leer]) lee la de los demás.
   /// Sin sesión no hace nada; cualquier error es silencioso (lo local sigue).
-  Future<void> sincronizar() async {
+  Future<void> sincronizar({bool leer = true}) async {
     final s = sesion;
     if (s == null || _cerrado || _sincronizando) return;
     _sincronizando = true;
     try {
       final yo = s.userId;
+      final aporte = _progreso.aporte();
       await s.pedir('POST', 'gamer_aportes?on_conflict=user_id,dispositivo',
-          cuerpo: {'user_id': yo, 'dispositivo': _dispositivo, ..._progreso.aporte()},
+          cuerpo: {'user_id': yo, 'dispositivo': _dispositivo, ...aporte},
           cabeceras: {'Prefer': 'resolution=merge-duplicates,return=minimal'});
+      _aporteSubido = jsonEncode(aporte);
+      if (!leer) return;
       final filas = await s.pedir('GET', 'gamer_aportes?select=dispositivo,xp,minutos,dias&user_id=eq.$yo');
       if (filas is! List || _cerrado) return;
       if (aplicarFilas(filas)) notifyListeners();

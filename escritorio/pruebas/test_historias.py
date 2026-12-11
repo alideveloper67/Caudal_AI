@@ -461,10 +461,11 @@ def test_creador(app):
     d.poner_inicio(9999)
     assert d.inicio == 165                                  # no se pasa del final
     d.poner_inicio(56)
-    d.texto.setText("Mi canción del día")
-    d.fichas["✨"].click()
+    # sin selector de emojis: si se quieren, se escriben con el teclado dentro del texto
+    assert not hasattr(d, "fichas")
+    d.texto.setText("Mi canción del día 🌙")
     d.muestras["sakura"].click()
-    assert d.vista.h["emoji"] == "✨" and d.vista.h["estilo"] == "sakura" and d.vista.h["texto"] == "Mi canción del día"
+    assert d.vista.h["emoji"] is None and d.vista.h["estilo"] == "sakura" and d.vista.h["texto"] == "Mi canción del día 🌙"
     d.show()
     d.vista.poner_ms(1200)
     app.processEvents()
@@ -472,7 +473,7 @@ def test_creador(app):
     d.publicar()
     esperar(app, lambda: d.historia is not None, "publica")
     p = ses.params("publicar_historia")[0]
-    assert p["p_inicio"] == 56 and p["p_texto"] == "Mi canción del día" and p["p_emoji"] == "✨"
+    assert p["p_inicio"] == 56 and p["p_texto"] == "Mi canción del día 🌙" and p["p_emoji"] is None
     assert p["p_estilo"] == "sakura"
     assert p["p_letra"] == [[0, "Antes del estribillo"], [5000, "El estribillo"], [10000, "Sigue"]]
     # sin letra con tiempos lo avisa claro
@@ -559,6 +560,25 @@ def test_disenos_nuevos_en_el_visor(app):
     assert H.estilo_valido("VINILO") == "vinilo" and H.estilo_valido("galaxia") == "portada"
     assert H.historia_limpia(_h(1, estilo="de-una-app-futura"))["estilo"] == "portada"
     for e in H.ESTILOS:
+        for w, alto in ((160, 284), (390, 760)):
+            lz = LienzoHistoria(H.historia_limpia(_h(1, estilo=e, texto="Hola", emoji="🎧")), con_paleta=False)
+            lz.resize(w, alto)
+            lz.poner_ms(6000)
+            assert not lz.grab().isNull(), e
+
+
+def test_disenos_exclusivos_en_el_visor(app):
+    """Los 12 exclusivos de donadores (disenos_donador.sql y disenos_donador_2.sql) tienen nombre, colores y
+    pariente sencillo, y se pintan sin errores (también las historias viejas con emoji)."""
+    from descargador.ui.paginas.historias_ui import LienzoHistoria
+    assert H.ESTILOS_EXCLUSIVOS == ["aurora_boreal", "cosmos", "fuego_liquido", "disco_oro", "lluvia_neon", "prisma",
+                                    "duotono", "papel", "marmol", "grano", "seda", "crepusculo"]
+    exc = set(H.ESTILOS_EXCLUSIVOS)
+    assert set(H.NOMBRES_EXCLUSIVOS) == exc and set(H.COLORES_EXCLUSIVOS) == exc and set(H.RESPALDO_EXCLUSIVO) == exc
+    assert all(r in H.ESTILOS for r in H.RESPALDO_EXCLUSIVO.values())
+    assert H.RESPALDO_EXCLUSIVO["papel"] == "minimal" and H.RESPALDO_EXCLUSIVO["crepusculo"] == "atardecer"
+    assert H.nombre_estilo("marmol") == "Mármol" and H.estilo_valido("GRANO") == "grano"
+    for e in H.ESTILOS_EXCLUSIVOS:
         for w, alto in ((160, 284), (390, 760)):
             lz = LienzoHistoria(H.historia_limpia(_h(1, estilo=e, texto="Hola", emoji="🎧")), con_paleta=False)
             lz.resize(w, alto)

@@ -323,7 +323,7 @@ def test_perfil_ajeno_muestra_todo_y_el_boton_cambia_con_la_relacion(app):
     assert n[0].startswith("FUNDADOR DE CAUDAL") and "REY DE LA MÚSICA" in n[1] and "Fundador n.º 17 ★" in n[2]
     botones = [b.text().strip() for b in pag.findChildren(QPushButton)]
     assert "Agregar" in botones and "Editar perfil" not in botones
-    assert "Escribir" not in botones
+    assert "Mensaje" not in botones
     # la portada se tiñe con el color del perfil
     assert pag.lienzo.color.name().upper() != QColor(S.COLORES_PERFIL[4]).name().upper()
     pag.grab()
@@ -333,14 +333,14 @@ def test_perfil_ajeno_muestra_todo_y_el_boton_cambia_con_la_relacion(app):
     assert ses.llamadas[[c[0] for c in ses.llamadas].index("enviar_solicitud")][1] == {"p_otro": "u2"}
 
 
-def test_perfil_de_amigo_tiene_escribir_y_el_privado_no_enseña_nada(app):
+def test_perfil_de_amigo_tiene_mensaje_y_el_privado_no_enseña_nada(app):
     amigo = dict(PERFIL, relacion="amigo")
     ctx = CtxFalso(SesionFalsa({"ver_perfil": lambda p: amigo}))
     from descargador.ui.paginas.perfil import PaginaPerfil
     pag = PaginaPerfil(ctx, "bea")
     esperar(app, lambda: pag.p is not None, "carga")
     botones = [b.text().strip() for b in pag.findChildren(QPushButton)]
-    assert "Escribir" in botones and "Agregar" not in botones
+    assert "Mensaje" in botones and "Agregar" not in botones
     pag._escribir()
     assert ctx.chat_pendiente["id"] == "u2" and ctx.navegaciones[-1] == {"pagina": "mensajes"}
 
@@ -914,7 +914,9 @@ def test_perfil_con_banner_y_editor_de_fondo(app, tmp_path):
     pag.fondo.quitar()
     g2 = pag.fondo.grab().toImage()
     assert g2.pixelColor(g2.width() // 2, 40).green() < 120
-    assert "me gusta" in textos(pag) and "canciones subidas" in textos(pag) and "insignias" in textos(pag)
+    # el perfil nuevo: «me gusta» va en las cifras de la cabecera (las subidas e insignias, en sus secciones)
+    caja, numero, rotulo = pag.cifras["likes"]
+    assert not caja.isHidden() and numero.text() == str(PERFIL["likes"]) and rotulo.text() == "me gusta"
     esperar(app, lambda: True, "entrada")
     pag.grab()
     # el editor elige y quita la imagen de fondo

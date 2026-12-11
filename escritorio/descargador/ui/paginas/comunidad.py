@@ -2,7 +2,10 @@
 """Comunidad: el catálogo de la música que sube la gente, con buscador. Se escucha,
 se reporta y (lo propio) se borra.
 
-    PaginaComunidad(ctx)
+    PaginaComunidad(ctx, destacar=None, de=None)
+
+Desde el aviso «Beto subió …» (notificaciones.py) llega con `destacar` (id de esa canción) o `de` (el
+@usuario: lo último que publicó): se enseña arriba, antes de toda la música. Nunca suena sola.
 """
 
 from PySide6.QtCore import Qt, QTimer
@@ -19,9 +22,12 @@ LOTE = 30
 
 
 class PaginaComunidad(QWidget):
-    def __init__(self, ctx, padre=None):
+    def __init__(self, ctx, padre=None, destacar=None, de=None):
         super().__init__(padre)
         self.ctx = ctx
+        self.destacar = str(destacar or "").strip() or None
+        self.de = str(de or "").strip().lstrip("@") or None
+        self.recomendadas = []
         self.titulo = "Comunidad"
         self.social = S.social_de(ctx)
         self.yo = (getattr(self.social, "yo", "") if self.social else "") or ""
@@ -75,6 +81,10 @@ class PaginaComunidad(QWidget):
         iv = QVBoxLayout(self.interior)
         iv.setContentsMargins(0, 4, 6, 24)
         iv.setSpacing(8)
+        # lo recomendado por el aviso (vacío si se llegó de otra forma)
+        self.caja_destacadas = QVBoxLayout()
+        self.caja_destacadas.setSpacing(8)
+        iv.addLayout(self.caja_destacadas)
         self.lista = QVBoxLayout()
         self.lista.setSpacing(8)
         iv.addLayout(self.lista)
@@ -93,12 +103,46 @@ class PaginaComunidad(QWidget):
                                              "Abre Caudal con internet e inicia sesión para escuchar a la comunidad."))
         else:
             self._cargar_mas()
+            if self.destacar or self.de:
+                en_segundo_plano(self.social.musica_nueva_ver, self.de or "", self.destacar,
+                                 ok=self._llegan_destacadas, error=lambda _e: None, dueno=self)
+
+    # ---- lo que abre el aviso de música nueva
+    def _llegan_destacadas(self, filas):
+        self.recomendadas = list(filas or [])
+        self._pintar_destacadas()
+
+    def _pintar_destacadas(self):
+        PC.limpiar(self.caja_destacadas)
+        if not self.recomendadas or self.busqueda:
+            return
+        if len(self.recomendadas) == 1 and self.destacar:
+            titulo = "Te la recomendamos"
+        else:
+            u = self.recomendadas[0].get("usuario") or ""
+            titulo = f"Lo nuevo de @{u}" if u else "Música nueva"
+        cab = QLabel(titulo)
+        cab.setObjectName("titulo_seccion")
+        self.caja_destacadas.addWidget(cab)
+        for s in self.recomendadas:
+            propia = bool(self.yo) and s["user_id"] == self.yo
+            t = PC.TarjetaSubida(s, propia=propia)
+            t.reproducir.connect(lambda s=s: PC.reproducir_subidas(
+                self.ctx, self.social, self.recomendadas, self.recomendadas.index(s), self))
+            t.reportar.connect(lambda s=s: PC.reportar_subida(self.ctx, self.social, s, self))
+            t.borrar.connect(lambda s=s: PC.borrar_subida(self.ctx, self.social, s, self, self.recargar))
+            t.abrir_perfil.connect(lambda u: self.ctx.navegar({"pagina": "perfil", "usuario": u}))
+            self.caja_destacadas.addWidget(t)
+        todo = QLabel("Toda la música")
+        todo.setObjectName("titulo_seccion")
+        self.caja_destacadas.addWidget(todo)
 
     def _nueva_busqueda(self):
         texto = self.campo.text().strip()
         if texto == self.busqueda and self.subidas:
             return
         self.busqueda = texto
+        self._pintar_destacadas()
         self.recargar()
 
     def recargar(self):
@@ -148,7 +192,7 @@ class PaginaComunidad(QWidget):
         elif not self.fin:
             self.pie.addWidget(PC.boton("Mostrar más canciones", "contorno", al_pulsar=self._cargar_mas), 0,
                                Qt.AlignCenter)
-        QTimer.singleShot(0, self._al_desplazar)
+        QTimer.singleShot(0, self, self._al_desplazar)  # con la página: si se cierra, no salta
 
     def _fallo(self, gen, e):
         if gen != self._generacion:

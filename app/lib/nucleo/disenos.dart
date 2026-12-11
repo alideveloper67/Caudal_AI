@@ -45,7 +45,8 @@ class DisenosHistoria {
 
   static final List<String> claves = List.unmodifiable([for (final d in todos) d.clave]);
 
-  /// Los exclusivos de donadores, animados (en el orden del servidor: historia_estilos_donador).
+  /// Los exclusivos de donadores (en el orden del servidor: historia_estilos_donador). Los seis primeros
+  /// son de supabase/disenos_donador.sql; los seis últimos, más sobrios, de disenos_donador_2.sql.
   static const exclusivos = [
     DisenoDef('aurora_boreal', 'Aurora boreal', true),
     DisenoDef('cosmos', 'Galaxia', true),
@@ -53,6 +54,12 @@ class DisenosHistoria {
     DisenoDef('disco_oro', 'Disco de oro', true),
     DisenoDef('lluvia_neon', 'Lluvia de neón', true),
     DisenoDef('prisma', 'Cristal prisma', true),
+    DisenoDef('duotono', 'Duotono', true),
+    DisenoDef('papel', 'Papel', true),
+    DisenoDef('marmol', 'Mármol', true),
+    DisenoDef('grano', 'Grano de película', true),
+    DisenoDef('seda', 'Seda', true),
+    DisenoDef('crepusculo', 'Crepúsculo', true),
   ];
 
   static final List<String> clavesExclusivas = List.unmodifiable([for (final d in exclusivos) d.clave]);
@@ -67,6 +74,12 @@ class DisenosHistoria {
         'disco_oro' => 'vinilo',
         'lluvia_neon' => 'neon',
         'prisma' => 'holograma',
+        'duotono' => 'portada',
+        'papel' => 'minimal',
+        'marmol' => 'medianoche',
+        'grano' => 'vinilo',
+        'seda' => 'sakura',
+        'crepusculo' => 'atardecer',
         _ => valido(clave),
       };
 
@@ -110,23 +123,32 @@ class DisenosNota {
 
   static final List<String> claves = List.unmodifiable([for (final d in todos) d.clave]);
 
-  /// Los exclusivos de donadores, animados (en el orden del servidor: nota_estilos_donador).
+  /// Los exclusivos de donadores (en el orden del servidor: nota_estilos_donador): cuatro animados y
+  /// seis sobrios de color entero (supabase/disenos_donador_notas.sql).
   static const exclusivos = [
     DisenoDef('aurora_boreal', 'Aurora boreal', true),
     DisenoDef('cosmos', 'Galaxia', true),
     DisenoDef('oro', 'Oro', true),
     DisenoDef('prisma', 'Prisma', true),
+    DisenoDef('duotono', 'Duotono', true),
+    DisenoDef('papel', 'Papel', true),
+    DisenoDef('atardecer', 'Atardecer', true),
+    DisenoDef('marmol', 'Mármol', true),
+    DisenoDef('seda', 'Seda', true),
+    DisenoDef('tinta', 'Tinta', true),
   ];
 
   static final List<String> clavesExclusivas = List.unmodifiable([for (final d in exclusivos) d.clave]);
 
   static bool esExclusivo(String clave) => clavesExclusivas.contains(clave);
 
-  /// El diseño de siempre más parecido (lo que publica el servidor si no hay beneficios).
+  /// El diseño de siempre más parecido (lo que publica el servidor si no hay beneficios: nota_diseno_respaldo).
   static String respaldo(String clave) => switch (clave) {
-        'aurora_boreal' || 'cosmos' => 'noche',
-        'oro' => 'vinilo',
+        'aurora_boreal' || 'cosmos' || 'tinta' => 'noche',
+        'oro' || 'seda' => 'vinilo',
         'prisma' => 'holograma',
+        'duotono' || 'atardecer' => 'degradado',
+        'papel' || 'marmol' => 'minimal',
         _ => valido(clave),
       };
 

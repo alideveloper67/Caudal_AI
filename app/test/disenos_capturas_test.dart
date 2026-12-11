@@ -139,7 +139,7 @@ void main() {
     final llave = GlobalKey();
 
     // las historias, una por diseño, a media canción
-    for (final e in DisenosHistoria.ordenSelector) {
+    for (final e in [...DisenosHistoria.ordenSelector, ...DisenosHistoria.clavesExclusivas]) {
       final h = Historia.desde(_historia(e))!;
       await t.pumpWidget(app(llave, Scaffold(backgroundColor: Colors.black, body: LienzoHistoria(historia: h, ms: 5600, paleta: _paleta))));
       await foto(t, llave, 'historia_$e');
@@ -216,6 +216,8 @@ void main() {
           animar: false,
         )));
     await t.pumpAndSettle();
+    // arriba: la vista previa y, fija abajo, la tira del fragmento (como en Instagram)
+    await foto(t, llave, 'historia_creador_tira');
     final selector = find.byKey(const ValueKey('selector_disenos_historia'));
     await t.scrollUntilVisible(selector, 200, scrollable: find.byType(Scrollable).first);
     Scrollable.ensureVisible(t.element(selector), alignment: 0.5);

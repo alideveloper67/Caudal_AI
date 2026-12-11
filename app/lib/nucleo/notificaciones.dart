@@ -47,7 +47,8 @@ class AjustesNotificaciones {
     TipoAviso('resumen', 'Resumen semanal', 'Los domingos: quién vio y escuchó tu perfil'),
     TipoAviso('momento', 'Momento Caudal', 'Una vez al día, a una hora sorpresa: comparte lo que suena'),
     TipoAviso('juegos', 'Juegos', 'Retos de Adivina la canción, partidas de tus grupos, duelos por votar e insignias'),
-    TipoAviso('en_vivo', 'En vivo', 'Cuando alguien que sigues empieza una emisora en vivo'),
+    TipoAviso('musica', 'Música nueva',
+        'Cuando alguien que sigues o un amigo sube música a la comunidad, y un resumen al día'),
   ];
 
   /// «Avisos al instante» (apagado hasta que la persona lo enciende).
@@ -315,7 +316,7 @@ class Novedades {
 /// A dónde lleva tocar un aviso: caudal://aviso?ir=chat&chat=...&usuario=...
 class DestinoAviso {
   const DestinoAviso(this.ir, [this.datos = const {}]);
-  final String ir; // chat, solicitudes, perfil, mural, grupo, etiqueta, seguidor, seguidores, jugar, momento, emisora, ajustes
+  final String ir; // chat, solicitudes, perfil, mural, grupo, etiqueta, seguidor, seguidores, jugar, momento, emisora, musica, ajustes
   final Map<String, String> datos;
 
   static DestinoAviso? leer(String enlace) {

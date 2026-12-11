@@ -10,7 +10,8 @@ import 'nube.dart';
 
 /// Los juegos de la sección «Jugar» (supabase/juegos_musicales.sql):
 ///
-///   · «Adivina la canción»: 10 fragmentos de 5 s, 4 opciones, puntos por acierto, rapidez y racha.
+///   · «Adivina la canción»: 10 fragmentos (12, 8 o 5 s según la dificultad), 4 opciones, puntos por
+///     acierto, rapidez y racha (×0,75 en Fácil, ×1,5 en Difícil).
 ///     Solo, duelo con un amigo (las mismas 10 preguntas para los dos) o partida de un grupo.
 ///   · «Duelos de canciones»: torneo semanal de 8 canciones; un voto por duelo; porcentajes al votar.
 ///   · «Retos de escucha»: 4 retos por semana con barra de progreso.
@@ -29,24 +30,59 @@ Json _m(Object? v) => v is Map ? Map<String, dynamic>.from(v) : <String, dynamic
 class ReglasAdivina {
   ReglasAdivina._();
 
-  /// Segundos que suena cada fragmento.
+  /// Segundos que sonaba cada fragmento antes de las dificultades (lo que se usa si la base no dice nada).
   static const fragmento = Duration(seconds: 5);
 
   /// Tiempo para responder desde que salen las opciones.
   static const limite = Duration(seconds: 15);
   static const preguntas = 10;
 
-  /// Puntos de un acierto: 100 por acertar + hasta 100 por rapidez + 10 por cada acierto seguido (máx. 50).
-  /// Igual que adivina_puntos() de la base (que es la que cuenta de verdad).
-  static int puntos(int ms, int racha) {
+  /// Puntos de un acierto: 100 por acertar + hasta 100 por rapidez + 10 por cada acierto seguido (máx. 50),
+  /// multiplicado según la dificultad (fácil ×0,75, difícil ×1,5). Igual que adivina_puntos() por
+  /// adivina_factor() de la base (que es la que cuenta de verdad).
+  static int puntos(int ms, int racha, {DificultadAdivina dificultad = DificultadAdivina.normal}) {
     final t = ms.clamp(0, limite.inMilliseconds);
     final rapidez = (100 * (limite.inMilliseconds - t) / limite.inMilliseconds).round();
     final bonus = (10 * (racha - 1)).clamp(0, 50);
-    return 100 + rapidez + bonus;
+    return ((100 + rapidez + bonus) * dificultad.factor).round();
   }
 
-  /// Lo máximo que da una pregunta (acierto instantáneo con la racha llena).
+  /// Lo máximo que da una pregunta en Normal (acierto instantáneo con la racha llena).
   static const maximo = 250;
+}
+
+/// Las tres dificultades (adivina_dificultad.sql). En duelo y grupo todos juegan la misma.
+enum DificultadAdivina {
+  facil('Fácil', 12, 0.75, 'Suenan 12 s desde que empieza la letra. Opciones de artistas distintos.'),
+  normal('Normal', 8, 1, 'Suenan 8 s de la mitad de la canción. Opciones que se parecen.'),
+  dificil('Difícil', 5, 1.5, 'Solo 5 s del coro, y las opciones son del mismo artista o muy parecidas.');
+
+  const DificultadAdivina(this.texto, this.segundos, this.factor, this.detalle);
+
+  /// «Fácil», «Normal», «Difícil».
+  final String texto;
+
+  /// Segundos que suena el fragmento.
+  final int segundos;
+
+  /// Cuánto valen los puntos (×0,75, ×1, ×1,5).
+  final double factor;
+
+  /// Una línea para elegirla.
+  final String detalle;
+
+  /// «×1,5 puntos» (sin nada en Normal).
+  String get puntosTexto => switch (this) {
+        DificultadAdivina.facil => '×0,75 puntos',
+        DificultadAdivina.normal => '',
+        DificultadAdivina.dificil => '×1,5 puntos',
+      };
+
+  /// Cuántas rayitas llenas (1, 2 o 3) para dibujarla.
+  int get nivel => index + 1;
+
+  static DificultadAdivina desde(Object? v) =>
+      DificultadAdivina.values.firstWhere((d) => d.name == '$v', orElse: () => DificultadAdivina.normal);
 }
 
 /// Los géneros que se pueden elegir (las claves de generos.dart, con su nombre en pantalla).
@@ -181,7 +217,8 @@ class PartidaAdivina {
       this.genero, this.generoNombre = '', this.total = 10, this.creada, this.vence, this.abierta = true,
       this.creador = const PersonaJuego(), this.rival, this.grupoId, this.grupoNombre = '', this.misPuntos = 0,
       this.misAciertos = 0, this.misRespondidas = 0, this.empece = false, this.termine = false, this.rechace = false,
-      this.respuestas = const [], this.jugadores = const [], this.resuelto = false, this.resultado});
+      this.respuestas = const [], this.jugadores = const [], this.resuelto = false, this.resultado,
+      this.dificultad = DificultadAdivina.normal});
   final int id;
   final ModoAdivina modo;
   final FuenteAdivina fuente;
@@ -202,6 +239,9 @@ class PartidaAdivina {
 
   /// Solo en duelos resueltos: 'ganaste', 'perdiste' o 'empate'.
   final String? resultado;
+
+  /// La misma para todos los que la juegan (las partidas de antes son Normal).
+  final DificultadAdivina dificultad;
 
   /// ¿Puede jugar todavía? (abierta y sin terminar ni rechazar)
   bool get porJugar => abierta && !termine && !rechace;
@@ -244,6 +284,7 @@ class PartidaAdivina {
       jugadores: [for (final j in _l(d['jugadores'])) JugadorAdivina.desde(j)],
       resuelto: d['resuelto'] == true,
       resultado: d['resultado'] == null ? null : _t(d['resultado']),
+      dificultad: DificultadAdivina.desde(d['dificultad']),
     );
   }
 }
@@ -251,11 +292,31 @@ class PartidaAdivina {
 /// Una pregunta: la canción (para sonarla; la pantalla NO la enseña) y desde qué segundo.
 class PreguntaAdivina {
   const PreguntaAdivina({required this.n, required this.total, required this.pista, this.inicio = 0,
-      this.fragmento = ReglasAdivina.fragmento});
+      this.fragmento = ReglasAdivina.fragmento, this.momento = 'medio', this.puedeCambiar = false, this.cambiada = false});
   final int n, total;
   final CancionJuego pista;
   final int inicio;
   final Duration fragmento;
+
+  /// De qué parte de la canción es: 'estrofa', 'medio', 'estribillo' o 'comienzo'.
+  final String momento;
+
+  /// ¿Se puede cambiar por otra si no suena? (la base lo permite antes de ver las opciones, 3 por partida)
+  final bool puedeCambiar;
+
+  /// ¿Es una que ya se cambió?
+  final bool cambiada;
+
+  /// «8 s de la mitad de la canción».
+  String get queSuena {
+    final s = '${fragmento.inSeconds} s';
+    return switch (momento) {
+      'estrofa' => '$s del comienzo de la letra',
+      'estribillo' => '$s del coro',
+      'comienzo' => '$s del comienzo',
+      _ => '$s de la mitad de la canción',
+    };
+  }
 }
 
 /// Lo que devuelve pedir la siguiente pregunta: una pregunta o el final de la partida.
@@ -272,7 +333,9 @@ class TurnoAdivina {
     final c = CancionJuego.desde(d['pista']);
     if (c == null) return null;
     return TurnoAdivina.pregunta(PreguntaAdivina(n: _n(d['n']), total: _n(d['total']), pista: c, inicio: _n(d['inicio']),
-        fragmento: Duration(seconds: d['fragmento_s'] == null ? 5 : _n(d['fragmento_s']))));
+        fragmento: Duration(seconds: d['fragmento_s'] == null ? 5 : _n(d['fragmento_s'])),
+        momento: d['momento'] == null ? 'medio' : _t(d['momento']),
+        puedeCambiar: d['puede_cambiar'] == true, cambiada: d['cambiada'] == true));
   }
 }
 
@@ -645,15 +708,31 @@ class JuegosApi {
   final LlamadaJuego _llamar;
 
   // ---------------------------------------------------------------- Adivina
+  /// En Normal no se manda la dificultad: así también funciona con una base que aún no la conoce.
   Future<PartidaAdivina?> crearPartida(ModoAdivina modo,
-          {FuenteAdivina fuente = FuenteAdivina.popular, String? genero, String? rival, String? grupo}) async =>
-      PartidaAdivina.desde(await _llamar('adivina_crear', {
+      {FuenteAdivina fuente = FuenteAdivina.popular, String? genero, String? rival, String? grupo,
+      DificultadAdivina dificultad = DificultadAdivina.normal}) async {
+    try {
+      return PartidaAdivina.desde(await _llamar('adivina_crear', {
         'p_modo': modo.name,
         'p_fuente': fuente.name,
         'p_genero': fuente == FuenteAdivina.genero ? genero : null,
         'p_rival': modo == ModoAdivina.duelo ? rival : null,
         'p_grupo': modo == ModoAdivina.grupo ? grupo : null,
+        if (dificultad != DificultadAdivina.normal) 'p_dificultad': dificultad.name,
       }));
+    } on ErrorJuego catch (e) {
+      if (dificultad != DificultadAdivina.normal && e.mensaje == mensajeErrorJuegoHttp(404, '{"code":"PGRST202"}')) {
+        throw const ErrorJuego('Las dificultades todavía no están activas en Caudal. Mientras tanto, juega en Normal.');
+      }
+      rethrow;
+    }
+  }
+
+  /// La canción de la pregunta [n] no suena en este teléfono: la base la cambia por otra (solo para mí,
+  /// antes de ver las opciones; no cuenta como fallo).
+  Future<TurnoAdivina?> cambiarPregunta(int id, int n) async =>
+      TurnoAdivina.desde(await _llamar('adivina_cambiar', {'p_partida': id, 'p_n': n}));
 
   Future<PartidaAdivina?> partida(int id) async => PartidaAdivina.desde(await _llamar('adivina_partida', {'p_partida': id}));
   Future<TurnoAdivina?> pregunta(int id) async => TurnoAdivina.desde(await _llamar('adivina_pregunta', {'p_partida': id}));

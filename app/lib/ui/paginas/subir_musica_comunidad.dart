@@ -12,8 +12,17 @@ import 'subir_musica_pagina.dart';
 
 /// «Comunidad»: el catálogo de música subida por la gente, con buscador.
 /// Se puede escuchar, reportar y (lo propio) borrar.
+///
+/// Desde el aviso «Beto subió …» (avisos_enlace.dart) llega con [destacar] (esa canción) o con [de] (lo
+/// último de esa persona): se enseña arriba, antes de toda la música. Nunca empieza a sonar sola.
 class ComunidadPagina extends StatefulWidget {
-  const ComunidadPagina({super.key});
+  const ComunidadPagina({super.key, this.destacar, this.de});
+
+  /// id de la canción recomendada.
+  final String? destacar;
+
+  /// @usuario de quien subió música nueva.
+  final String? de;
 
   @override
   State<ComunidadPagina> createState() => _ComunidadPaginaState();
@@ -26,6 +35,7 @@ class _ComunidadPaginaState extends State<ComunidadPagina> {
   Timer? _espera;
   Social? _social;
   List<Subida> _lista = [];
+  List<Subida> _destacadas = [];
   bool _cargando = true;
   bool _masCargando = false;
   bool _fin = false;
@@ -42,7 +52,25 @@ class _ComunidadPaginaState extends State<ComunidadPagina> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _social = socialDe(context);
       _cargar();
+      _cargarDestacadas();
     });
+  }
+
+  /// Lo recomendado por el aviso. Si falla o ya no se puede ver, simplemente no sale.
+  Future<void> _cargarDestacadas() async {
+    final social = _social;
+    final id = widget.destacar, de = widget.de;
+    if (social == null || ((id == null || id.isEmpty) && (de == null || de.isEmpty))) return;
+    try {
+      final l = await social.musicaNuevaVer(id: id, usuario: de);
+      if (mounted) setState(() => _destacadas = l);
+    } catch (_) {}
+  }
+
+  String get _tituloDestacadas {
+    if (_destacadas.length == 1 && (widget.destacar ?? '').isNotEmpty) return 'Te la recomendamos';
+    final u = _destacadas.first.usuario;
+    return u.isEmpty ? 'Música nueva' : 'Lo nuevo de @$u';
   }
 
   @override
@@ -104,6 +132,9 @@ class _ComunidadPaginaState extends State<ComunidadPagina> {
     }
   }
 
+  /// Filas de lo recomendado (título + canciones + «Toda la música»), 0 si no hay o se está buscando.
+  int get _cabecera => _destacadas.isEmpty || _busqueda.isNotEmpty ? 0 : _destacadas.length + 2;
+
   void _alEscribir(String t) {
     _espera?.cancel();
     _espera = Timer(const Duration(milliseconds: 450), () {
@@ -162,9 +193,9 @@ class _ComunidadPaginaState extends State<ComunidadPagina> {
         Expanded(
           child: _cargando
               ? const Center(child: CircularProgressIndicator())
-              : _error != null && _lista.isEmpty
+              : _error != null && _lista.isEmpty && _destacadas.isEmpty
                   ? errorAmable(_error!, _cargar)
-                  : _lista.isEmpty
+                  : _lista.isEmpty && (_destacadas.isEmpty || _busqueda.isNotEmpty)
                       ? Vacio(
                           icono: Icons.library_music_outlined,
                           titulo: _busqueda.isEmpty ? 'Aún no hay música en la comunidad' : 'No encontramos esa canción',
@@ -178,8 +209,31 @@ class _ComunidadPaginaState extends State<ComunidadPagina> {
                             controller: _scroll,
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.only(bottom: 140),
-                            itemCount: _lista.length + 1,
-                            itemBuilder: (_, i) {
+                            itemCount: _lista.length + 1 + _cabecera,
+                            itemBuilder: (_, j) {
+                              // arriba, lo recomendado por el aviso (solo sin búsqueda)
+                              if (j < _cabecera) {
+                                if (j == 0) return TituloSeccion(_tituloDestacadas);
+                                if (j == _cabecera - 1) {
+                                  return const Padding(
+                                      padding: EdgeInsets.only(top: Esp.m), child: TituloSeccion('Toda la música'));
+                                }
+                                final k = j - 1;
+                                final x = _destacadas[k];
+                                return ListenableBuilder(
+                                  listenable: s.reproductor,
+                                  builder: (context, _) => FilaSubida(
+                                    subida: x,
+                                    sonando: suenaSubida(s, x),
+                                    alReproducir: () => reproducirSubida(context, _social, _destacadas, k),
+                                    alAbrirPerfil: x.usuario.isEmpty ? null : () => abrirPerfil(context, x.usuario),
+                                    alReportar: x.userId == s.cuenta.id
+                                        ? null
+                                        : () => reportarSubidaDialogo(context, _social, x),
+                                  ),
+                                );
+                              }
+                              final i = j - _cabecera;
                               if (i == _lista.length) {
                                 return Padding(
                                   padding: const EdgeInsets.symmetric(vertical: 24),

@@ -20,6 +20,7 @@ import 'paginas/mensajes_pagina.dart';
 import 'paginas/notificaciones_pagina.dart';
 import 'paginas/perfil_pagina.dart';
 import 'paginas/seguidores_ui.dart';
+import 'paginas/subir_musica_comunidad.dart';
 import 'servicios.dart';
 
 /// La página a la que lleva un aviso. Con red: el chat o el grupo exacto; si no se encuentra, la lista.
@@ -37,7 +38,7 @@ Future<Widget?> paginaDeAviso(Servicios s, DestinoAviso d) async {
       }
       return const MensajesPagina();
     case 'solicitudes':
-      return const AmigosPagina(pestana: 0);
+      return const AmigosPagina(seccion: SeccionAmigos.solicitudes);
     case 'perfil':
     case 'mural':
       return const PerfilPagina();
@@ -78,6 +79,13 @@ Future<Widget?> paginaDeAviso(Servicios s, DestinoAviso d) async {
       if (id != null && id.isNotEmpty) return EmisoraPagina(id: id);
       final u = d.datos['usuario'];
       return u == null || u.isEmpty ? null : PerfilPagina(usuario: u);
+    case 'musica':
+      // «Beto subió “Luna”» (id + usuario), «Beto subió 3 canciones» (usuario) o el resumen del día (nada):
+      // la música de la comunidad, con lo recomendado arriba
+      final id = d.datos['id'];
+      final u = d.datos['usuario'];
+      return ComunidadPagina(
+          destacar: id == null || id.isEmpty ? null : id, de: u == null || u.isEmpty ? null : u);
     case 'ajustes':
       return const NotificacionesPagina();
   }

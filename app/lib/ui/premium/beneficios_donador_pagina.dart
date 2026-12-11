@@ -304,7 +304,7 @@ class _BeneficiosDonadorPaginaState extends State<BeneficiosDonadorPagina> {
         final activo = Premium.i.activo;
         return Scaffold(
           appBar: AppBar(
-            backgroundColor: C.fondoVivo,
+            backgroundColor: C.barraVivo,
             surfaceTintColor: Colors.transparent,
             title: const Text('Beneficios de donador', style: estiloTituloBarra),
           ),

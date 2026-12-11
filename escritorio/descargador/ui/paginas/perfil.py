@@ -88,18 +88,30 @@ class PaginaPerfil(Pagina):
                 return None
             from ... import temporadas as T
             return T.de(api.sesion, usuario)
-        with ThreadPoolExecutor(max_workers=2) as hilo:
+
+        def redes():
+            # sus redes (supabase/redes_perfil.sql): el servidor decide quién las ve
+            if api is None:
+                return []
+            try:
+                return api.redes(usuario)
+            except Exception:  # noqa: BLE001
+                return []
+        with ThreadPoolExecutor(max_workers=3) as hilo:
             futuro = hilo.submit(social)
             futuro_t = hilo.submit(temporada)
+            futuro_r = hilo.submit(redes)
             p = self.social.ver_perfil(usuario)
             ps, act = futuro.result()
             temp = futuro_t.result()
-        return p, ps, act, temp
+            rs = futuro_r.result()
+        return p, ps, act, temp, rs
 
     def _llego(self, r):
         p, ps, act, *resto = r
         self.ps, self.actividad = ps, act
         self.temporada_de = resto[0] if resto else None
+        self.redes = resto[1] if len(resto) > 1 else []
         self._pintar(p)
         if p is not None and not p["es_mio"] and not self._visita_hecha and self.api is not None:
             self._visita_hecha = True
@@ -143,7 +155,15 @@ class PaginaPerfil(Pagina):
             col.addWidget(self._aviso_privado(p))
             self.cuerpo.addStretch(1)
             return
-        # las historias destacadas (donadores): círculos bajo el encabezado; solas si hay alguna que ver
+        # el orden del perfil (igual que en la app): cabecera, cifras y botones → escuchando ahora → historias
+        # destacadas → presentación → su música esta semana → lo demás
+        amigo = not p["es_mio"] and p.get("id") and p.get("relacion") == "amigo"
+        if amigo:
+            # qué suena ahora (solo entre amigos y si lo muestra: lo filtra la nube); sola si suena algo
+            from ..compatibilidad_ui import EscuchandoEnPerfil
+            col.addWidget(EscuchandoEnPerfil(self.ctx, p["id"], S.nombre_visible(p), color))
+        # las historias destacadas: en el mío y en el de cualquiera que pueda ver (la nube decide: donadores,
+        # sin bloqueos); solas si hay alguna que ver
         from .historias_ui import FilaDestacadas
         col.addWidget(FilaDestacadas(self.ctx, p["usuario"], color))
         tarjetas = []
@@ -153,13 +173,12 @@ class PaginaPerfil(Pagina):
             tarjetas.append(w)
         if ps is not None:
             self._social_arriba(p, ps, color, poner, sonador)
-        est = self._estadisticas(p, color)
-        poner(est)
-        if not p["es_mio"] and p.get("id") and p.get("relacion") == "amigo":
-            # entre amigos: qué suena ahora (con «Escuchar juntos») y la compatibilidad con su porqué;
-            # con una base vieja, la afinidad de siempre
-            from ..compatibilidad_ui import EscuchandoEnPerfil, TarjetaCompatibilidad
-            col.addWidget(EscuchandoEnPerfil(self.ctx, p["id"], S.nombre_visible(p), color))   # sola si suena algo
+        # «Su música esta semana» (estadisticas_perfil.sql): sola si se puede ver y hay algo que contar
+        from .estadisticas_perfil_ui import SeccionEstadisticas
+        col.addWidget(SeccionEstadisticas(self.ctx, p["usuario"], p["es_mio"], color, social=self.social))
+        if amigo:
+            # entre amigos, la compatibilidad con su porqué; con una base vieja, la afinidad de siempre
+            from ..compatibilidad_ui import TarjetaCompatibilidad
             col.addWidget(TarjetaCompatibilidad(
                 self.ctx, p["id"], S.nombre_visible(p), color,
                 respaldo=self._afinidad(p, color) if p["afinidad"] is not None else None))
@@ -168,10 +187,7 @@ class PaginaPerfil(Pagina):
         if not p["es_mio"] and p.get("id"):
             from .chat_musical import LoQueLosDosAman
             col.addWidget(LoQueLosDosAman(self.ctx, p["id"], S.nombre_visible(p)))   # se muestra sola si hay algo
-        # «Su música esta semana» (estadisticas_perfil.sql): sola si se puede ver y hay algo que contar
-        from .estadisticas_perfil_ui import SeccionEstadisticas
-        col.addWidget(SeccionEstadisticas(self.ctx, p["usuario"], p["es_mio"], color, social=self.social))
-        if p["bio"] or p["artista_fav"] or p["generos"]:
+        if p["bio"] or p["artista_fav"] or p["generos"] or getattr(self, "redes", None):
             poner(self._sobre(p, color))
         elif p["es_mio"]:
             poner(self._invitar_a_completar())
@@ -244,11 +260,15 @@ class PaginaPerfil(Pagina):
             self._chips_sociales(p, ps, cv)
         fl.addWidget(cristal)
         v.addWidget(self.fondo)
-        fila_acc = QHBoxLayout()
-        fila_acc.setContentsMargins(186, 12, 0, 12)
-        fila_acc.addLayout(self._acciones(p))
-        v.addLayout(fila_acc)
+        # bajo la portada, junto a la foto: las cifras (seguidores · siguiendo · amigos · me gusta) y los botones
+        bloque = QVBoxLayout()
+        bloque.setContentsMargins(186, 12, 0, 12)
+        bloque.setSpacing(12)
+        bloque.addLayout(self._cifras(p, ps))
+        bloque.addLayout(self._acciones(p))
+        v.addLayout(bloque)
         v.addStretch(1)
+        cont.setMinimumHeight(alto_fondo + 150)
         animar = not PSU.quieto(self.ctx)
         if ps is not None and ps["cumple_hoy"]:
             self.fiesta = PSU.FiestaCumple(animar, padre=self.fondo)
@@ -331,8 +351,10 @@ class PaginaPerfil(Pagina):
             self.franja_cancion = FranjaCancionPerfil(self.ctx, self.api, p["usuario"], color)
             poner(self.franja_cancion)
         if ps["presentacion"] is not None or mio:
-            suena = not self._presentacion_sonada
-            self._presentacion_sonada = True       # una vez por cada vez que se abre el perfil
+            # solo suena sola en perfiles de donadores (lo dice la nube: perfil_v2.sql); en los demás queda el
+            # botón para escucharla. Una vez por cada vez que se abre el perfil.
+            suena = not self._presentacion_sonada and not mio and bool(ps.get("suena_sola"))
+            self._presentacion_sonada = True
             self.franja = PSU.FranjaPresentacion(self.ctx, ps["presentacion"], p["usuario"], color, self.api,
                                                  propia=mio, al_editar=self._editar_presentacion if mio else None,
                                                  sonar_sola=suena, sonador=sonador)
@@ -579,68 +601,113 @@ class PaginaPerfil(Pagina):
         from ..adn_musical import abrir_adn
         abrir_adn(self.ctx, self.window())
 
+    def _cifras(self, p, ps):
+        """Seguidores · siguiendo · amigos · me gusta (como en la app). Seguidores y siguiendo llegan aparte
+        (seguidores.sql); amigos, de lo social (perfil_v2.sql). Lo que la nube no sabe, no sale."""
+        fila = QHBoxLayout()
+        fila.setSpacing(28)
+        self.cifras = {}
+
+        def cifra(clave, valor, rotulo):
+            caja = QWidget()
+            caja.setStyleSheet("background:transparent;")
+            v = QVBoxLayout(caja)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(0)
+            numero = PC.etiqueta(valor, f"color:{C['texto']};font-size:19px;font-weight:800;", False)
+            texto = PC.etiqueta(rotulo, f"color:{C['texto2']};font-size:12px;font-weight:600;", False)
+            v.addWidget(numero)
+            v.addWidget(texto)
+            caja.setVisible(valor != "")
+            self.cifras[clave] = (caja, numero, texto)
+            fila.addWidget(caja)
+        from ... import seguidores as SG
+        privado_ajeno = p["privado"] and not p["es_mio"]
+        cifra("seguidores", "", "seguidores")
+        cifra("seguidos", "", "siguiendo")
+        amigos = (ps or {}).get("amigos")
+        cifra("amigos", SG.numero_corto(amigos) if amigos is not None else "", "amigo" if amigos == 1 else "amigos")
+        cifra("likes", "" if privado_ajeno else SG.numero_corto(p["likes"]), "me gusta")
+        fila.addStretch(1)
+        return fila
+
+    def _poner_seguimiento(self, d):
+        from ... import seguidores as SG
+        cifras = getattr(self, "cifras", None) or {}
+        for clave, rotulo in (("seguidores", None), ("seguidos", "siguiendo")):
+            if clave not in cifras:
+                continue
+            caja, numero, texto = cifras[clave]
+            try:
+                caja.setVisible(d is not None)
+                if d is not None:
+                    numero.setText(SG.numero_corto(d[clave]))
+                    texto.setText(rotulo or ("seguidor" if d[clave] == 1 else "seguidores"))
+            except RuntimeError:
+                pass
+
     def _acciones(self, p):
         fila = QHBoxLayout()
         fila.setSpacing(8)
         self.fila_acciones = fila
         if p["es_mio"]:
             fila.addWidget(PC.boton("Editar perfil", "principal", "editar", al_pulsar=self._editar))
-            fila.addWidget(PC.boton("Subir música", "contorno", "compartir",
-                                    al_pulsar=lambda: self.ctx.navegar({"pagina": "subir_musica"})))
             if not p["privado"]:
                 self.bt_compartir = self._boton_compartir()
                 fila.addWidget(self.bt_compartir)
+            fila.addWidget(PC.boton("Subir música", "contorno", "compartir",
+                                    al_pulsar=lambda: self.ctx.navegar({"pagina": "subir_musica"})))
             fila.addWidget(PC.boton("Tu ADN musical", "contorno", "estrella", al_pulsar=self._abrir_adn))
             estado = "Público" if p["publico"] else "Privado"
             ayuda = ("Cualquier persona mayor de 18 años puede verlo en Perfiles de Caudal." if p["publico"]
                      else "Solo tus amigos lo ven. Puedes hacerlo público al editar.")
             fila.addWidget(self._etiqueta_estado(f"Tu perfil es {estado.lower()}", ayuda))
-            if p["likes"]:
-                fila.addWidget(self._etiqueta_estado(f"♥ {p['likes']}", "Me gusta que te dieron"))
             self._seguimiento(p, fila)
             fila.addStretch(1)
             return fila
+        # Agregar (amistad) · Seguir · Me gusta · ⋯  (compartir, quitar, reportar y bloquear van en «⋯»)
         self._boton_amistad(p, fila)
         self._seguimiento(p, fila)
         if not p["privado"]:
             self.bt_like = PC.boton(self._texto_like(p), "contorno", "corazon_lleno" if p["di_like"] else "corazon",
-                                    C["acento"] if p["di_like"] else C["texto"], "Dar o quitar me gusta",
-                                    self._like)
+                                    C["acento"] if p["di_like"] else C["texto"],
+                                    "Quitar tu me gusta" if p["di_like"] else "Dar me gusta a este perfil", self._like)
             fila.addWidget(self.bt_like)
-            self.bt_compartir = self._boton_compartir()
-            fila.addWidget(self.bt_compartir)
         mas = PC.boton_redondo("puntos", "Más opciones", self._menu_mas)
         fila.addWidget(mas)
         fila.addStretch(1)
         return fila
 
     def _seguimiento(self, p, fila):
-        """Seguir sin ser amigos (supabase/seguidores.sql): «128 seguidores · 12 seguidos» y, en el perfil
+        """Seguir sin ser amigos (supabase/seguidores.sql): las cifras «seguidores · siguiendo» y, en el perfil
         ajeno, «Seguir / Siguiendo». Se piden aparte: si la nube aún no lo tiene, no sale nada."""
         from ... import seguidores as SG
         if self.social is None or (p["privado"] and not p["es_mio"]):
             return
         api = SG.Seguidores(self.social.sesion)
-        et = self._etiqueta_estado("", "Cuántas personas siguen este perfil y a cuántas sigue")
-        et.hide()
-        fila.addWidget(et)
         bt = None
+        te_sigue = None
         if not p["es_mio"]:
             bt = PC.boton("Seguir", "contorno", "mas", ayuda="Verás lo que comparte. Seguir no los hace amigos.")
             bt.hide()
             fila.addWidget(bt)
+            te_sigue = self._etiqueta_estado("Te sigue", "Esta persona te sigue")
+            te_sigue.hide()
         estado = {"d": None, "ocupado": False}
 
         def pintar(d):
             estado["d"] = d
-            et.setVisible(d is not None)
-            if d is not None:
-                et.setText(SG.texto_contadores(d) + ("  ·  Te sigue" if d["me_sigue"] and bt is not None else ""))
-            if bt is not None:
-                bt.setVisible(d is not None and (d["lo_sigo"] or d["puedo_seguir"]))
-                if d is not None:
-                    bt.setText("  " + SG.texto_boton(d))
-                    bt.setIcon(iconos.icono("listo" if d["lo_sigo"] else "mas", 16, C["texto"]))
+            self._poner_seguimiento(d)
+            try:
+                if te_sigue is not None:
+                    te_sigue.setVisible(d is not None and bool(d["me_sigue"]))
+                if bt is not None:
+                    bt.setVisible(d is not None and (d["lo_sigo"] or d["puedo_seguir"]))
+                    if d is not None:
+                        bt.setText("  " + ("Siguiendo" if d["lo_sigo"] else "Seguir"))
+                        bt.setIcon(iconos.icono("listo" if d["lo_sigo"] else "mas", 16, C["texto"]))
+            except RuntimeError:
+                pass
 
         def alternar():
             d = estado["d"]
@@ -664,6 +731,8 @@ class PaginaPerfil(Pagina):
                              dueno=self, urgente=True)
         if bt is not None:
             bt.clicked.connect(lambda _=False: alternar())
+        if te_sigue is not None:
+            fila.addWidget(te_sigue)
         en_segundo_plano(api.de, p["usuario"], ok=pintar, error=lambda _e: None, dueno=self)
 
     def _boton_compartir(self):
@@ -690,7 +759,7 @@ class PaginaPerfil(Pagina):
         if accion is None:
             return
         if accion == "escribir":
-            fila.addWidget(PC.boton("Escribir", "principal", "chat", ayuda=ayuda, al_pulsar=self._escribir))
+            fila.addWidget(PC.boton("Mensaje", "principal", "chat", ayuda=ayuda, al_pulsar=self._escribir))
             fila.addWidget(self._etiqueta_estado("✓ Amigos"))
             return
         nombre = "contorno" if accion in ("cancelar", "desbloquear") else "principal"
@@ -745,12 +814,38 @@ class PaginaPerfil(Pagina):
 
     def _menu_mas(self):
         from PySide6.QtGui import QCursor
+        self._armar_menu_mas().exec(QCursor.pos())
+
+    def _armar_menu_mas(self):
+        """«⋯» del perfil ajeno: compartir, quitar de amigos, reportar y bloquear."""
         p = self.p
         m = QMenu(self)
+        if not p["privado"]:
+            m.addAction(iconos.icono("compartir", 16, C["texto2"]), "Compartir perfil", self._compartir)
         if p["relacion"] == "amigo":
             m.addAction(iconos.icono("cerrar", 16, C["texto2"]), "Quitar de mis amigos", self._quitar_amigo)
+        m.addAction(iconos.icono("aviso", 16, C["texto2"]), "Reportar perfil", self._reportar)
         m.addAction(iconos.icono("candado", 16, C["texto2"]), "Bloquear", self._bloquear)
-        m.exec(QCursor.pos())
+        return m
+
+    MOTIVOS_REPORTE = ("Se hace pasar por otra persona", "Foto, nombre o descripción ofensivos",
+                       "Spam o publicidad", "Acoso o amenazas", "Otro motivo")
+
+    def _reportar(self):
+        """Reportar el perfil (perfil_v2.sql: uno por persona, con tope por hora)."""
+        from PySide6.QtWidgets import QInputDialog
+        p = self.p
+        motivo, ok = QInputDialog.getItem(self, "Reportar perfil", f"¿Qué pasa con el perfil de {S.nombre_visible(p)}?",
+                                          list(self.MOTIVOS_REPORTE), 0, False)
+        if not ok or not motivo:
+            return
+
+        def listo(r):
+            PC.aviso(self.ctx, r if isinstance(r, str) and r.strip()
+                     else "Gracias por avisar. El equipo de Caudal revisará este perfil.")
+        en_segundo_plano(lambda: self.social.sesion.rpc("reportar_perfil", p_usuario=p["usuario"], p_motivo=motivo),
+                         ok=listo, error=lambda e: PC.aviso(self.ctx, S.explicar(e, "enviar el reporte")),
+                         dueno=self, urgente=True)
 
     def _quitar_amigo(self):
         p = self.p
@@ -818,6 +913,10 @@ class PaginaPerfil(Pagina):
             for g in p["generos"]:
                 flujo.agregar(PC.chip_texto(g))
             v.addWidget(flujo)
+        redes = getattr(self, "redes", None) or []
+        if redes:
+            from .perfil_social_ui import FilaRedes
+            v.addWidget(FilaRedes(redes))
         return f
 
     def _favorita(self, p, color):

@@ -144,12 +144,7 @@ class _BibliotecaPaginaState extends State<BibliotecaPagina> with AutomaticKeepA
       salida.addAll((await col.guardados('artista')).map((g) => {...g, 'subtitulo': 'Artista'}));
     }
     if (f == null) {
-      // escuchar y descubrir: canciones nuevas deslizando y tu ADN musical
-      salida.add({'tipo': 'cabecera', 'titulo': 'Para ti'});
-      salida.add({'tipo': 'herramienta', 'id': 'descubrir', 'titulo': 'Descubrir',
-        'subtitulo': 'Canciones nuevas en 15 segundos: desliza para quedártelas'});
-      salida.add({'tipo': 'herramienta', 'id': 'adn', 'titulo': 'Tu ADN musical',
-        'subtitulo': 'Tus géneros, tu energía y tus horas, para compartir'});
+      // «Descubrir» está ahora en Jugar y «Tu ADN musical» en Tu resumen
       // herramientas para ordenar tu música
       salida.add({'tipo': 'cabecera', 'titulo': 'Ordenar tu música'});
       salida.add({'tipo': 'herramienta', 'id': 'nueva_inteligente', 'titulo': 'Nueva lista inteligente',
@@ -194,7 +189,7 @@ class _BibliotecaPaginaState extends State<BibliotecaPagina> with AutomaticKeepA
         child: CustomScrollView(key: const PageStorageKey('biblioteca'), slivers: [
           SliverAppBar(
             pinned: true,
-            backgroundColor: C.fondoVivo,
+            backgroundColor: C.barraVivo,
             surfaceTintColor: Colors.transparent,
             titleSpacing: Esp.lado,
             title: Row(children: [

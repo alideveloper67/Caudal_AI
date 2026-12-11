@@ -1146,6 +1146,7 @@ class FranjaPresentacion extends StatefulWidget {
     this.propia = false,
     this.alEditar,
     this.sonarSola = true,
+    this.textoInvitacion = 'Elige un fragmento que suene cuando alguien abra tu perfil.',
   });
 
   final Presentacion? presentacion;
@@ -1157,6 +1158,9 @@ class FranjaPresentacion extends StatefulWidget {
 
   /// Para las pruebas: false = nunca intenta sonar sola.
   final bool sonarSola;
+
+  /// Lo que dice la invitación del perfil propio sin presentación.
+  final String textoInvitacion;
 
   @override
   State<FranjaPresentacion> createState() => _FranjaPresentacionState();
@@ -1267,7 +1271,7 @@ class _FranjaPresentacionState extends State<FranjaPresentacion> with SingleTick
         child: _Invitacion(
           icono: Icons.queue_music_rounded,
           titulo: 'Canción de presentación',
-          texto: 'Elige un fragmento que suene cuando alguien abra tu perfil.',
+          texto: widget.textoInvitacion,
           color: widget.color,
           alPulsar: widget.alEditar,
         ),
@@ -2248,7 +2252,7 @@ class _AjustesPerfilSocialState extends State<AjustesPerfilSocial> {
       const InterruptorConfirmacionesLectura(),
       _interruptor(
         'Presentaciones que suenan solas',
-        'Al abrir un perfil suena unos segundos su canción de presentación (nunca si ya estás escuchando algo).',
+        'Al abrir el perfil de un donador suena unos segundos su canción de presentación (nunca si ya estás escuchando algo). En los demás perfiles solo se escucha si tocas el botón.',
         _suenan,
         (v) async {
           setState(() => _suenan = v);

@@ -19,6 +19,7 @@ qué tan rápido llega cada aviso y qué hay que aplicar en Supabase.
 | Juegos (v5) | «Beto te retó a Adivina la canción», «Partida nueva en Rockeros», «Te toca votar el duelo de hoy» (máx. 1 al día, 10:00–22:00 de Lima), «Ganaste una insignia: …» | Juegos | Adivina, Duelos o Jugar |
 | Momento Caudal (v5) | «¡Es el Momento Caudal! Comparte lo que suena en 2 minutos» (una vez al día, hora sorpresa) | Momento Caudal | Momentos de hoy |
 | En vivo (v5) | «Beto está en vivo: Rock de viernes» (solo si la emisora está instalada en la base) | En vivo | su perfil (hasta que exista la página de la emisora) |
+| Música nueva (v6) | «Beto subió “Luna” · Escúchala en Caudal» / «Beto subió 3 canciones nuevas» (a sus seguidores y amigos); al resto, como mucho «Música nueva en la comunidad: 5 canciones de 3 personas» una vez al día | Música nueva | Comunidad con esa canción (o lo nuevo de esa persona) arriba |
 
 Reglas:
 - **Una sola vez por evento**: el servidor manda cursores (me gusta, reacciones, mural, resumen) y el teléfono
@@ -61,7 +62,7 @@ conexión pasa sola al plan B: una consulta por minuto mientras la conexión sig
  RevisorNovedades.kt (cada 15 min, al ir a 2.º plano, al volver la red) ──┘
         │
         ▼
- FuenteSondeo.kt: rpc/novedades_dispositivo_v5 (o v4, v3, v2)(token, cursores) → novedades nuevas, agrupadas
+ FuenteSondeo.kt: rpc/novedades_dispositivo_v6 (o v5, v4, v3, v2)(token, cursores) → novedades nuevas, agrupadas
         │ filtro: interruptores de Ajustes › Notificaciones (AjustesAviso)
         ▼
  Presentador: app a la vista → aviso dentro (PuenteNovedades → armazón)
@@ -133,6 +134,36 @@ conexión pasa sola al plan B: una consulta por minuto mientras la conexión sig
 - Enlaces: `ir=seguidor&usuario=…`, `ir=seguidores`, `ir=jugar&juego=adivina|duelos|insignias`, `ir=momento`,
   `ir=emisora&id=…&usuario=…` (abre el perfil mientras no exista la página de la emisora).
 
+### v6: música nueva de la comunidad (`musica_nueva_avisos.sql`)
+
+`novedades_dispositivo_v6` = v5 (la que haya, también la de `tono_donador.sql`) + `musica` y `musica_resumen`
+(v2…v5 no cambian). `FuenteSondeo.kt` pide v6 → v5 → v4 → v3 → v2; el escritorio, v6 → v3 → v2.
+
+- **Cuándo**: solo cuando la canción QUEDA publicada: al subirla quien publica sin revisión (fundadores y
+  moderadores) o cuando un moderador la aprueba. Subirla en espera no avisa; rechazarla tampoco; una canción
+  reportada que se vuelve a aprobar no avisa otra vez (cada canción, una vez en su vida: tabla `musica_nueva`,
+  la llena un disparador sobre `canciones_subidas`).
+- **A quién (con nombre)**: sus seguidores (`seguidores.sql`) y sus amigos (`social.sql`); nunca a uno mismo ni con
+  bloqueo; si quien sube es menor, solo a sus amigos.
+- **Al resto**: un resumen sin nombres como mucho una vez al día, de 18:00 a 21:59 de Lima, si hubo al menos 3
+  canciones en 24 h de personas mayores de edad (sin contar las tuyas, las de quien ya te avisamos ni las de
+  alguien con bloqueo). Sin ping: llega con la revisión normal del teléfono.
+- **Ping al instante**: solo a seguidores y amigos (máx. 1000), solo con la primera canción de una tanda (si la
+  misma persona publicó otra en los últimos 30 min, no se despierta a nadie otra vez) y nunca a quien ya llegó a
+  su tope del día.
+- **Anti-spam**: una notificación por persona (`idMusica(usuario)`), que se reemplaza si sube más («Beto subió 3
+  canciones nuevas»: `total` = lo que publicó en las últimas 6 h); con más de 3 personas a la vez, una sola
+  agrupada. **Tope**: música de como mucho 5 personas distintas al día por destinatario
+  (`musica_nueva_entregas`); más canciones de alguien ya avisado hoy no gastan tope; lo que pasa del tope se salta.
+- Campos: `musica` = `[{usuario, nombre, foto_url, nuevas, total, canciones: [{id, titulo, artista}]}]`,
+  `musica_resumen` = `{canciones, personas}` o null. Cursores `musica` (id) y `musica_resumen` (el día). La
+  primera vez solo se toma el punto de partida.
+- Al tocar: `ir=musica&id=…&usuario=…` (una canción), `ir=musica&usuario=…` (varias) o `ir=musica` (agrupado o
+  resumen) → Comunidad, con lo recomendado arriba (`musica_nueva_ver(p_usuario, p_id)`, mismas columnas que
+  `explorar_subidas`). No empieza a sonar sola.
+- Android: canal nuevo **Música nueva** e interruptor **Música nueva** (clave `musica`, encendido por defecto).
+  Escritorio: tipo `musica` (globo de Windows que abre Comunidad).
+
 ### Tonos de donadores (`tono_donador.sql`)
 
 - El donador elige un tono en Beneficios de donador (con escucha previa; con candado para quien no es donador).
@@ -199,8 +230,8 @@ conexión pasa sola al plan B: una consulta por minuto mientras la conexión sig
 ### Escritorio (Windows)
 
 `escritorio/descargador/notificaciones.py` + `ui/notificaciones_ui.py`: con sesión abierta y Caudal abierta o
-en la bandeja, cada 45 s pregunta `novedades_dispositivo_v2` con su propio token de dispositivo y enseña el
-globo de la bandeja (notificación de Windows). Clic → Caudal al frente en Mensajes, Grupos, Amigos o tu perfil.
+en la bandeja, cada 45 s pregunta `novedades_dispositivo_v6` (o v3/v2) con su propio token de dispositivo y enseña el
+globo de la bandeja (notificación de Windows). Clic → Caudal al frente en Mensajes, Grupos, Amigos, tu perfil o Comunidad (música nueva).
 En el menú de la bandeja: «Avisos de mensajes y amigos» (apagar/encender). El escritorio ocupa uno de los 5
 dispositivos por cuenta de `dispositivos_aviso`.
 
@@ -220,10 +251,14 @@ dispositivos por cuenta de `dispositivos_aviso`.
 6. **`tono_donador.sql`** (nuevo, sin aplicar): tonos de donadores. DESPUÉS de `premium.sql` y
    `novedades_v5.sql`; si se vuelve a pegar `novedades_v5.sql`, hay que volver a pegar este (si no, la v5
    sigue funcionando pero sin `tono`).
-7. Realtime debe estar habilitado en el proyecto (ya lo usan «Escuchar juntos» y los grupos).
+7. **`musica_nueva_avisos.sql`** (nuevo, sin aplicar): música nueva (`novedades_dispositivo_v6`, el disparador
+   sobre `canciones_subidas` y `musica_nueva_ver`). DESPUÉS de `novedades_v5.sql` (y de `moderadores_modulos.sql`);
+   da igual si antes o después de `tono_donador.sql`. Se puede ejecutar dos veces.
+8. Realtime debe estar habilitado en el proyecto (ya lo usan «Escuchar juntos» y los grupos).
 
 Pruebas: `node supabase/pruebas/notificaciones_v2.prueba.mjs`, `novedades_v5.prueba.mjs` y
-`momento_caudal.prueba.mjs`, `tono_donador.prueba.mjs` (PGlite, con `realtime.send` falso).
+`momento_caudal.prueba.mjs`, `tono_donador.prueba.mjs`, `musica_nueva_avisos.prueba.mjs` (PGlite, con
+`realtime.send` falso).
 
 ## Riesgos y lo que falta probar en un teléfono real
 
@@ -237,6 +272,8 @@ Pruebas: `node supabase/pruebas/notificaciones_v2.prueba.mjs`, `novedades_v5.pru
   (aviso con más retraso, no perdido: al reconectar siempre se revisa).
 - Sin probar en teléfono real: la notificación de conversación (fotos, «Responder» desde la notificación, «Marcar
   como leído», la sección «Conversaciones» de Android 11+) y el aviso de arriba con la app abierta.
+- Sin probar en teléfono real: el aviso «Beto subió …» (canal Música nueva, foto, reemplazo al subir más) y que
+  al tocarlo Comunidad enseñe arriba la canción recomendada.
 - Sin probar en teléfono real: que cada canal de tono suene con su .ogg y que el canal cambie bien al
   desactivar «Tonos de donadores» o silenciar Mensajes/Grupos.
 - Sin probar en teléfono real: arranque tras reiniciar, Android 14/15 con `specialUse`, la guía en cada marca

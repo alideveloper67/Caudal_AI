@@ -61,7 +61,10 @@ def _cuenta(sesion, usuario, nombre, sin_conexion=False, google=False):
               "nombre": nombre or usuario, "carpeta": _carpeta_para(sesion.user_id) if sesion else "",
               "sesion": sesion, "sin_conexion": sin_conexion, "google": google}
     if sesion is not None:
-        sesion.al_renovar = lambda: Cuentas().actualizar_recordada(cuenta)
+        # en la fila de guardados (en orden, se vacía al cerrar): la renovación puede llegar en el hilo
+        # de la interfaz y escribir sesion.json la paraba hasta 1,3 s con el disco ocupado
+        from .coleccion import guardar_aparte
+        sesion.al_renovar = lambda: guardar_aparte(Cuentas().actualizar_recordada, cuenta)
     return cuenta
 
 
@@ -189,9 +192,14 @@ class Cuentas:
         s = cuenta.get("sesion")
         if not s:
             return
-        _escribir("sesion.json", {"id": cuenta["id"], "usuario": cuenta["usuario"],
-                                  "nombre": cuenta["nombre"], "refresh": s.refresh,
-                                  "google": bool(cuenta.get("google"))})
+        datos = {"id": cuenta["id"], "usuario": cuenta["usuario"], "nombre": cuenta["nombre"],
+                 "refresh": s.refresh, "google": bool(cuenta.get("google"))}
+        # el token de acceso y cuándo vence: al abrir Caudal con él aún vigente no hace falta la red
+        # (ver `sesion_vigente`); el de renovación, que vale más, ya se guardaba aquí
+        if getattr(s, "access", "") and getattr(s, "expira", 0):
+            datos["acceso"] = s.access
+            datos["expira"] = round(float(s.expira), 1)
+        _escribir("sesion.json", datos)
 
     def actualizar_recordada(self, cuenta):
         """El token de renovacion cambia al usarse: se guarda el nuevo."""
@@ -212,6 +220,12 @@ class Cuentas:
         guardada = _leer("sesion.json", None)
         if not guardada or not guardada.get("refresh"):
             return None
+        vigente = sesion_vigente(guardada)
+        if vigente is not None:
+            # el token de acceso guardado aún vale: se entra sin esperar a la red (antes cada apertura
+            # esperaba aquí una renovación, en el hilo de la ventana) y sin gastar una renovación
+            return _cuenta(vigente, guardada["usuario"], guardada["nombre"],
+                           google=bool(guardada.get("google")))
         try:
             sesion = nube.renovar(guardada["refresh"])
         except nube.SesionCaducada:
@@ -244,6 +258,22 @@ class Cuentas:
 
     def anotar_ultimo(self, usuario):
         _escribir("ultimo.json", {"usuario": usuario})
+
+
+def sesion_vigente(guardada, ahora=None):
+    """La sesión guardada si su token de acceso aún vale un buen rato (5 min o más); si no, None.
+    Lo mismo que el teléfono (Cuentas.sesionVigente): cada renovación cambia el token de renovación y,
+    si su respuesta se pierde, Supabase perdona una vez; dos seguidas cierran la sesión."""
+    acceso = guardada.get("acceso")
+    expira = guardada.get("expira")
+    refresh = guardada.get("refresh")
+    if not isinstance(acceso, str) or not acceso or not isinstance(expira, (int, float)) or not refresh:
+        return None
+    resta = float(expira) - (time.time() if ahora is None else ahora)
+    # menos de 5 min: mejor renovar ya. Más de 2 h: el reloj cambió (un token dura 1 h)
+    if resta < 300 or resta > 7200:
+        return None
+    return nube.Sesion(guardada.get("id"), acceso, refresh, float(expira))
 
 
 def activar(cuenta):

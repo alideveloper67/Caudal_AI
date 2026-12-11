@@ -58,22 +58,36 @@ COLORES_ESTILO = {
     "ondas": ("#0E2238", "#060F1C", "#7CFFB2"),
 }
 
-# Los diseños exclusivos de donadores (supabase/disenos_donador.sql). En la app son escenas animadas; aquí
-# se ven con sus colores. El escritorio no los ofrece al crear (no tiene sus dibujos), pero los muestra.
-ESTILOS_EXCLUSIVOS = ["aurora_boreal", "cosmos", "fuego_liquido", "disco_oro", "lluvia_neon", "prisma"]
+# Los diseños exclusivos de donadores (supabase/disenos_donador.sql y disenos_donador_2.sql). En la app son
+# escenas sobrias; aquí se ven con sus colores. El escritorio no los ofrece al crear (no tiene sus dibujos),
+# pero los muestra.
+ESTILOS_EXCLUSIVOS = ["aurora_boreal", "cosmos", "fuego_liquido", "disco_oro", "lluvia_neon", "prisma",
+                      "duotono", "papel", "marmol", "grano", "seda", "crepusculo"]
 NOMBRES_EXCLUSIVOS = {"aurora_boreal": "Aurora boreal", "cosmos": "Galaxia", "fuego_liquido": "Fuego líquido",
-                      "disco_oro": "Disco de oro", "lluvia_neon": "Lluvia de neón", "prisma": "Cristal prisma"}
+                      "disco_oro": "Disco de oro", "lluvia_neon": "Lluvia de neón", "prisma": "Cristal prisma",
+                      "duotono": "Duotono", "papel": "Papel", "marmol": "Mármol", "grano": "Grano de película",
+                      "seda": "Seda", "crepusculo": "Crepúsculo"}
 COLORES_EXCLUSIVOS = {
-    "aurora_boreal": ("#0B1F3A", "#04261C", "#3DFFB0"),
-    "cosmos": ("#1A0838", "#05010F", "#C77DFF"),
-    "fuego_liquido": ("#7A1204", "#2A0603", "#FF8A1F"),
-    "disco_oro": ("#2A1A06", "#0E0802", "#FFCF5A"),
-    "lluvia_neon": ("#120726", "#04020A", "#FF3DDB"),
-    "prisma": ("#16123A", "#070B1C", "#9BE7FF"),
+    "aurora_boreal": ("#0A1A30", "#05201A", "#6FE8B8"),
+    "cosmos": ("#170C33", "#07041A", "#C3A6FF"),
+    "fuego_liquido": ("#3A0F08", "#1A0705", "#FF9A4D"),
+    "disco_oro": ("#1F180E", "#0D0A06", "#D4AF6A"),
+    "lluvia_neon": ("#16133A", "#0A0C18", "#FF7EB6"),
+    "prisma": ("#1A1D28", "#0F1117", "#B8C7FF"),
+    # los seis segundos, más quietos. En la app el papel es claro con letra en tinta; aquí la letra siempre
+    # es blanca, así que se ve como papel de tinta (oscuro) para que se lea.
+    "duotono": ("#1C2A66", "#1C2A66", "#FF8F70"),
+    "papel": ("#2B2925", "#1D1B18", "#E8E2D4"),
+    "marmol": ("#1B1B1E", "#0E0E10", "#C9A55C"),
+    "grano": ("#1E1A16", "#100E0C", "#E8B866"),
+    "seda": ("#341634", "#170B1C", "#E7A1B0"),
+    "crepusculo": ("#2B2350", "#EFA683", "#FFC9A3"),
 }
 # si el servidor viejo no los conoce, o para dibujar el adorno: su pariente de siempre
 RESPALDO_EXCLUSIVO = {"aurora_boreal": "aurora", "cosmos": "medianoche", "fuego_liquido": "atardecer",
-                      "disco_oro": "vinilo", "lluvia_neon": "neon", "prisma": "holograma"}
+                      "disco_oro": "vinilo", "lluvia_neon": "neon", "prisma": "holograma",
+                      "duotono": "portada", "papel": "minimal", "marmol": "medianoche", "grano": "vinilo",
+                      "seda": "sakura", "crepusculo": "atardecer"}
 
 
 def nombre_estilo(v):

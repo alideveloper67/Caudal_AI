@@ -242,8 +242,9 @@ void main() {
   );
 
   _pantalla('Directorio (sin conexión)', () => const DirectorioPagina());
-  _pantalla('Amigos (sin conexión)', () => const AmigosPagina(pestana: 0));
-  _pantalla('Amigos, pestaña Amigos', () => const AmigosPagina(pestana: 1));
+  _pantalla('Amigos, solicitudes (sin conexión)', () => const AmigosPagina(seccion: SeccionAmigos.solicitudes));
+  _pantalla('Amigos, pestaña Amigos', () => const AmigosPagina());
+  _pantalla('Amigos, seguidores (sin conexión)', () => const AmigosPagina(seccion: SeccionAmigos.seguidores));
   _pantalla('Subir música', () => const SubirMusicaPagina());
   _pantalla('Mezclador', () => const MezcladorPagina());
   _pantalla('Ajustes', () => const AjustesPagina(), despues: (t) async {

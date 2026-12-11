@@ -20,6 +20,7 @@ import 'coleccion.dart';
 import 'juntos.dart';
 import 'logros.dart';
 import 'nube.dart';
+import 'vida_app.dart';
 
 class VigiaLogros {
   VigiaLogros({
@@ -78,7 +79,7 @@ class VigiaLogros {
     SalaJuntos.activa.addListener(_alCambiarSala);
     _alCambiarSala();
     _tic = Timer.periodic(tic, (_) => contar());
-    _nube = Timer.periodic(cadaNube, (_) => unawaited(sincronizar()));
+    _nube = Timer.periodic(cadaNube, (_) => _latidoNube());
     if (importar) {
       Future.delayed(const Duration(seconds: 3), () => unawaited(importarLoDeAntes()));
     }
@@ -219,7 +220,18 @@ class VigiaLogros {
     _pronto = Timer(const Duration(seconds: 4), () => unawaited(sincronizar()));
   }
 
-  Future<void> sincronizar() async {
+  /// El latido de la nube. Fuera de la vista (pantalla apagada, otra app) solo se sube lo propio si hay
+  /// algo: los logros de la comunidad se piden al volver (nadie los está viendo y era una petición cada
+  /// 10 min toda la noche).
+  void _latidoNube() {
+    if (VidaApp.primerPlano.value) {
+      unawaited(sincronizar());
+    } else if (logros.pendienteNube) {
+      unawaited(sincronizar(sociales: false));
+    }
+  }
+
+  Future<void> sincronizar({bool sociales = true}) async {
     if (_detenido || sesion == null) return;
     if (!_sincronizando && logros.pendienteNube) {
       _sincronizando = true;
@@ -233,7 +245,7 @@ class VigiaLogros {
       }
     }
     // después de subir lo del equipo: los de la comunidad (como mucho cada [cadaSocial])
-    await revisarSociales();
+    if (sociales) await revisarSociales();
   }
 
   /// Los logros de la comunidad (amigos, historias vistas, días compartiendo...): los concede el servidor.

@@ -351,7 +351,7 @@ void main() {
 
     test('interruptores nuevos en Ajustes › Notificaciones (encendidos por defecto)', () async {
       final v = await AjustesNotificaciones.todos();
-      for (final k in ['seguidores', 'juegos', 'momento', 'en_vivo']) {
+      for (final k in ['seguidores', 'juegos', 'momento']) {
         expect(v[k], isTrue, reason: k);
       }
     });

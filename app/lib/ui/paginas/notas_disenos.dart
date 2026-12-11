@@ -2,11 +2,12 @@
 // escenario de la nota en grande y el selector con vista previa del editor.
 //
 // «clasica» es la burbuja blanca de siempre y la sigue dibujando BurbujaNota (perfil_social_ui.dart);
-// aquí están los otros nueve. Todo lo que se mueve sale de un solo reloj (el bucle de la burbuja,
+// aquí están los demás. Todo lo que se mueve sale de un solo reloj (el bucle de la burbuja,
 // de 4 s, o el de la nota en grande, de 8 s) y cada movimiento cierra su ciclo en 4 s: no hay saltos
 // al dar la vuelta. Nada de BackdropFilter: el «cristal» es un relleno lechoso con borde de luz.
 
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -19,8 +20,10 @@ import '../tema.dart';
 
 const _tinta = Color(0xFF15161A);
 
-/// Lo que se mueve dentro de la burbuja (las cuatro últimas, de los diseños exclusivos de donadores).
-enum CapaNota { nada, estrellas, brasas, destello, aurora, galaxia, chispas, prisma }
+/// Lo que se mueve (o se dibuja quieto) dentro de la burbuja. Desde «aurora», de los diseños exclusivos
+/// de donadores: los cuatro primeros, vistosos; los cuatro últimos (grano del papel, vetas del mármol,
+/// brillo de la seda y mancha de tinta), sobrios.
+enum CapaNota { nada, estrellas, brasas, destello, aurora, galaxia, chispas, prisma, grano, vetas, satin, tinta }
 
 /// Cómo se ve una nota con un diseño: fondo, letras y lo que se mueve.
 class AspectoNota {
@@ -38,7 +41,11 @@ class AspectoNota {
     this.girarFondo = false,
     this.sombra = true,
     this.latir = false,
+    this.fuente,
   });
+
+  /// La letra del texto de la nota (la serif de papel, mármol y tinta); null = la de la app.
+  final String? fuente;
 
   final List<Color> fondo;
   final Color texto;
@@ -59,14 +66,15 @@ class AspectoNota {
   final bool disco;
   final bool sinCaratula;
 
-  /// El degradado da vueltas despacio (fuego, holograma, degradado).
+  /// El degradado se mece despacio de un lado a otro (fuego, holograma, degradado, oro).
   final bool girarFondo;
   final bool sombra;
 
   /// El resplandor late (neón).
   final bool latir;
 
-  static const _arcoiris = [Color(0xFFFFB8EC), Color(0xFFB8E4FF), Color(0xFFC9FFD8), Color(0xFFFFF4B0), Color(0xFFD9C2FF)];
+  /// Nácar: tres tonos pálidos y cercanos (antes era un arcoíris de cinco).
+  static const _nacar = [Color(0xFFF1E6FF), Color(0xFFDDEBFF), Color(0xFFE2F7EE), Color(0xFFF6E8F3)];
 
   static AspectoNota de(String estilo, {Color? tono}) {
     switch (estilo) {
@@ -81,26 +89,26 @@ class AspectoNota {
           girarFondo: true,
         );
       case 'neon':
-        final n = tono == null ? const Color(0xFF3DF5FF) : _vivo(tono);
-        final m = const Color(0xFFFF5CE1);
+        // un solo tubo de color (antes dos), un brillo que respira bajito y el texto blanco limpio
+        final n = tono == null ? const Color(0xFF5CE8F2) : _vivo(tono);
         return AspectoNota(
-          fondo: const [Color(0xFF0C0B14), Color(0xFF14121F)],
-          texto: Colors.white,
-          sub: Color.lerp(m, Colors.white, 0.35)!,
-          etiqueta: Color.lerp(n, Colors.white, 0.35)!,
-          borde: Color.lerp(n, Colors.white, 0.45),
+          fondo: const [Color(0xFF0F0F17), Color(0xFF15141E)],
+          texto: const Color(0xFFF4F6FA),
+          sub: Color.lerp(n, Colors.white, 0.55)!,
+          etiqueta: Color.lerp(n, Colors.white, 0.2)!,
+          borde: n.withValues(alpha: 0.8),
           brillo: n,
-          sombraTexto: n,
+          sombraTexto: n.withValues(alpha: 0.35),
           latir: true,
         );
       case 'cristal':
         return const AspectoNota(
-          fondo: [Color(0x59FFFFFF), Color(0x24FFFFFF), Color(0x40FFFFFF)],
+          fondo: [Color(0x3DFFFFFF), Color(0x1AFFFFFF), Color(0x29FFFFFF)],
           texto: Colors.white,
-          sub: Color(0xD9FFFFFF),
-          etiqueta: Color(0xFFD7F3FF),
-          borde: Color(0x99FFFFFF),
-          sombraTexto: Color(0x73000000),
+          sub: Color(0xCCFFFFFF),
+          etiqueta: Color(0xFFDDF2FF),
+          borde: Color(0x4DFFFFFF),
+          sombraTexto: Color(0x59000000),
           capa: CapaNota.destello,
         );
       case 'vinilo':
@@ -143,12 +151,12 @@ class AspectoNota {
         );
       case 'holograma':
         return const AspectoNota(
-          fondo: _arcoiris,
+          fondo: _nacar,
           texto: Color(0xFF1B1530),
           sub: Color(0xB31B1530),
           etiqueta: Color(0xFF5B2BB5),
-          borde: Color(0xB3FFFFFF),
-          brillo: Color(0xFFC7A6FF),
+          borde: Color(0x80FFFFFF),
+          brillo: Color(0xFFB9A6E6),
           capa: CapaNota.destello,
           girarFondo: true,
         );
@@ -203,14 +211,76 @@ class AspectoNota {
         );
       case 'prisma':
         return const AspectoNota(
-          fondo: [Color(0xFF0B0F24), Color(0xFF1B1446), Color(0xFF0B0F24)],
+          fondo: [Color(0xFF0E1226), Color(0xFF181634), Color(0xFF0E1226)],
           texto: Colors.white,
-          sub: Color(0xFFCFEFFF),
-          etiqueta: Color(0xFFFFE0F7),
-          borde: Color(0x99FFFFFF),
-          brillo: Color(0xFF9BE7FF),
-          sombraTexto: Color(0x99000000),
+          sub: Color(0xFFD2E6F5),
+          etiqueta: Color(0xFFF3DDF0),
+          borde: Color(0x47FFFFFF),
+          brillo: Color(0xFF8FB8E8),
+          sombraTexto: Color(0x66000000),
           capa: CapaNota.prisma,
+        );
+      // ---- exclusivos sobrios (supabase/disenos_donador_notas.sql): color entero, sin brillos
+      case 'duotono':
+        // dos tonos hondos del color del perfil, en un degradado plano
+        final h = HSLColor.fromColor(tono ?? C.acento);
+        final s = h.saturation.clamp(0.35, 0.8);
+        return AspectoNota(
+          fondo: [
+            _hondo(h.withSaturation(s).withLightness(0.3).toColor(), 0.06),
+            _hondo(h.withHue((h.hue + 32) % 360).withSaturation(s).withLightness(0.44).toColor(), 0.15),
+          ],
+          texto: Colors.white,
+          sub: Colors.white.withValues(alpha: 0.74),
+          etiqueta: h.withSaturation(math.min(1, s + 0.15)).withLightness(0.84).toColor(),
+          borde: Colors.white.withValues(alpha: 0.08),
+        );
+      case 'papel':
+        return const AspectoNota(
+          fondo: [Color(0xFFF5F3EE), Color(0xFFEBE7DF)],
+          texto: Color(0xFF221F1B),
+          sub: Color(0xA6221F1B),
+          etiqueta: Color(0xFF9C3A2C),
+          borde: Color(0x1A221F1B),
+          capa: CapaNota.grano,
+          fuente: 'DMSerifDisplay',
+        );
+      case 'atardecer':
+        return const AspectoNota(
+          fondo: [Color(0xFF3F2A63), Color(0xFF8E3F60), Color(0xFFB5573F)],
+          texto: Colors.white,
+          sub: Color(0xD9FFFFFF),
+          etiqueta: Color(0xFFFFD9B8),
+          sombraTexto: Color(0x33000000),
+        );
+      case 'marmol':
+        return const AspectoNota(
+          fondo: [Color(0xFFF3F3F1), Color(0xFFE3E3E0)],
+          texto: Color(0xFF1D1E21),
+          sub: Color(0x991D1E21),
+          etiqueta: Color(0xFF85642A),
+          borde: Color(0x1F1D1E21),
+          capa: CapaNota.vetas,
+          fuente: 'DMSerifDisplay',
+        );
+      case 'seda':
+        return const AspectoNota(
+          fondo: [Color(0xFF3A1020), Color(0xFF5A1A2E), Color(0xFF3A1020)],
+          texto: Color(0xFFF7EADF),
+          sub: Color(0xC2F7EADF),
+          etiqueta: Color(0xFFE8C28E),
+          borde: Color(0x1AF7EADF),
+          capa: CapaNota.satin,
+        );
+      case 'tinta':
+        return const AspectoNota(
+          fondo: [Color(0xFF0D121C), Color(0xFF121A28)],
+          texto: Color(0xFFEDEFF5),
+          sub: Color(0xB3C9D2E6),
+          etiqueta: Color(0xFFA9BAF5),
+          borde: Color(0x14EDEFF5),
+          capa: CapaNota.tinta,
+          fuente: 'DMSerifDisplay',
         );
       default:
         return const AspectoNota(
@@ -228,6 +298,16 @@ Color _vivo(Color c) {
   return h.withSaturation(math.max(h.saturation, 0.7)).withValue(1).toColor();
 }
 
+/// Oscurece [c] hasta que su luminancia no pase de [maximo] (que el blanco se lea encima: un amarillo
+/// o un verde claro del perfil quedan en su versión honda).
+Color _hondo(Color c, double maximo) {
+  var h = HSLColor.fromColor(c);
+  while (h.toColor().computeLuminance() > maximo && h.lightness > 0.08) {
+    h = h.withLightness(h.lightness - 0.02);
+  }
+  return h.toColor();
+}
+
 /// El fondo de un diseño (en la burbuja y en el escenario de la nota en grande). [t] en segundos.
 class FondoNota extends StatelessWidget {
   const FondoNota({super.key, required this.aspecto, required this.t, required this.radio, required this.k, this.child, this.latido = 0});
@@ -243,7 +323,8 @@ class FondoNota extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = aspecto;
-    final giro = a.girarFondo ? t * 2 * math.pi / 4 : 0.0;
+    // se mece ±25° en 4 s (antes daba la vuelta entera: mareaba)
+    final giro = a.girarFondo ? math.sin(t * 2 * math.pi / 4) * 0.44 : 0.0;
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radio),
@@ -259,9 +340,8 @@ class FondoNota extends StatelessWidget {
             : [
                 if (a.brillo != null)
                   BoxShadow(
-                    color: a.brillo!.withValues(alpha: a.latir ? 0.45 + 0.4 * latido : 0.4),
-                    blurRadius: 16 * k,
-                    spreadRadius: a.latir ? 1 * k : 0,
+                    color: a.brillo!.withValues(alpha: a.latir ? 0.2 + 0.14 * latido : 0.3),
+                    blurRadius: 14 * k,
                   ),
                 BoxShadow(color: Colors.black.withValues(alpha: 0.28), blurRadius: 6 * k, offset: Offset(0, 2 * k)),
               ],
@@ -337,8 +417,8 @@ class _PintorCapaNota extends CustomPainter {
               ..shader = LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [Colors.transparent, Colors.white.withValues(alpha: 0.4), Colors.transparent],
-                stops: [(f - 0.1).clamp(0.0, 1.0), f.clamp(0.0, 1.0), (f + 0.1).clamp(0.0, 1.0)],
+                colors: [Colors.transparent, Colors.white.withValues(alpha: 0.22), Colors.transparent],
+                stops: [(f - 0.14).clamp(0.0, 1.0), f.clamp(0.0, 1.0), (f + 0.14).clamp(0.0, 1.0)],
               ).createShader(rect));
       case CapaNota.aurora:
         // dos cortinas que ondulan sumando luz
@@ -408,11 +488,13 @@ class _PintorCapaNota extends CustomPainter {
             rect,
             Paint()
               ..blendMode = BlendMode.plus
+              // el espectro dos veces: media vuelta cada 4 s cierra el ciclo sin salto
               ..shader = SweepGradient(
                 center: Alignment.center,
                 transform: GradientRotation(t * _w * 0.5),
                 colors: const [
-                  Color(0x33FF5C8A), Color(0x33FFC857), Color(0x337CFFB2), Color(0x333DF5FF), Color(0x337C5CFF), Color(0x33FF5C8A),
+                  Color(0x1AE88FB0), Color(0x1A9FD8C8), Color(0x1A8FB8E8), Color(0x1AB79BE8),
+                  Color(0x1AE88FB0), Color(0x1A9FD8C8), Color(0x1A8FB8E8), Color(0x1AB79BE8), Color(0x1AE88FB0),
                 ],
               ).createShader(rect));
         final f = (t / 4) * 2.4 - 0.7;
@@ -422,9 +504,96 @@ class _PintorCapaNota extends CustomPainter {
               ..shader = LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [Colors.transparent, Colors.white.withValues(alpha: 0.3), Colors.transparent],
-                stops: [(f - 0.08).clamp(0.0, 1.0), f.clamp(0.0, 1.0), (f + 0.08).clamp(0.0, 1.0)],
+                colors: [Colors.transparent, Colors.white.withValues(alpha: 0.14), Colors.transparent],
+                stops: [(f - 0.12).clamp(0.0, 1.0), f.clamp(0.0, 1.0), (f + 0.12).clamp(0.0, 1.0)],
               ).createShader(rect));
+      case CapaNota.grano:
+        // las fibras del papel: puntitos quietos, casi invisibles (un solo trazo para todos)
+        final n = (area / (14 * k * k)).clamp(60, 1400).toInt();
+        final oscuros = <Offset>[], claros = <Offset>[];
+        for (var i = 0; i < n; i++) {
+          (i % 3 == 0 ? claros : oscuros).add(Offset(azar.nextDouble() * s.width, azar.nextDouble() * s.height));
+        }
+        final p = Paint()
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = 0.9 * k;
+        canvas.drawPoints(ui.PointMode.points, oscuros, p..color = const Color(0x14221F1B));
+        canvas.drawPoints(ui.PointMode.points, claros, p..color = const Color(0x66FFFFFF));
+        // un poco de luz arriba a la izquierda, como papel bajo una lámpara
+        canvas.drawRect(
+            Offset.zero & s,
+            Paint()
+              ..shader = RadialGradient(center: const Alignment(-0.8, -1), radius: 1.2,
+                  colors: [Colors.white.withValues(alpha: 0.35), Colors.transparent]).createShader(Offset.zero & s));
+      case CapaNota.vetas:
+        // dos vetas grises que bajan en diagonal por la piedra, cada una con su sombra suave
+        final onda = s.shortestSide * 0.07;
+        for (var v = 0; v < 2; v++) {
+          final y0 = s.height * (v == 0 ? -0.1 : 0.45) + azar.nextDouble() * s.height * 0.1;
+          final caida = s.width * 0.32;
+          final camino = Path()..moveTo(-4, y0);
+          var x = -4.0;
+          while (x < s.width + 4) {
+            final paso = s.width * (0.22 + azar.nextDouble() * 0.16);
+            final ny = y0 + (x + paso) / s.width * caida + (azar.nextDouble() - 0.5) * onda;
+            final y = y0 + x / s.width * caida;
+            camino.cubicTo(x + paso * 0.35, y + (azar.nextDouble() - 0.5) * onda, x + paso * 0.65,
+                ny + (azar.nextDouble() - 0.5) * onda, x + paso, ny);
+            x += paso;
+          }
+          final ancho = (v == 0 ? 1.0 : 0.6) * k;
+          canvas.drawPath(
+              camino,
+              Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = ancho * 4
+                ..color = const Color(0x0F30343A)
+                ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2.5 * k));
+          canvas.drawPath(
+              camino,
+              Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = ancho
+                ..color = Color(v == 0 ? 0x2830343A : 0x1C30343A));
+        }
+      case CapaNota.satin:
+        // la luz que resbala por la seda, de un lado a otro (vaivén de 4 s: sin saltos)
+        final f = 0.5 + 0.32 * math.sin(t * _w);
+        final rect = Offset.zero & s;
+        canvas.drawRect(
+            rect,
+            Paint()
+              ..shader = LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Colors.transparent,
+                  const Color(0xFFFFE6EC).withValues(alpha: 0.13),
+                  Colors.transparent,
+                  const Color(0xFFFFE6EC).withValues(alpha: 0.05),
+                  Colors.transparent,
+                ],
+                stops: [
+                  (f - 0.26).clamp(0.0, 1.0), f.clamp(0.0, 1.0), (f + 0.2).clamp(0.0, 1.0),
+                  (f + 0.32).clamp(0.0, 1.0), (f + 0.46).clamp(0.0, 1.0),
+                ],
+              ).createShader(rect));
+      case CapaNota.tinta:
+        // dos manchas de tinta que respiran despacio
+        final m = math.max(s.width, s.height);
+        for (final (c, centro, fase, alfa) in const [
+          (Color(0xFF3346A8), Offset(0.22, 0.25), 0.0, 0.42),
+          (Color(0xFF1E6B78), Offset(0.88, 0.95), 2.1, 0.3),
+        ]) {
+          final o = Offset(centro.dx * s.width, centro.dy * s.height);
+          final r = m * (0.5 + 0.05 * math.sin(t * _w + fase));
+          canvas.drawCircle(
+              o,
+              r,
+              Paint()
+                ..shader = RadialGradient(colors: [c.withValues(alpha: alfa), c.withValues(alpha: 0)])
+                    .createShader(Rect.fromCircle(center: o, radius: r)));
+        }
       case CapaNota.nada:
         break;
     }
@@ -522,7 +691,7 @@ class BurbujaNotaDisenada extends StatelessWidget {
     final n = nota;
     final k = ancho / 150;
     final a = AspectoNota.de(n.estilo, tono: tono);
-    final sombra = a.sombraTexto == null ? null : [Shadow(color: a.sombraTexto!, blurRadius: (a.latir ? 8 : 3) * k)];
+    final sombra = a.sombraTexto == null ? null : [Shadow(color: a.sombraTexto!, blurRadius: (a.latir ? 6 : 3) * k)];
     final latido = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 2);
     final textos = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       TextoNotaDonador(n.texto.isNotEmpty ? n.texto : n.cancion.titulo,
@@ -531,9 +700,10 @@ class BurbujaNotaDisenada extends StatelessWidget {
           maxLines: lineas,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-              fontSize: 12 * k,
-              fontWeight: a.sinCaratula ? FontWeight.w600 : FontWeight.w800,
-              height: 1.15,
+              fontFamily: a.fuente,
+              fontSize: (a.fuente == null ? 12 : 13.5) * k,
+              fontWeight: a.fuente != null ? FontWeight.w400 : (a.sinCaratula ? FontWeight.w600 : FontWeight.w800),
+              height: a.fuente == null ? 1.15 : 1.1,
               color: a.texto,
               letterSpacing: a.sinCaratula ? -0.1 : 0,
               shadows: sombra)),

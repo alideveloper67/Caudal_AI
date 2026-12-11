@@ -240,7 +240,10 @@ def test_el_boton_esta_en_perfiles_visibles_y_no_en_privados(app):
     ajeno = dict(COMPLETO, afinidad=None, di_like=False, mostrar_top=True)
     pag = PaginaPerfil(CtxFalso(SesionFalsa({"ver_perfil": lambda p: ajeno})), "bea")
     esperar(app, lambda: pag.p is not None, "carga ajeno")
-    assert "Compartir perfil" in _botones(pag)
+    # en el perfil ajeno «Compartir perfil» vive en el menú «⋯» (junto a reportar y bloquear)
+    opciones = [x.text() for x in pag._armar_menu_mas().actions()]
+    assert "Compartir perfil" in opciones and "Reportar perfil" in opciones and "Bloquear" in opciones
+    assert "Compartir perfil" not in _botones(pag), "ya no es un botón suelto en el ajeno"
     mio = dict(ajeno, es_mio=True, usuario="ana")
     pag2 = PaginaPerfil(CtxFalso(SesionFalsa({"ver_perfil": lambda p: mio})), "ana")
     esperar(app, lambda: pag2.p is not None, "carga propio")

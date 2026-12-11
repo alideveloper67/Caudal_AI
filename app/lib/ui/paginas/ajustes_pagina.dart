@@ -250,27 +250,88 @@ class _AjustesPaginaState extends State<AjustesPagina> {
           },
         ),
 
-        _seccion('Privacidad'),
+        _seccion('Reproducción'),
+        const AjustesDespertador(),
+        if (Plataforma.esAndroid || Plataforma.esIOS)
+          ListTile(
+            leading: const Icon(Icons.directions_car_rounded, color: C.texto2),
+            title: const Text('Modo coche'),
+            subtitle: Text(Plataforma.esIOS ? 'Botones grandes y se abre solo con el coche' : 'Botones grandes, Android Auto y voz',
+                style: estiloSecundario),
+            trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModoCocheAjustesPagina())),
+          ),
+        if (Plataforma.esAndroid) const AjusteAlConectarBluetooth(),
+        if (!kIsWeb) const AjusteBateria(),
         ListTile(
-          leading: const Icon(Icons.shield_outlined, color: C.texto2),
-          title: const Text('Tus datos y privacidad'),
-          subtitle: const Text('Datos anónimos, términos, política de privacidad y eliminar tu cuenta',
-              style: estiloSecundario),
+          leading: const Icon(Icons.graphic_eq_rounded, color: C.texto2),
+          title: const Text('Volumen máximo, ecualizador y velocidad'),
+          subtitle: Text([
+            a.sino('ecualizador') ? 'Ecualizador: ${a.texto('eq_preset')}' : 'Ecualizador apagado',
+            'Volumen máximo: ${nombreNivelVolumen(a.nivelVolumen).toLowerCase()}',
+          ].join(' · '), style: estiloSecundario),
           trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PrivacidadPagina())),
+          onTap: () async {
+            await mostrarSonido(context);
+            if (mounted) setState(() {});
+          },
         ),
-        const AjusteAvisoErrores(),
-        if (VigiaLogros.vigente != null) EntradaLogros(vigia: VigiaLogros.vigente!),
-        ListTile(
-          leading: const Icon(Icons.backup_rounded, color: C.texto2),
-          title: const Text('Copia de seguridad'),
-          subtitle: const Text('Guarda todo en un archivo y recupéralo en otro teléfono o en la PC',
+        _opcion('Calidad del audio con wifi', 'calidad_audio',
+            const [('maxima', 'Máxima (OPUS ~160 kbps)'), ('normal', 'Normal'), ('ahorro', 'Ahorro de datos')]),
+        _opcion('Calidad del audio con datos móviles', 'calidad_audio_datos',
+            const [('maxima', 'Máxima'), ('normal', 'Normal'), ('ahorro', 'Ahorro de datos')]),
+        SwitchListTile.adaptive(
+          title: const Text('Reproducción automática'),
+          subtitle: const Text('Al acabar la lista sigue con canciones parecidas', style: estiloSecundario),
+          value: a.sino('autoplay'), onChanged: (v) => _sino('autoplay', v),
+        ),
+        SwitchListTile.adaptive(
+          title: const Text('Transiciones como un DJ'),
+          subtitle: const Text('Recorta los silencios al pasar de canción para que la siguiente entre justo a tiempo',
               style: estiloSecundario),
-          trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CopiaSeguridadPagina())),
+          value: a.sino('transicion_dj'), onChanged: (v) => _sino('transicion_dj', v),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Esp.lado),
+          child: MezclaDjControles(
+            alAbrirMezclador: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const MezcladorPagina())),
+          ),
+        ),
+        SwitchListTile.adaptive(
+          title: const Text('Apagar la música poco a poco'),
+          subtitle: const Text('Con el temporizador para dormir, el volumen baja en los últimos 30 segundos',
+              style: estiloSecundario),
+          value: a.sino('apagado_suave'), onChanged: (v) => _sino('apagado_suave', v),
+        ),
+        // la canción de fondo de los perfiles de donadores (premium/cancion_perfil_ui.dart)
+        const AjusteCancionesPerfiles(),
+        SwitchListTile.adaptive(
+          title: const Text('Preferir lo descargado'),
+          subtitle: const Text('Si la tienes en el teléfono, suena desde ahí (sin gastar datos)', style: estiloSecundario),
+          value: a.sino('preferir_descargado'), onChanged: (v) => _sino('preferir_descargado', v),
+        ),
+        SwitchListTile.adaptive(
+          title: const Text('Saltar partes sin música'),
+          subtitle: const Text('Intros habladas y silencios en las canciones (SponsorBlock)', style: estiloSecundario),
+          value: a.sino('sponsorblock'), onChanged: (v) => _sino('sponsorblock', v),
+        ),
+        SwitchListTile.adaptive(
+          title: const Text('Saltar patrocinios en los videos'),
+          value: a.sino('sponsorblock_videos'), onChanged: (v) => _sino('sponsorblock_videos', v),
         ),
 
-        _seccion('Aspecto'),
+        if (Plataforma.esAndroid) ...[
+          _seccion('Avisos'),
+          ListTile(
+            leading: const Icon(Icons.notifications_rounded, color: C.texto2),
+            title: const Text('Notificaciones'),
+            subtitle: const Text('Mensajes, amigos, tu perfil, grupos y avisos al instante', style: estiloSecundario),
+            trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NotificacionesPagina())),
+          ),
+        ],
+        _seccion('Apariencia'),
         SwitchListTile.adaptive(
           secondary: Icon(Icons.speed_rounded, color: C.acento),
           title: const Text('Modo ligero'),
@@ -415,109 +476,9 @@ class _AjustesPaginaState extends State<AjustesPagina> {
           },
         ),
 
-        if (kIsWeb && !SesionMedios.esTelefono) ...[
-          _seccion('Teclado'),
-          ListTile(
-            leading: const Icon(Icons.keyboard_rounded, color: C.texto2),
-            title: const Text('Atajos del teclado'),
-            subtitle: const Text('Pulsa ? en cualquier pantalla para verlos', style: estiloSecundario),
-            onTap: () => AtajosTeclado.mostrar(context),
-          ),
-        ],
-        if (Plataforma.esAndroid) ...[
-          _seccion('Notificaciones'),
-          ListTile(
-            leading: const Icon(Icons.notifications_rounded, color: C.texto2),
-            title: const Text('Notificaciones'),
-            subtitle: const Text('Mensajes, amigos, tu perfil, grupos y avisos al instante', style: estiloSecundario),
-            trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NotificacionesPagina())),
-          ),
-        ],
-        _seccion('Sonido'),
-        const AjustesDespertador(),
-        if (Plataforma.esAndroid || Plataforma.esIOS)
-          ListTile(
-            leading: const Icon(Icons.directions_car_rounded, color: C.texto2),
-            title: const Text('Modo coche'),
-            subtitle: Text(Plataforma.esIOS ? 'Botones grandes y se abre solo con el coche' : 'Botones grandes, Android Auto y voz',
-                style: estiloSecundario),
-            trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModoCocheAjustesPagina())),
-          ),
-        if (Plataforma.esAndroid) const AjusteAlConectarBluetooth(),
-        if (!kIsWeb) const AjusteBateria(),
-        ListTile(
-          leading: const Icon(Icons.graphic_eq_rounded, color: C.texto2),
-          title: const Text('Volumen máximo, ecualizador y velocidad'),
-          subtitle: Text([
-            a.sino('ecualizador') ? 'Ecualizador: ${a.texto('eq_preset')}' : 'Ecualizador apagado',
-            'Volumen máximo: ${nombreNivelVolumen(a.nivelVolumen).toLowerCase()}',
-          ].join(' · '), style: estiloSecundario),
-          trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
-          onTap: () async {
-            await mostrarSonido(context);
-            if (mounted) setState(() {});
-          },
-        ),
-        _opcion('Calidad del audio con wifi', 'calidad_audio',
-            const [('maxima', 'Máxima (OPUS ~160 kbps)'), ('normal', 'Normal'), ('ahorro', 'Ahorro de datos')]),
-        _opcion('Calidad del audio con datos móviles', 'calidad_audio_datos',
-            const [('maxima', 'Máxima'), ('normal', 'Normal'), ('ahorro', 'Ahorro de datos')]),
-        SwitchListTile.adaptive(
-          title: const Text('Reproducción automática'),
-          subtitle: const Text('Al acabar la lista sigue con canciones parecidas', style: estiloSecundario),
-          value: a.sino('autoplay'), onChanged: (v) => _sino('autoplay', v),
-        ),
-        SwitchListTile.adaptive(
-          title: const Text('Transiciones como un DJ'),
-          subtitle: const Text('Recorta los silencios al pasar de canción para que la siguiente entre justo a tiempo',
-              style: estiloSecundario),
-          value: a.sino('transicion_dj'), onChanged: (v) => _sino('transicion_dj', v),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: Esp.lado),
-          child: MezclaDjControles(
-            alAbrirMezclador: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const MezcladorPagina())),
-          ),
-        ),
-        SwitchListTile.adaptive(
-          title: const Text('Apagar la música poco a poco'),
-          subtitle: const Text('Con el temporizador para dormir, el volumen baja en los últimos 30 segundos',
-              style: estiloSecundario),
-          value: a.sino('apagado_suave'), onChanged: (v) => _sino('apagado_suave', v),
-        ),
-        // la canción de fondo de los perfiles de donadores (premium/cancion_perfil_ui.dart)
-        const AjusteCancionesPerfiles(),
-        SwitchListTile.adaptive(
-          title: const Text('Preferir lo descargado'),
-          subtitle: const Text('Si la tienes en el teléfono, suena desde ahí (sin gastar datos)', style: estiloSecundario),
-          value: a.sino('preferir_descargado'), onChanged: (v) => _sino('preferir_descargado', v),
-        ),
-        SwitchListTile.adaptive(
-          title: const Text('Saltar partes sin música'),
-          subtitle: const Text('Intros habladas y silencios en las canciones (SponsorBlock)', style: estiloSecundario),
-          value: a.sino('sponsorblock'), onChanged: (v) => _sino('sponsorblock', v),
-        ),
-        SwitchListTile.adaptive(
-          title: const Text('Saltar patrocinios en los videos'),
-          value: a.sino('sponsorblock_videos'), onChanged: (v) => _sino('sponsorblock_videos', v),
-        ),
-
         // en el navegador no hay descargas ni calidad de video propia (es el reproductor de YouTube)
         if (!kIsWeb) ...[
-        _seccion('Video'),
-        _opcion('Calidad del video', 'calidad_video', const [
-          ('maxima', 'La mejor posible'), ('2160', '4K'), ('1440', '1440p'), ('1080', '1080p'),
-          ('720', '720p'), ('480', '480p'), ('360', '360p'),
-        ]),
-        _opcion('Formato del video', 'codec_video', const [
-          ('auto', 'Automático (el más eficiente)'), ('sin_av1', 'Sin AV1 (teléfonos más antiguos)'),
-          ('compatible', 'Máxima compatibilidad (H.264)'),
-        ]),
-
-        _seccion('Descargas'),
+        _seccion('Datos y almacenamiento'),
         _opcion('Formato del audio', 'formato_audio', const [
           ('mp3', 'MP3'), ('m4a', 'M4A / AAC'), ('opus', 'OPUS'), ('flac', 'FLAC'), ('wav', 'WAV'),
         ]),
@@ -560,7 +521,46 @@ class _AjustesPaginaState extends State<AjustesPagina> {
             ('150', '150 MB'), ('300', '300 MB'), ('600', '600 MB'), ('1000', '1 GB'),
           ], ayuda: 'cuando se llena se borra lo más antiguo'),
 
+        _seccion('Video'),
+        _opcion('Calidad del video', 'calidad_video', const [
+          ('maxima', 'La mejor posible'), ('2160', '4K'), ('1440', '1440p'), ('1080', '1080p'),
+          ('720', '720p'), ('480', '480p'), ('360', '360p'),
+        ]),
+        _opcion('Formato del video', 'codec_video', const [
+          ('auto', 'Automático (el más eficiente)'), ('sin_av1', 'Sin AV1 (teléfonos más antiguos)'),
+          ('compatible', 'Máxima compatibilidad (H.264)'),
+        ]),
+
         ],
+
+        if (kIsWeb && !SesionMedios.esTelefono) ...[
+          _seccion('Teclado'),
+          ListTile(
+            leading: const Icon(Icons.keyboard_rounded, color: C.texto2),
+            title: const Text('Atajos del teclado'),
+            subtitle: const Text('Pulsa ? en cualquier pantalla para verlos', style: estiloSecundario),
+            onTap: () => AtajosTeclado.mostrar(context),
+          ),
+        ],
+        _seccion('Cuenta y privacidad'),
+        ListTile(
+          leading: const Icon(Icons.shield_outlined, color: C.texto2),
+          title: const Text('Tus datos y privacidad'),
+          subtitle: const Text('Datos anónimos, términos, política de privacidad y eliminar tu cuenta',
+              style: estiloSecundario),
+          trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PrivacidadPagina())),
+        ),
+        const AjusteAvisoErrores(),
+        if (VigiaLogros.vigente != null) EntradaLogros(vigia: VigiaLogros.vigente!),
+        ListTile(
+          leading: const Icon(Icons.backup_rounded, color: C.texto2),
+          title: const Text('Copia de seguridad'),
+          subtitle: const Text('Guarda todo en un archivo y recupéralo en otro teléfono o en la PC',
+              style: estiloSecundario),
+          trailing: const Icon(Icons.chevron_right_rounded, color: C.texto3),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CopiaSeguridadPagina())),
+        ),
 
         _seccion('General'),
         _opcion('País del catálogo', 'region', const [
@@ -580,7 +580,7 @@ class _AjustesPaginaState extends State<AjustesPagina> {
           },
         ),
 
-        _seccion('Caudal'),
+        _seccion('Ayuda y acerca de Caudal'),
         ListTile(
           leading: Icon(Icons.favorite_border_rounded, color: C.acento),
           title: const Text('Donar a Caudal'),

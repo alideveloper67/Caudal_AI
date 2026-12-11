@@ -24,6 +24,11 @@ class C {
   /// El fondo de las pantallas: transparente cuando hay algo detrás.
   static Color get fondoVivo => hayFondo ? Colors.transparent : fondo;
 
+  /// Fondo de las barras de arriba: transparente mientras no pasa nada por debajo (se ve tu fondo
+  /// de Caudal) y sólido en cuanto la lista se desliza por debajo, para que no se encime el texto.
+  static Color get barraVivo => WidgetStateColor.resolveWith(
+      (estados) => estados.contains(WidgetState.scrolledUnder) ? fondo.withValues(alpha: 0.97) : fondoVivo);
+
   static Color panel = const Color(0xFF101217);
   static Color superficie = const Color(0xFF14171D);
   static Color superficie2 = const Color(0xFF1B1F27);
@@ -359,7 +364,7 @@ ThemeData temaCaudal() {
   return base.copyWith(
     textTheme: base.textTheme.apply(bodyColor: C.texto, displayColor: C.texto),
     appBarTheme: AppBarTheme(
-      backgroundColor: Colors.transparent,
+      backgroundColor: C.barraVivo,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,

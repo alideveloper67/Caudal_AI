@@ -4,21 +4,27 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 
+import '../../nucleo/aviso_errores.dart';
+import '../../nucleo/bloqueo_youtube.dart';
+import '../../nucleo/catalogo.dart';
 import '../../nucleo/coleccion.dart' show Json;
 import '../../nucleo/dedicatorias.dart';
+import '../../nucleo/elegir_letra.dart';
 import '../../nucleo/juegos_musicales.dart';
 import '../../nucleo/streams.dart' show Fuente;
 import '../../reproduccion/jugador.dart';
 import '../../reproduccion/reproductor.dart';
+import '../../reproduccion/sin_internet.dart' show esFalloDeRed;
 import '../premium/dedicatoria_ui.dart' show controlDeReproductor;
 import '../servicios.dart';
 import '../tema.dart';
 import 'adivina_pagina.dart';
+import 'descubrir_pagina.dart';
 import 'duelos_pagina.dart';
 import 'retos_escucha_pagina.dart';
 
 /// «Jugar»: la puerta a los tres juegos musicales de la Comunidad (Adivina la canción, Duelos de
-/// canciones y Retos de escucha), con lo que espera tu turno y tus insignias.
+/// canciones y Retos de escucha) y a «Descubrir», con lo que espera tu turno y tus insignias.
 
 // ============================================================ lo común de los juegos
 
@@ -31,6 +37,13 @@ class ColorJuego {
   static const duelosB = Color(0xFF8C6CFF); // violeta: la de abajo
   static const retos = Color(0xFF2BD576); // verde: el progreso
   static const retosHondo = Color(0xFF0C4A2C);
+  static const descubrir = Color(0xFF38BDF8); // celeste: lo nuevo
+
+  /// El fondo de color entero de una partida de Adivina (un ciruela hondo del rosa del juego).
+  static const adivinaFondo = Color(0xFF2A0B1D);
+
+  /// Las opciones y paneles sobre ese fondo.
+  static const adivinaPanel = Color(0xFF3F1430);
 }
 
 /// La API de los juegos con la sesión de la cuenta abierta (null si no hay cuenta).
@@ -54,12 +67,68 @@ abstract class FragmentoJuego {
   void parar();
 }
 
+/// Por qué no sonó un fragmento.
+enum FalloFragmento {
+  /// Sin internet o la red se cortó.
+  sinRed,
+
+  /// YouTube frenó la conexión o el video pide confirmar la edad (bloqueo_youtube.dart).
+  bloqueo,
+
+  /// Video borrado, privado o no disponible en el país.
+  noDisponible,
+
+  /// Buscar el enlace de sonido tardó demasiado.
+  tiempo,
+
+  /// El motor de sonido aparte no se pudo crear.
+  motor,
+
+  /// El motor no pudo abrir el enlace.
+  abrir,
+
+  /// Abrió, pero no empezó a sonar.
+  noArranca,
+
+  /// Otra cosa.
+  otro,
+}
+
+/// Lo que se anota en el aviso de errores cuando un fragmento no suena (sin datos de la persona: solo el
+/// motivo, el video del juego y el primer renglón del error).
+class ErrorFragmento implements Exception {
+  const ErrorFragmento(this.motivo, this.videoId, [this.detalle = '']);
+  final FalloFragmento motivo;
+  final String videoId, detalle;
+  @override
+  String toString() => 'Adivina: el fragmento no sonó (${motivo.name}) · $videoId${detalle.isEmpty ? '' : ' · $detalle'}';
+}
+
+/// El motivo de un error al buscar o abrir el sonido.
+FalloFragmento motivoDeFallo(Object e) {
+  if (e is TimeoutException) return FalloFragmento.tiempo;
+  if (bloqueoDeYoutube(e) != null) return FalloFragmento.bloqueo;
+  if (esFalloDeRed(e)) return FalloFragmento.sinRed;
+  if (RegExp(r'unplayable|unavailable|not available|private|removed|deleted|terminated|copyright|ninguna pista|'
+          r'no dio ninguna|no disponible|VideoUnavailable|VideoRequiresPurchase', caseSensitive: false)
+      .hasMatch('$e')) {
+    return FalloFragmento.noDisponible;
+  }
+  return FalloFragmento.otro;
+}
+
 /// El de verdad: un motor de sonido APARTE del reproductor de Caudal (como el tono del despertador).
 ///
 /// Así el fragmento no pasa por el reproductor: no sale con su título ni su carátula en la notificación,
 /// la pantalla de bloqueo ni los controles multimedia (eso regalaría la respuesta de «Adivina la
 /// canción»), no entra al historial de escuchas, ni a «Escuchando ahora», ni a los logros, ni a los
 /// retos de escucha. La música que sonaba se pausa al empezar y vuelve a sonar al salir ([parar]).
+///
+/// Nunca se queda colgado: cada paso (pausar la música, buscar el enlace, abrir, arrancar) tiene su
+/// tiempo límite. Si el enlace falla, se prueba otra vez empezando por otro cliente de YouTube y, si el
+/// video no se puede oír (borrado, con restricción de edad, bloqueado), otra subida de LA MISMA canción
+/// (como hace el reproductor principal). Si aun así no suena, [ultimoFallo] dice por qué y se anota en
+/// el aviso de errores.
 class FragmentoAparte implements FragmentoJuego {
   FragmentoAparte({
     required this.resolver,
@@ -67,20 +136,65 @@ class FragmentoAparte implements FragmentoJuego {
     required this.musicaSonando,
     required this.pausarMusica,
     required this.reanudarMusica,
-    this.esperaMaxima = const Duration(seconds: 15),
+    this.resolverOtraVez,
+    this.buscarOtra,
+    this.alFallar,
+    this.esperaMaxima = const Duration(seconds: 10),
+    this.esperaPaso = const Duration(seconds: 3),
+    this.esperaArranque = const Duration(seconds: 6),
   });
 
   /// El enlace de sonido de un video (solo audio).
   final Future<Fuente> Function(String videoId) resolver;
+
+  /// Lo mismo, empezando por otro cliente de YouTube (segundo intento).
+  final Future<Fuente> Function(String videoId)? resolverOtraVez;
+
+  /// Otra subida de la misma canción (null si no hay).
+  final Future<String?> Function(Json pista, String malo)? buscarOtra;
+
+  /// Para anotar por qué no sonó (en la app: el aviso de errores).
+  final void Function(ErrorFragmento e)? alFallar;
+
   final Jugador Function() crearMotor;
   final bool Function() musicaSonando;
   final Future<void> Function() pausarMusica;
   final Future<void> Function() reanudarMusica;
+
+  /// Lo más que se espera el enlace de sonido.
   final Duration esperaMaxima;
+
+  /// Lo más que se espera pausar la música o el motor y abrir el enlace.
+  final Duration esperaPaso;
+
+  /// Con el enlace abierto, lo más que se espera a que empiece a sonar.
+  final Duration esperaArranque;
 
   Jugador? _motor;
   int _gen = 0;
   bool _pausamos = false;
+
+  /// Por qué no sonó el último fragmento (null si sonó).
+  FalloFragmento? ultimoFallo;
+
+  /// Enlaces ya pedidos por adelantado (la siguiente canción se busca mientras se ve el resultado).
+  final Map<String, Future<Fuente>> _listas = {};
+
+  /// Videos que no se pueden oír → la otra subida que sí ('' = no hay otra).
+  final Map<String, String> _alterno = {};
+
+  /// Busca ya el sonido de [pista] para que, al tocarle, empiece al momento.
+  void precargar(Json pista) {
+    final vid = '${pista['video_id'] ?? ''}';
+    if (vid.isEmpty || _listas.containsKey(vid)) return;
+    if (_listas.length > 4) _listas.remove(_listas.keys.first);
+    final f = resolver(_alterno[vid]?.isNotEmpty == true ? _alterno[vid]! : vid).timeout(esperaMaxima);
+    f.catchError((Object _) {
+      _listas.remove(vid);
+      return Future<Fuente>.error('');
+    }).ignore();
+    _listas[vid] = f;
+  }
 
   /// El de la app. Null en la web: allí el único que suena canciones de YouTube es el reproductor
   /// principal, que enseñaría la canción.
@@ -91,6 +205,14 @@ class FragmentoAparte implements FragmentoJuego {
       final r = s.reproductor;
       return FragmentoAparte(
         resolver: (vid) => s.streams.resolver(vid, video: false),
+        resolverOtraVez: (vid) {
+          s.streams.olvidar(vid);
+          return s.streams.resolver(vid, video: false, intento: 1);
+        },
+        buscarOtra: (pista, malo) => ElegirLetra.buscarOtraSubida(pista, malo,
+            (texto, filtro) => Catalogo.buscar(texto, filtro: filtro, limite: 8).timeout(const Duration(seconds: 8))),
+        alFallar: (e) => AvisoErrores.capturar(e, StackTrace.fromString('adivina_fragmento:${e.motivo.name}'),
+            origen: 'adivina_fragmento'),
         crearMotor: Jugador.crearAparte,
         musicaSonando: () => r.estado == EstadoRepro.sonando || r.estado == EstadoRepro.cargando,
         pausarMusica: r.pausar,
@@ -104,41 +226,148 @@ class FragmentoAparte implements FragmentoJuego {
   @visibleForTesting
   Jugador? get motor => _motor;
 
+  /// Corta el fragmento en curso (p. ej. porque la canción se cambia por otra) sin devolver la música.
+  void cancelar() {
+    _gen++;
+    final m = _motor;
+    if (m != null) unawaited(m.pause().timeout(esperaPaso).catchError((_) {}));
+  }
+
+  /// Busca el enlace: el pedido por adelantado, si lo hay; si falla, otra vez con otro cliente; si el
+  /// video no se puede oír, otra subida de la misma canción.
+  Future<Fuente> _fuente(Json pista, String vid, int gen) async {
+    final conocido = _alterno[vid];
+    final usar = conocido != null && conocido.isNotEmpty ? conocido : vid;
+    Object? fallo;
+    try {
+      return await (_listas.remove(vid) ?? resolver(usar)).timeout(esperaMaxima);
+    } catch (e) {
+      fallo = e;
+    }
+    if (gen != _gen) throw fallo;
+    var motivo = motivoDeFallo(fallo);
+    if (motivo == FalloFragmento.sinRed) throw fallo;
+    // otro intento empezando por otro cliente (YouTube falla a ratos sin motivo)
+    final otraVez = resolverOtraVez;
+    if (otraVez != null && motivo != FalloFragmento.noDisponible) {
+      try {
+        return await otraVez(usar).timeout(esperaMaxima);
+      } catch (e) {
+        fallo = e;
+        motivo = motivoDeFallo(e);
+      }
+      if (gen != _gen) throw fallo;
+    }
+    // no se puede oír ese video: otra subida de la misma canción
+    final buscar = buscarOtra;
+    if (buscar != null && conocido == null &&
+        (motivo == FalloFragmento.noDisponible || motivo == FalloFragmento.bloqueo || motivo == FalloFragmento.otro)) {
+      String? otro;
+      try {
+        otro = await buscar(pista, vid).timeout(esperaMaxima);
+      } catch (_) {}
+      _alterno[vid] = otro ?? '';
+      if (gen != _gen) throw fallo;
+      if (otro != null && otro.isNotEmpty) {
+        return resolver(otro).timeout(esperaMaxima);
+      }
+    }
+    throw fallo;
+  }
+
+  bool _fallo(FalloFragmento m, String vid, [Object? e]) {
+    ultimoFallo = m;
+    final detalle = e == null ? '' : '${e.runtimeType}: ${'$e'.split('\n').first}';
+    try {
+      alFallar?.call(ErrorFragmento(m, vid, detalle.length > 200 ? detalle.substring(0, 200) : detalle));
+    } catch (_) {}
+    return false;
+  }
+
   @override
   Future<bool> sonar(Json pista, int inicio, Duration largo, {VoidCallback? alEmpezar}) async {
     final gen = ++_gen;
+    ultimoFallo = null;
     final vid = '${pista['video_id'] ?? ''}';
-    if (vid.isEmpty) return false;
+    if (vid.isEmpty) return _fallo(FalloFragmento.otro, '', 'sin video');
+    // lo que sonaba se calla (una sola vez: vuelve al salir del juego); si no contesta, se sigue igual
+    if (!_pausamos && musicaSonando()) {
+      _pausamos = true;
+      try {
+        await pausarMusica().timeout(esperaPaso);
+      } catch (_) {}
+    }
+    final Jugador m;
     try {
-      // lo que sonaba se calla (una sola vez: vuelve al salir del juego)
-      if (!_pausamos && musicaSonando()) {
-        _pausamos = true;
-        await pausarMusica();
-      }
-      final m = _motor ??= crearMotor();
-      await m.pause();
-      final fuente = await resolver(vid).timeout(esperaMaxima);
+      m = _motor ??= crearMotor();
+    } catch (e) {
+      return _fallo(FalloFragmento.motor, vid, e);
+    }
+    try {
+      await m.pause().timeout(esperaPaso);
+    } catch (_) {}
+    if (gen != _gen) return false;
+    final Fuente fuente;
+    try {
+      fuente = await _fuente(pista, vid, gen);
+    } catch (e) {
       if (gen != _gen) return false;
-      await m.open(fuente, inicio: Duration(seconds: inicio < 0 ? 0 : inicio), play: true);
-      var esperado = Duration.zero;
+      return _fallo(motivoDeFallo(e), vid, e);
+    }
+    if (gen != _gen) return false;
+    try {
+      await m.open(fuente, inicio: Duration(seconds: inicio < 0 ? 0 : inicio), play: true).timeout(esperaPaso * 2);
+    } catch (e) {
+      if (gen != _gen) return false;
+      return _fallo(e is TimeoutException ? FalloFragmento.abrir : motivoDeFallo(e) == FalloFragmento.otro
+          ? FalloFragmento.abrir : motivoDeFallo(e), vid, e);
+    }
+    // ¿Ya se OYE? mpv y ExoPlayer dicen «sonando» en cuanto se pide, aunque aún estén cargando el trozo:
+    // antes el fragmento se contaba desde ahí y, con poca señal, se iba casi entero en silencio. Ahora
+    // cuenta solo cuando la posición avanza (o lleva 1,5 s sonando sin cargar, por si el motor no la da).
+    String? errorMotor;
+    StreamSubscription<String>? oyente;
+    try {
+      oyente = m.stream.error.listen((e) => errorMotor ??= e);
+    } catch (_) {}
+    try {
       const paso = Duration(milliseconds: 100);
-      while (!m.state.playing) {
-        if (gen != _gen || esperado >= esperaMaxima) return false;
+      final reloj = Stopwatch()..start();
+      Duration? p0;
+      var quieto = Duration.zero;
+      while (true) {
+        if (gen != _gen) return false;
+        if (errorMotor != null) return _fallo(FalloFragmento.abrir, vid, errorMotor);
+        if (reloj.elapsed >= esperaArranque) return _fallo(FalloFragmento.noArranca, vid);
+        final st = m.state;
+        if (st.playing && !st.buffering) {
+          p0 ??= st.position;
+          quieto += paso;
+          if (st.position - p0 >= const Duration(milliseconds: 200) || quieto >= const Duration(milliseconds: 1500)) break;
+        } else {
+          p0 = null;
+          quieto = Duration.zero;
+        }
         await Future<void>.delayed(paso);
-        esperado += paso;
       }
       if (gen != _gen) return false;
       alEmpezar?.call();
-      var sonado = Duration.zero;
-      while (sonado < largo) {
+      // suena [largo] de canción de verdad (si se atasca, como mucho [largo] + 3 s de reloj)
+      final desde = m.state.position;
+      final tope = Stopwatch()..start();
+      while (m.state.position - desde < largo && tope.elapsed < largo + const Duration(seconds: 3)) {
         await Future<void>.delayed(paso);
-        sonado += paso;
         if (gen != _gen) return true;
+        if (m.state.position < desde) break; // volvió atrás: algo raro, se corta
       }
-      if (gen == _gen) await m.pause();
+      if (gen == _gen) {
+        try {
+          await m.pause().timeout(esperaPaso);
+        } catch (_) {}
+      }
       return true;
-    } catch (_) {
-      return false;
+    } finally {
+      unawaited(oyente?.cancel());
     }
   }
 
@@ -150,8 +379,8 @@ class FragmentoAparte implements FragmentoJuego {
     if (m != null) {
       unawaited(() async {
         try {
-          await m.stop();
-          await m.dispose();
+          await m.stop().timeout(esperaPaso);
+          await m.dispose().timeout(esperaPaso);
         } catch (_) {}
       }());
     }
@@ -361,11 +590,14 @@ class VitrinaJuegos extends StatelessWidget {
 // ============================================================ la página
 
 class JugarPagina extends StatefulWidget {
-  const JugarPagina({super.key, this.api, this.fragmento});
+  const JugarPagina({super.key, this.api, this.fragmento, this.abrirDescubrir});
 
   /// Para las pruebas (en la app se usa la sesión de la cuenta).
   final JuegosApi? api;
   final FragmentoJuego? fragmento;
+
+  /// Para las pruebas: qué hace la tarjeta «Descubrir» (en la app abre DescubrirPagina).
+  final void Function(BuildContext context)? abrirDescubrir;
 
   @override
   State<JugarPagina> createState() => _JugarPaginaState();
@@ -437,13 +669,13 @@ class _JugarPaginaState extends State<JugarPagina> {
               child: ListView(padding: const EdgeInsets.fromLTRB(Esp.lado, Esp.xs, Esp.lado, 40), children: [
                 const Text('Tu oído contra todos', style: estiloTituloPagina),
                 const SizedBox(height: Esp.xs),
-                const Text('Adivina canciones, decide los duelos de la semana y cumple tus retos.', style: estiloSecundario),
+                const Text('Adivina canciones, decide los duelos de la semana, cumple tus retos y descubre música nueva.', style: estiloSecundario),
                 const SizedBox(height: Esp.xl),
                 _TarjetaJuego(
                   titulo: 'Adivina la canción',
                   detalle: _pend.total > 0
                       ? (_pend.total == 1 ? '1 partida espera tu turno' : '${_pend.total} partidas esperan tu turno')
-                      : '5 segundos, 4 opciones. ¿Cuál suena?',
+                      : 'Fácil, normal o difícil: ¿cuál suena?',
                   color: ColorJuego.adivina,
                   globo: _pend.total,
                   dibujo: const BarrasOido(alto: 44),
@@ -470,6 +702,14 @@ class _JugarPaginaState extends State<JugarPagina> {
                   color: ColorJuego.retos,
                   dibujo: _AnilloRetos(fraccion: _retos == null || _retos!.retos.isEmpty ? 0 : _retos!.hechos / _retos!.retos.length),
                   alTocar: () => _abrir(RetosEscuchaPagina(api: widget.api)),
+                ),
+                const SizedBox(height: Esp.m),
+                _TarjetaJuego(
+                  titulo: 'Descubrir',
+                  detalle: 'Canciones nuevas para ti en 15 s. Desliza para quedártelas.',
+                  color: ColorJuego.descubrir,
+                  dibujo: const _Mazo(),
+                  alTocar: () => (widget.abrirDescubrir ?? DescubrirPagina.abrir)(context),
                 ),
                 const SizedBox(height: Esp.entreSecciones),
                 const Text('Tus insignias', style: estiloTituloSeccion),
@@ -591,6 +831,28 @@ class _Versus extends StatelessWidget {
         decoration: BoxDecoration(shape: BoxShape.circle, color: c.withValues(alpha: 0.3), border: Border.all(color: c, width: 2)),
         child: Center(child: Container(width: 6, height: 6, decoration: BoxDecoration(shape: BoxShape.circle, color: c))),
       );
+}
+
+/// Dos tarjetas una sobre otra, la de arriba un poco girada (el mazo de «Descubrir»).
+class _Mazo extends StatelessWidget {
+  const _Mazo();
+
+  Widget _carta(Color c, double giro, {Widget? hijo}) => Transform.rotate(
+        angle: giro,
+        child: Container(
+          width: 34,
+          height: 44,
+          decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(8)),
+          alignment: Alignment.center,
+          child: hijo,
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Stack(alignment: Alignment.center, children: [
+        _carta(ColorJuego.descubrir.withValues(alpha: 0.35), -0.22),
+        _carta(ColorJuego.descubrir, 0.12, hijo: const Icon(Icons.favorite_rounded, size: 18, color: Color(0xFF06283A))),
+      ]);
 }
 
 class _AnilloRetos extends StatelessWidget {

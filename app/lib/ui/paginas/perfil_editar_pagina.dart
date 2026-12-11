@@ -23,6 +23,8 @@ import 'gif_buscador.dart';
 import 'perfil_comun.dart';
 import '../../nucleo/perfil_social.dart';
 import 'perfil_social_ui.dart' show AjustesPerfilSocial;
+import '../../nucleo/redes_perfil.dart';
+import 'redes_perfil_ui.dart' show ControlRedes, EditorRedesPerfil;
 
 /// Editar el perfil propio. Se cierra con `true` si se guardó algo.
 class PerfilEditarPagina extends StatefulWidget {
@@ -44,6 +46,10 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
   final _frase = TextEditingController();
   final _bio = TextEditingController();
   final _artista = TextEditingController();
+  // redes sociales (supabase/redes_perfil.sql); null si el servidor aún no las tiene: no se enseñan
+  final _redes = ControlRedes();
+  bool _redesListas = false;
+  bool _perfilYaGuardado = false; // se guardó el perfil pero fallaron las redes: al salir, el perfil se recarga
   final _genero = TextEditingController();
 
   PerfilEditable? _p;
@@ -76,6 +82,7 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
   @override
   void dispose() {
     _gifs.cerrar();
+    _redes.dispose();
     for (final c in [_nombre, _frase, _bio, _artista, _genero]) {
       c.dispose();
     }
@@ -95,15 +102,21 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
       _cargando = true;
       _error = null;
     });
+    // mis redes, a la vez que el perfil (si fallan, el resto del perfil se edita igual)
+    final usuario = Caudal.leer(context).cuenta.usuario;
+    final redes = RedesPerfilApi.de(social.sesion).de(usuario).catchError((_) => null);
     try {
       final p = await social.miPerfilEditable();
+      final misRedes = await redes;
       if (!mounted) return;
       _nombre.text = p.nombre;
       _frase.text = p.frase;
       _bio.text = p.bio;
       _artista.text = p.artistaFav;
+      if (misRedes != null) _redes.cargar(misRedes);
       setState(() {
         _p = p;
+        _redesListas = misRedes != null;
         _cargando = false;
       });
     } catch (e) {
@@ -305,6 +318,11 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
       _aviso('Escribe un nombre para tu perfil.');
       return;
     }
+    final errorRedes = _redesListas && _redes.cambio ? _redes.revisar() : null;
+    if (errorRedes != null) {
+      _aviso(errorRedes);
+      return;
+    }
     setState(() => _guardando = true);
     try {
       var foto = p.fotoUrl;
@@ -323,6 +341,28 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
         nombre: _nombre.text, frase: _frase.text, bio: _bio.text, artistaFav: _artista.text, fotoUrl: foto, bannerUrl: banner,
       );
       final quedo = await social.guardarPerfil(p);
+      // las redes: el servidor vuelve a revisarlas y guarda solo enlaces limpios
+      if (_redesListas && _redes.cambio) {
+        try {
+          _redes.cargar(await RedesPerfilApi.de(social.sesion).guardar(_redes.valores));
+        } catch (e) {
+          // el perfil ya quedó guardado: se queda en la pantalla para corregir las redes sin volver a subir fotos
+          unawaited(MiFoto.poner(social.yo, quedo.fotoUrl));
+          if (mounted) {
+            setState(() {
+              _p = quedo;
+              _perfilYaGuardado = true;
+              _fotoNueva = null;
+              _fotoQuitada = false;
+              _bannerNuevo = null;
+              _bannerQuitado = false;
+              _guardando = false;
+            });
+            _aviso('Tu perfil se guardó, pero tus redes no: ${Social.error(e)}');
+          }
+          return;
+        }
+      }
       // el botón «Tú» del Inicio enseña tu foto nueva al momento
       unawaited(MiFoto.poner(social.yo, quedo.fotoUrl));
       if (!mounted) return;
@@ -348,7 +388,7 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
     final p = _p;
     if (p == null) return true;
     final cambios = _fotoNueva != null || _fotoQuitada || _bannerNuevo != null || _bannerQuitado || _nombre.text != p.nombre || _frase.text != p.frase || _bio.text != p.bio ||
-        _artista.text != p.artistaFav;
+        _artista.text != p.artistaFav || (_redesListas && _redes.cambio);
     if (!cambios) return true;
     return confirmar(context, '¿Salir sin guardar?', 'Los cambios que hiciste en tu perfil se perderán.', si: 'Salir');
   }
@@ -360,7 +400,7 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
       canPop: false,
       onPopInvokedWithResult: (hecho, _) async {
         if (hecho) return;
-        if (await _salir() && context.mounted) Navigator.of(context).pop(false);
+        if (await _salir() && context.mounted) Navigator.of(context).pop(_perfilYaGuardado);
       },
       child: Scaffold(
         appBar: AppBar(
@@ -426,6 +466,10 @@ class _PerfilEditarPaginaState extends State<PerfilEditarPagina> {
           textInputAction: TextInputAction.done,
           onSubmitted: _agregarGenero,
         ),
+        if (_redesListas) ...[
+          _titulo('Tus redes', detalle: 'Instagram, TikTok, YouTube…'),
+          EditorRedesPerfil(control: _redes),
+        ],
         _titulo('Marco y efecto del nombre'),
         ListenableBuilder(
           listenable: Premium.i,

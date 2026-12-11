@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../nucleo/emisora.dart';
 import '../../nucleo/juntos.dart';
 import '../../nucleo/nube.dart';
+import '../../nucleo/vida_app.dart' show Sondeo;
 import '../comunes.dart';
 import '../emojis.dart';
 import '../servicios.dart';
@@ -226,7 +227,9 @@ class _EmisorasPaginaState extends State<EmisorasPagina> {
   ServidorEmisoras? _srv;
   List<EmisoraResumen>? _lista;
   String? _error;
-  Timer? _refresco;
+  // cada 20 s solo con la lista a la vista (antes seguía con la app en segundo plano o tapada por la
+  // emisora abierta: 180 peticiones por hora); al volver a verse se pone al día en el acto
+  late final Sondeo _refresco = Sondeo(const Duration(seconds: 20), () => _cargar(silencioso: true));
 
   @override
   void didChangeDependencies() {
@@ -234,13 +237,14 @@ class _EmisorasPaginaState extends State<EmisorasPagina> {
     if (_srv == null) {
       _srv = widget.servidor ?? servidorEmisorasDe(context);
       _cargar();
-      _refresco = Timer.periodic(const Duration(seconds: 20), (_) => _cargar(silencioso: true));
+      _refresco.iniciar();
     }
+    _refresco.seguirPantalla(context);
   }
 
   @override
   void dispose() {
-    _refresco?.cancel();
+    _refresco.detener();
     super.dispose();
   }
 
@@ -912,11 +916,10 @@ class _VistaEmisoraState extends State<VistaEmisora> {
   }
 
   Widget _barra() {
-    final mini = _servicios(context)?.reproductor.actual != null;
+    // el mini reproductor no se ve en esta pantalla (el armazón lo esconde): no hace falta dejarle sitio
     return SafeArea(
       top: false,
       child: Container(
-        margin: EdgeInsets.only(bottom: mini ? 74 : 0),
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
         decoration: BoxDecoration(color: C.panel, border: Border(top: BorderSide(color: C.borde))),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -1231,17 +1234,19 @@ class AnilloEnVivo extends StatefulWidget {
 class _AnilloEnVivoState extends State<AnilloEnVivo> with SingleTickerProviderStateMixin {
   EmisoraResumen? _e;
   ServidorEmisoras? _srv;
-  Timer? _refresco;
+  // cada 45 s solo con el anillo a la vista y Caudal en primer plano
+  late final Sondeo _refresco = Sondeo(const Duration(seconds: 45), _mirar);
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _refresco.seguirPantalla(context);
     if (_srv != null || widget.usuario.isEmpty) return;
     _srv = widget.servidor ?? servidorEmisorasDe(context);
     if (_srv == null) return;
     _mirar();
-    _refresco = Timer.periodic(const Duration(seconds: 45), (_) => _mirar());
+    _refresco.iniciar();
   }
 
   @override
@@ -1267,7 +1272,7 @@ class _AnilloEnVivoState extends State<AnilloEnVivo> with SingleTickerProviderSt
 
   @override
   void dispose() {
-    _refresco?.cancel();
+    _refresco.detener();
     _c.dispose();
     super.dispose();
   }

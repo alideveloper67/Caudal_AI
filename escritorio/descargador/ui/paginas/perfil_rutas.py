@@ -9,7 +9,7 @@ En `Ventana._fabricar` basta con:
 Destinos (los que se pasan a ctx.navegar):
     {"pagina": "perfil", "usuario": "ana"}      # sin "usuario" -> mi perfil
     {"pagina": "directorio"}
-    {"pagina": "amigos", "pestana": "solicitudes" | "amigos" | "bloqueados"}
+    {"pagina": "amigos", "pestana": "amigos" | "solicitudes" | "seguidores" | "seguidos" | "bloqueados"}
     {"pagina": "subir_musica"}
     {"pagina": "subir_musica", "precarga": {"ruta_audio", "ruta_portada", "titulo", "artista", "album", "nota"}}
                                                 # ya rellenada (p. ej. un mashup); los derechos los marca la persona
@@ -38,7 +38,7 @@ def fabricar(ctx, destino):
         return PaginaSubirMusica(ctx, precarga=destino.get("precarga"))
     if pag == "comunidad":
         from .comunidad import PaginaComunidad
-        return PaginaComunidad(ctx)
+        return PaginaComunidad(ctx, destacar=destino.get("id"), de=destino.get("usuario"))
     if pag == "revision":
         from .revision import PaginaRevision
         return PaginaRevision(ctx)

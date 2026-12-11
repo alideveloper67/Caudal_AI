@@ -8,7 +8,7 @@ import 'grupos_pagina.dart';
 import 'mascota_pagina.dart';
 import 'moderadores_pagina.dart';
 import 'perfil_comun.dart';
-import 'reto_dj_pagina.dart';
+import 'reportes_moderacion_pagina.dart';
 import 'revision_pagina.dart';
 
 /// «Moderación»: qué módulos tiene esta cuenta, qué puede hacer con cada uno y atajos a sus pantallas.
@@ -70,7 +70,6 @@ class _ModeracionPaginaState extends State<ModeracionPagina> {
         ModuloModeracion.revision => ('Abrir Revisión de música', (_) => const RevisionPagina()),
         ModuloModeracion.grupos => ('Ver grupos', (_) => const ExplorarGruposPagina()),
         ModuloModeracion.mascotas => ('Abrir Mascotita', (_) => const MascotaPagina()),
-        ModuloModeracion.retos => ('Abrir Reto de DJ', (_) => const RetoDjPagina()),
         _ => null,
       };
 
@@ -85,7 +84,8 @@ class _ModeracionPaginaState extends State<ModeracionPagina> {
           ? errorAmable(_error!, _cargar)
           : m == null
               ? const Center(child: CircularProgressIndicator())
-              : !m.modera
+              // (quien solo tenía módulos retirados, como el Reto de DJ, ya no tiene nada que moderar)
+              : !(m.dueno || ModuloModeracion.vigentes.any((x) => m.tiene(x.clave)))
                   ? const Vacio(
                       icono: Icons.shield_outlined,
                       titulo: 'No tienes nada que moderar',
@@ -113,7 +113,7 @@ class _ModeracionPaginaState extends State<ModeracionPagina> {
                               dorado: true,
                             ),
                           ],
-                          for (final x in ModuloModeracion.todos)
+                          for (final x in ModuloModeracion.vigentes)
                             if (m.tiene(x.clave))
                               _Tarjeta(
                                 icono: iconoModulo(x.clave),
@@ -122,11 +122,31 @@ class _ModeracionPaginaState extends State<ModeracionPagina> {
                                 boton: _atajo(x.clave)?.$1,
                                 alPulsar: _atajo(x.clave) == null ? null : () => _ir(_atajo(x.clave)!.$2),
                               ),
-                          if (!m.dueno && m.modulos.length < ModuloModeracion.todos.length) ...[
+                          // lo reportado que espera revisión
+                          if (m.tiene(ModuloModeracion.revision))
+                            _Tarjeta(
+                              icono: Icons.auto_stories_rounded,
+                              titulo: ReportesModeracionPagina.titulo(TipoReportes.destacadas),
+                              texto: 'Las historias destacadas que la gente reportó. Con 3 reportes se ocultan solas '
+                                  'hasta que decidas si se quedan o se quitan.',
+                              boton: 'Revisar historias',
+                              alPulsar: () => _ir((_) => const ReportesModeracionPagina(tipo: TipoReportes.destacadas)),
+                            ),
+                          if (m.dueno)
+                            _Tarjeta(
+                              icono: Icons.wallpaper_rounded,
+                              titulo: ReportesModeracionPagina.titulo(TipoReportes.fondos),
+                              texto: 'Los fondos propios (GIF) de donadores que la gente reportó. Con 3 reportes se '
+                                  'ocultan solos hasta que decidas. Solo los dueños de Caudal los revisan.',
+                              boton: 'Revisar fondos',
+                              alPulsar: () => _ir((_) => const ReportesModeracionPagina(tipo: TipoReportes.fondos)),
+                              dorado: true,
+                            ),
+                          if (!m.dueno && ModuloModeracion.vigentes.any((x) => !m.tiene(x.clave))) ...[
                             const SizedBox(height: Esp.s),
                             Text(
                               'No tienes: ${[
-                                for (final x in ModuloModeracion.todos)
+                                for (final x in ModuloModeracion.vigentes)
                                   if (!m.tiene(x.clave)) x.nombre
                               ].join(', ')}. Si necesitas alguno, pídeselo a un dueño de Caudal.',
                               style: estiloDetalle,

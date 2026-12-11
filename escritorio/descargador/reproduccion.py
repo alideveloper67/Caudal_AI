@@ -732,7 +732,12 @@ class EstadoSesion:
     guardado lleva un número y nunca se pisa uno más nuevo con uno más viejo."""
 
     def __init__(self):
+        # `cerrojo` solo protege los números (lo toma la interfaz: nunca se tiene mientras se escribe);
+        # `escritor` pone en fila las escrituras al disco (solo lo toman los hilos que escriben y el
+        # guardado final). Antes un solo cerrojo cubría también la escritura y la interfaz esperaba al
+        # disco al pedir un número nuevo: hasta 1,8 s en trabones.txt con un disco lento.
         self.cerrojo = threading.Lock()
+        self.escritor = threading.Lock()
         self.gen = 0
         self.escrita = 0
         self.texto = None        # lo último escrito (para no reescribir lo mismo en pausa)
@@ -746,9 +751,10 @@ class EstadoSesion:
 def _escribir_sesion_aparte(estado, archivo, texto, gen):
     """En su hilo, con su propia conexión: escribe la sesión si nadie guardó una más nueva."""
     import sqlite3
-    with estado.cerrojo:
-        if gen <= estado.escrita:
-            return
+    with estado.escritor:
+        with estado.cerrojo:
+            if gen <= estado.escrita:
+                return
         try:
             con = sqlite3.connect(archivo, timeout=15)
             try:
@@ -757,8 +763,9 @@ def _escribir_sesion_aparte(estado, archivo, texto, gen):
                 con.commit()
             finally:
                 con.close()
-            estado.escrita = gen
-            estado.texto = texto
+            with estado.cerrojo:
+                estado.escrita = max(estado.escrita, gen)
+                estado.texto = texto
         except Exception:  # noqa: BLE001 - la próxima vez se reintenta
             pass
 
@@ -2213,12 +2220,21 @@ class Reproductor(QObject):
             umbral = min(30.0, (self._duracion or 60) / 2)
             if self._posicion >= umbral:
                 self._escucha_registrada = True
-                self.coleccion.registrar_escucha(self.actual, self.contexto)
-                try:
-                    from . import recomendador
-                    recomendador.perdonar(self.coleccion, self.actual)
-                except Exception:  # noqa: BLE001
-                    pass
+                # se guarda aparte (con copias: la interfaz puede seguir tocando la pista): en el hilo
+                # de la interfaz este guardado esperaba al disco hasta 3 s (trabones.txt)
+                from .coleccion import guardar_aparte
+                col = self.coleccion
+                pista = dict(self.actual)
+                contexto = dict(self.contexto) if isinstance(self.contexto, dict) else self.contexto
+
+                def contar():
+                    col.registrar_escucha(pista, contexto)
+                    try:
+                        from . import recomendador
+                        recomendador.perdonar(col, pista)
+                    except Exception:  # noqa: BLE001
+                        pass
+                guardar_aparte(contar)
         # temporizador "al terminar esta cancion": baja poco a poco al final
         if self._apagar_al_final and self.ajustes["apagado_suave"] and self._duracion > 0:
             quedan = (self._fin_musica() or self._duracion) - self._posicion
@@ -2854,10 +2870,11 @@ class Reproductor(QObject):
             return
         estado = self._estado_sesion()
         gen = estado.nueva()
-        with estado.cerrojo:
+        with estado.escritor:
             self.coleccion.guardar_estado("sesion", datos)
-            estado.escrita = max(estado.escrita, gen)
-            estado.texto = None
+            with estado.cerrojo:
+                estado.escrita = max(estado.escrita, gen)
+                estado.texto = None
 
     def restaurar_sesion(self):
         datos = self.coleccion.estado("sesion")

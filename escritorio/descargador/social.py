@@ -807,6 +807,19 @@ class Social:
                                 p_desde=desde) or []
         return [subida_limpia(f) for f in filas if isinstance(f, dict)]
 
+    def musica_nueva_ver(self, usuario="", id_subida=None):
+        """Lo que abre el aviso «Beto subió …» (supabase/musica_nueva_avisos.sql): con `id_subida`, esa
+        canción; sin él, lo último que publicó `usuario` (hasta 10). Vacío si ya no se puede ver o el
+        servidor aún no tiene el archivo."""
+        try:
+            filas = self.sesion.rpc("musica_nueva_ver", p_usuario=str(usuario or "").lstrip("@"),
+                                    p_id=id_subida or None) or []
+        except SinConexion:
+            raise
+        except ErrorNube:
+            return []
+        return [subida_limpia(f) for f in filas if isinstance(f, dict)]
+
     # ---- moderación y publicación
     def publica_directo(self):
         """¿Lo que subo se publica sin revisión? Ante la duda, no (se dirá «en revisión»)."""
