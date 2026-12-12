@@ -849,12 +849,12 @@ class SeccionTemporadas extends StatelessWidget {
 
   Widget _caja(BuildContext context, Temporadas s, List<PremioTemporada> premios, Temporada? activa) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Esp.lado, 18, Esp.lado, 4),
+      padding: const EdgeInsets.fromLTRB(Esp.lado, Esp.entreSecciones - 4, Esp.lado, 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           const Expanded(child: Text('Temporadas', style: estiloTituloSeccion)),
           if (propio)
-            TextButton(onPressed: () => HojaTemporadas.abrir(context, servicio: s), child: const Text('Calendario')),
+            TextButton(onPressed: () => HojaTemporadas.abrir(context, servicio: s), child: Text('Calendario', style: TextStyle(fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily))),
         ]),
         if (propio && activa != null) ...[
           const SizedBox(height: 8),

@@ -19,7 +19,6 @@ import '../../nucleo/resumen_anual.dart';
 import '../../nucleo/resumen_comunidad.dart';
 import '../../nucleo/resumen_video.dart';
 import '../servicios.dart';
-import '../tema.dart';
 import 'donar.dart';
 import 'resumen_anual_capitulos.dart';
 
@@ -324,115 +323,153 @@ class _ResumenAnualPaginaState extends State<ResumenAnualPagina> with SingleTick
   @override
   Widget build(BuildContext context) {
     final r = _r;
+    final historia = r != null && r.suficiente;
+    // cada capítulo pinta la pantalla entera de su color (también detrás de las barras y los botones)
+    final fondo = historia ? fondoCapitulo(_capitulos[_i.clamp(0, _capitulos.length - 1)]) : azulAnual;
+    final tinta = tintaSobre(fondo);
     return Scaffold(
-      backgroundColor: fondoAnual,
-      body: SafeArea(
-        child: r == null
-            ? Center(
-                child: _error != null
-                    ? Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center, style: estiloSecundario))
-                    : const CircularProgressIndicator.adaptive())
-            : !r.suficiente
-                ? Stack(children: [_PocasEscuchas(r: r), _cerrar()])
-                : _historia(r),
+      backgroundColor: fondo,
+      body: AnimatedContainer(
+        duration: _quieto ? Duration.zero : const Duration(milliseconds: 280),
+        curve: Curves.easeOut,
+        color: fondo,
+        child: SafeArea(
+          child: r == null
+              ? Center(
+                  child: _error != null
+                      ? Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(_error!,
+                              textAlign: TextAlign.center, style: TextStyle(color: tinta, fontSize: 16, fontWeight: FontWeight.w600)))
+                      : CircularProgressIndicator.adaptive(valueColor: AlwaysStoppedAnimation(tinta)))
+              : !r.suficiente
+                  ? Stack(children: [_PocasEscuchas(r: r, tinta: tinta), _cerrar(tinta)])
+                  : _historia(r, fondo, tinta),
+        ),
       ),
     );
   }
 
-  Widget _cerrar() => Align(
+  Widget _cerrar(Color tinta) => Align(
         alignment: Alignment.topRight,
         child: IconButton(
           tooltip: 'Cerrar',
-          icon: const Icon(Icons.close_rounded, color: Colors.white),
+          icon: Icon(Icons.close_rounded, color: tinta),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
       );
 
-  Widget _historia(ResumenAnual r) {
+  Widget _historia(ResumenAnual r, Color fondo, Color tinta) {
     final caps = _capitulos;
     _i = _i.clamp(0, caps.length - 1);
     final cap = caps[_i];
     final extras = capitulosDe(r, donador: true, comunidad: _comunidad != null).length - caps.length;
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
-        child: Row(children: [
-          Expanded(child: _Barras(total: caps.length, actual: _i, avance: _quieto ? 1 : _reloj.value)),
-          _cerrar(),
-        ]),
-      ),
-      Expanded(
-        child: LayoutBuilder(
-          builder: (context, caja) => GestureDetector(
+    // El capítulo pinta la pantalla entera (su color y sus formas llegan a los bordes); las barras y los
+    // botones van encima, y el contenido del capítulo se aparta de ellos con [TarjetaAnual.margen].
+    const arriba = 56.0;
+    final abajo = 66.0 + (_videoProgreso != null ? 52.0 : 0.0);
+    return Stack(children: [
+      Positioned.fill(
+        child: LayoutBuilder(builder: (context, caja) {
+          final w = caja.maxWidth, h = caja.maxHeight;
+          final medida = lienzoEnPantalla(w, h, arriba, abajo);
+          return GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: (d) => d.localPosition.dx < caja.maxWidth / 3 ? _ir(_i - 1) : _ir(_i + 1),
+            onTapUp: (d) => d.localPosition.dx < w / 3 ? _ir(_i - 1) : _ir(_i + 1),
             onLongPressStart: (_) => _pausar(),
             onLongPressEnd: (_) => _seguir(),
             onVerticalDragEnd: (d) {
               if ((d.primaryVelocity ?? 0) > 300) Navigator.of(context).maybePop();
             },
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: Center(
-                child: AspectRatio(
-                  aspectRatio: anchoLienzo / altoHistoria,
-                  child: FittedBox(
-                    fit: BoxFit.contain,
-                    child: Semantics(
-                      label: '${nombresCapitulo[cap] ?? cap}. Capítulo ${_i + 1} de ${caps.length}',
-                      child: TarjetaAnual(
-                        key: ValueKey(cap),
-                        capitulo: cap,
-                        r: r,
-                        t: _entrada,
-                        donador: _donador,
-                        comunidad: _comunidad,
-                        compartir: _compartir,
-                        interactivo: true,
-                        extrasDonador: extras,
-                        acciones: AccionesAnual(
-                          alMezclar: _mezclar,
-                          alSumar: () => _sumar(true),
-                          alNoSumar: () => _sumar(false),
-                          alDonar: () {
-                            _pausar();
-                            mostrarDonar(context);
-                          },
-                        ),
-                      ),
-                    ),
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: Semantics(
+                label: '${nombresCapitulo[cap] ?? cap}. Capítulo ${_i + 1} de ${caps.length}',
+                child: TarjetaAnual(
+                  key: ValueKey(cap),
+                  capitulo: cap,
+                  r: r,
+                  alto: medida.alto,
+                  margen: medida.margen,
+                  t: _entrada,
+                  fase: _quieto ? 1 : _reloj.value,
+                  donador: _donador,
+                  comunidad: _comunidad,
+                  compartir: _compartir,
+                  interactivo: true,
+                  extrasDonador: extras,
+                  acciones: AccionesAnual(
+                    alMezclar: _mezclar,
+                    alSumar: () => _sumar(true),
+                    alNoSumar: () => _sumar(false),
+                    alDonar: () {
+                      _pausar();
+                      mostrarDonar(context);
+                    },
                   ),
                 ),
               ),
             ),
-          ),
-        ),
+          );
+        }),
       ),
-      if (_videoProgreso != null)
+      Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
           child: Row(children: [
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Preparando tu video…', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                LinearProgressIndicator(value: _videoProgreso, color: C.acento, backgroundColor: Colors.white12),
-              ]),
-            ),
-            TextButton(onPressed: () => setState(() => _cancelarVideo = true), child: const Text('Cancelar')),
+            Expanded(child: _Barras(total: caps.length, actual: _i, avance: _quieto ? 1 : _reloj.value, tinta: tinta)),
+            _cerrar(tinta),
           ]),
         ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-        child: Row(children: [
-          _Accion(Icons.ios_share_rounded, 'Compartir', _ocupado ? null : () => _compartirImagen(cuadrada: false), principal: true),
-          _Accion(Icons.crop_square_rounded, 'Cuadrada', _ocupado ? null : () => _compartirImagen(cuadrada: true)),
-          if (!kIsWeb) _Accion(Icons.download_rounded, 'Guardar', _ocupado ? null : _guardar),
-          if (_donador && !kIsWeb) _Accion(Icons.movie_creation_outlined, 'Video', _ocupado ? null : _video),
-        ]),
-      ),
+        const Spacer(),
+        if (_videoProgreso != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Preparando tu video…', style: TextStyle(color: tinta, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(value: _videoProgreso, color: tinta, backgroundColor: tinta.withValues(alpha: 0.2)),
+                ]),
+              ),
+              TextButton(
+                  onPressed: () => setState(() => _cancelarVideo = true),
+                  style: TextButton.styleFrom(foregroundColor: tinta),
+                  child: const Text('Cancelar')),
+            ]),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+          child: Row(children: [
+            _Accion(Icons.ios_share_rounded, 'Compartir', _ocupado ? null : () => _compartirImagen(cuadrada: false),
+                fondo: fondo, tinta: tinta, principal: true),
+            _Accion(Icons.crop_square_rounded, 'Cuadrada', _ocupado ? null : () => _compartirImagen(cuadrada: true), fondo: fondo, tinta: tinta),
+            if (!kIsWeb) _Accion(Icons.download_rounded, 'Guardar', _ocupado ? null : _guardar, fondo: fondo, tinta: tinta),
+            if (_donador && !kIsWeb)
+              _Accion(Icons.movie_creation_outlined, 'Video', _ocupado ? null : _video, fondo: fondo, tinta: tinta),
+          ]),
+        ),
+      ]),
     ]);
   }
+}
+
+/// Cómo se pinta el lienzo (360 de ancho) en una pantalla de [ancho] x [alto] con [arriba] y [abajo]
+/// tapados por las barras y los botones: su alto y su margen, en medidas del lienzo. Llena la pantalla
+/// entera; solo si lo útil quedara por debajo de [altoMinimoPantalla] se encoge (con bandas del mismo
+/// color a los lados).
+({double alto, EdgeInsets margen}) lienzoEnPantalla(double ancho, double alto, double arriba, double abajo) {
+  if (ancho <= 0 || alto <= 0) return (alto: altoHistoria, margen: EdgeInsets.zero);
+  var escala = ancho / anchoLienzo;
+  var a = alto / escala;
+  if (a - (arriba + abajo) / escala < altoMinimoPantalla) {
+    // no cabe a lo ancho: manda el alto
+    final tapado = (arriba + abajo) / alto;
+    a = altoMinimoPantalla / (1 - tapado.clamp(0.0, 0.6));
+    escala = alto / a;
+  }
+  return (alto: a, margen: EdgeInsets.only(top: arriba / escala, bottom: abajo / escala));
 }
 
 /// El PNG de una tarjeta ya pintada (x3: 360 → 1080 de ancho).
@@ -447,50 +484,59 @@ Future<Uint8List> pngDeTarjeta(RenderRepaintBoundary ro) async {
   }
 }
 
+/// Los botones de abajo, en los colores del capítulo: el principal en negativo, los demás con borde.
+/// Los cuatro miden lo mismo y llevan el icono sobre el texto, así el texto cabe igual en cualquier teléfono.
 class _Accion extends StatelessWidget {
-  const _Accion(this.icono, this.texto, this.alTocar, {this.principal = false});
+  const _Accion(this.icono, this.texto, this.alTocar, {required this.fondo, required this.tinta, this.principal = false});
   final IconData icono;
   final String texto;
   final VoidCallback? alTocar;
+  final Color fondo;
+  final Color tinta;
   final bool principal;
 
   @override
-  Widget build(BuildContext context) => Expanded(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: principal
-              ? FilledButton.icon(
-                  onPressed: alTocar,
-                  icon: Icon(icono, size: 17),
-                  label: FittedBox(fit: BoxFit.scaleDown, child: Text(texto)),
-                  style: FilledButton.styleFrom(
-                      backgroundColor: C.acento,
-                      foregroundColor: C.acentoTexto,
-                      minimumSize: const Size.fromHeight(44),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      shape: const StadiumBorder()),
-                )
-              : OutlinedButton.icon(
-                  onPressed: alTocar,
-                  icon: Icon(icono, size: 17),
-                  label: FittedBox(fit: BoxFit.scaleDown, child: Text(texto)),
-                  style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white24),
-                      minimumSize: const Size.fromHeight(44),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      shape: const StadiumBorder()),
-                ),
+  Widget build(BuildContext context) {
+    final activo = alTocar != null;
+    final frente = principal ? fondo : tinta;
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Material(
+          color: principal ? tinta.withValues(alpha: activo ? 1 : 0.4) : Colors.transparent,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16), side: principal ? BorderSide.none : BorderSide(color: tinta, width: 1.5)),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: alTocar,
+            child: SizedBox(
+              height: 52,
+              child: Opacity(
+                opacity: activo || principal ? 1 : 0.5,
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Icon(icono, size: 19, color: frente),
+                  const SizedBox(height: 2),
+                  Text(texto,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: frente)),
+                ]),
+              ),
+            ),
+          ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 /// Las barras de arriba, una por capítulo: las vistas llenas, la actual llenándose.
 class _Barras extends StatelessWidget {
-  const _Barras({required this.total, required this.actual, required this.avance});
+  const _Barras({required this.total, required this.actual, required this.avance, required this.tinta});
   final int total;
   final int actual;
   final double avance;
+  final Color tinta;
 
   @override
   Widget build(BuildContext context) => Row(children: [
@@ -499,11 +545,11 @@ class _Barras extends StatelessWidget {
             child: Container(
               height: 3,
               margin: const EdgeInsets.symmetric(horizontal: 1.5),
-              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+              decoration: BoxDecoration(color: tinta.withValues(alpha: 0.25), borderRadius: BorderRadius.circular(2)),
               alignment: Alignment.centerLeft,
               child: FractionallySizedBox(
                 widthFactor: i < actual ? 1 : i == actual ? avance.clamp(0.0, 1.0) : 0,
-                child: Container(decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(2))),
+                child: Container(decoration: BoxDecoration(color: tinta, borderRadius: BorderRadius.circular(2))),
               ),
             ),
           ),
@@ -512,18 +558,19 @@ class _Barras extends StatelessWidget {
 
 /// Con muy pocas escuchas el resumen no cuenta nada: se explica con cariño.
 class _PocasEscuchas extends StatelessWidget {
-  const _PocasEscuchas({required this.r});
+  const _PocasEscuchas({required this.r, required this.tinta});
   final ResumenAnual r;
+  final Color tinta;
 
   @override
   Widget build(BuildContext context) => Center(
         child: Padding(
           padding: const EdgeInsets.all(28),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.hourglass_empty_rounded, size: 52, color: C.texto2),
+            Icon(Icons.hourglass_empty_rounded, size: 52, color: tinta),
             const SizedBox(height: 14),
-            const Text('Todavía es pronto para tu resumen',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Colors.white)),
+            Text('Todavía es pronto para tu resumen',
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: -0.6, color: tinta)),
             const SizedBox(height: 8),
             Text(
               r.vacio
@@ -532,7 +579,7 @@ class _PocasEscuchas extends StatelessWidget {
                       '${r.diasConMusica == 1 ? 'día' : 'días'}. Con unas ${ResumenAnual.escuchasMinimas} escuchas en '
                       '${ResumenAnual.diasMinimos} días distintos ya podemos contarte tu año.',
               textAlign: TextAlign.center,
-              style: estiloSecundario,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.35, color: tinta),
             ),
           ]),
         ),

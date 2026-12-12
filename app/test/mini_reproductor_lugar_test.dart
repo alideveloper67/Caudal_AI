@@ -204,11 +204,15 @@ void main() {
       expect(t.getRect(find.byType(IndexedStack)).bottom, closeTo(t.getRect(version).top, 3.5));
     });
 
-    testWidgets('una hoja abierta en la pestaña no mueve el mini', (t) async {
-      await _montar(t);
+    testWidgets('una hoja abierta (una nota, un menú) aparta el mini y al cerrarla vuelve', (t) async {
+      final s = await _montar(t);
       await t.tap(find.text('Hoja Inicio'));
       await t.pumpAndSettle();
       expect(find.text('Una hoja'), findsOneWidget);
+      expect(find.byType(MiniReproductor), findsNothing);
+      expect(s.reproductor.estado, EstadoRepro.sonando, reason: 'la música sigue');
+      Navigator.of(t.element(find.text('Una hoja'))).pop();
+      await t.pumpAndSettle();
       expect(find.byType(MiniReproductor), findsOneWidget);
     });
   });

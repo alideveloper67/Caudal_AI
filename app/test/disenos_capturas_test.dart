@@ -126,6 +126,8 @@ void main() {
       );
 
   testWidgets('capturas de los diseños', (t) async {
+    // las sombras de verdad (en las pruebas salen sin desenfoque y engañan a la vista)
+    if (carpeta != null) debugDisableShadows = false;
     await t.runAsync(() async {
       await _caratula();
       if (carpeta != null) {
@@ -227,5 +229,6 @@ void main() {
     await t.tap(find.bySemanticsLabel('Diseño Cassette'));
     await t.pumpAndSettle();
     await foto(t, llave, 'historia_selector');
+    debugDisableShadows = true;
   });
 }

@@ -872,8 +872,8 @@ enum _Pie {
   nada,
 }
 
-/// Lleva la cuenta de las pantallas apiladas en el navegador de una pestaña. Solo cuentan
-/// las pantallas (no las hojas ni los diálogos: con ellos el mini no se mueve).
+/// Lleva la cuenta de las pantallas y hojas apiladas en el navegador de una pestaña (los diálogos
+/// no cuentan: con ellos el mini no se mueve).
 class VigiaPantallas extends NavigatorObserver {
   VigiaPantallas(this.alCambiar);
   final VoidCallback alCambiar;
@@ -881,7 +881,9 @@ class VigiaPantallas extends NavigatorObserver {
   int pantallas = 0;
 
   void _suma(Route<dynamic>? ruta, int n) {
-    if (ruta is! PageRoute) return;
+    // pantallas y hojas de abajo (una nota, una historia, un menú): el mini se aparta mientras están
+    // abiertas y vuelve al cerrarlas; los diálogos chicos no lo mueven
+    if (ruta is! PageRoute && ruta is! ModalBottomSheetRoute) return;
     pantallas = (pantallas + n).clamp(0, 1 << 20);
     alCambiar();
   }

@@ -12,7 +12,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -28,7 +27,6 @@ import '../../reproduccion/reproductor.dart';
 import '../comunes.dart';
 import '../premium/dedicatoria_ui.dart' show controlDeReproductor, estiloDedicatoria;
 import '../premium/elegir_cancion.dart';
-import '../reproductor/letra_aspecto.dart' show LetraAspecto;
 import '../reproductor/paleta_portada.dart';
 import '../reproductor/traduccion_historia.dart';
 import '../servicios.dart';
@@ -510,124 +508,19 @@ class LienzoHistoria extends StatelessWidget {
             h: h, ms: ms, p: paleta ?? PaletaPortada.neutra, animar: animar && !Ahorro.i.activo, ancho: ancho, alto: alto,
             ligero: ligero));
       }
-      if (nuevo) {
-        return _DisenoHistoria(_Lienzo(
-            h: h, ms: ms, p: paleta ?? PaletaPortada.neutra, animar: animar, ancho: ancho, alto: alto, ligero: ligero));
-      }
-      final k = (math.min(ancho / 400, alto / 711)).clamp(0.35, 1.6);
-      final t = ms / 1000.0;
-      final latido = animar ? 1 + 0.018 * math.sin(t * math.pi * 2 / 0.9) : 1.0;
-      final lado = math.min(ancho * 0.6, alto * 0.34);
-      final i = lineaActiva(h.letra, ms);
-      return ClipRect(
-        child: Stack(fit: StackFit.expand, children: [
-          // fondo: degradado + carátula muy desenfocada
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colores.fondo),
-            ),
-          ),
-          if (h.cancion.miniatura.isNotEmpty && !ligero)
-            Opacity(
-              opacity: h.estilo == 'portada' ? 0.42 : 0.2,
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 38, sigmaY: 38),
-                child: Transform.scale(
-                  scale: 1.6 + (animar ? 0.05 * math.sin(t * 0.4) : 0),
-                  child: Portada(url: h.cancion.miniatura, lado: ancho, alto: alto, radio: 0),
-                ),
-              ),
-            ),
-          // un resplandor del color vivo que respira
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: const Alignment(0, -0.25),
-                  radius: 0.9,
-                  colors: [colores.acento.withValues(alpha: 0.16 + (animar ? 0.06 * math.sin(t * 1.3) : 0)), Colors.transparent],
-                ),
-              ),
-            ),
-          ),
-          // sombra abajo para que la letra siempre se lea
-          const Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0x33000000), Colors.transparent, Color(0x99000000)],
-                  stops: [0, 0.35, 1],
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(26 * k, 92 * k, 26 * k, 120 * k),
-            child: Column(children: [
-              // la carátula se encoge si falta sitio (pantallas chicas, letra grande)
-              Flexible(
-                flex: 5,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: lado, maxHeight: lado),
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: Transform.scale(
-                      scale: latido,
-                      child: LayoutBuilder(
-                        builder: (_, c) => Container(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(22 * k),
-                            boxShadow: [
-                              BoxShadow(color: colores.acento.withValues(alpha: 0.38), blurRadius: 40 * k, spreadRadius: 2 * k),
-                              BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 18 * k, offset: Offset(0, 8 * k)),
-                            ],
-                          ),
-                          child: Portada(url: h.cancion.miniatura, lado: c.maxWidth, radio: 22 * k, icono: Icons.music_note_rounded),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(height: 18 * k),
-              Text(h.cancion.titulo,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 19 * k, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: -0.2)),
-              Text(h.cancion.artista,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 14 * k, fontWeight: FontWeight.w600, color: Colors.white.withValues(alpha: 0.75))),
-              SizedBox(height: 16 * k),
-              Expanded(flex: 6, child: _LetraViva(letra: h.letra, indice: i, ms: ms, k: k, acento: colores.acento, animar: animar)),
-            ]),
-          ),
-          // el texto, como una pegatina sobre la esquina de la carátula (abajo van las respuestas)
-          if (h.texto.isNotEmpty || h.emoji != null)
-            Positioned(
-              left: 18 * k,
-              right: 60 * k,
-              top: 64 * k,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: _Pegatina(texto: h.texto, emoji: h.emoji, k: k, acento: colores.acento, t: animar ? t : 0),
-              ),
-            ),
-        ]),
-      );
+      final lienzo = _Lienzo(
+          h: h, ms: ms, p: paleta ?? PaletaPortada.neutra, animar: animar, ancho: ancho, alto: alto, ligero: ligero);
+      if (nuevo) return _DisenoHistoria(lienzo);
+      // la carátula y los degradados de siempre: su color propio con la misma retícula que los demás
+      return _DisenoClasico(lienzo, colores);
     });
   }
 }
-
 /// La letra del tramo: la línea que suena grande y encendida (palabra a palabra se va llenando), la
 /// anterior apagándose arriba y la siguiente asomando abajo.
 class _LetraViva extends StatelessWidget {
   const _LetraViva({required this.letra, required this.indice, required this.ms, required this.k, required this.acento,
-      required this.animar, this.tinta = Colors.white, this.brillo, this.fuente, this.peso = FontWeight.w900,
+      required this.animar, this.tinta = Colors.white, this.brillo, this.peso = FontWeight.w900,
       this.izquierda = false, this.escala = 1});
   final List<(int, String)> letra;
   final int indice;
@@ -641,7 +534,6 @@ class _LetraViva extends StatelessWidget {
 
   /// El resplandor de la línea que suena; null = el acento si la tinta es blanca, nada si no.
   final Color? brillo;
-  final String? fuente;
   final FontWeight peso;
   final bool izquierda;
   final double escala;
@@ -662,8 +554,8 @@ class _LetraViva extends StatelessWidget {
     final clara = tinta.computeLuminance() > 0.5;
     final resplandor = brillo ?? (clara ? acento : null);
     final alinear = izquierda ? TextAlign.left : TextAlign.center;
-    final grande = TextStyle(fontSize: 26 * k * escala, fontWeight: peso, fontFamily: fuente, height: 1.18,
-        letterSpacing: fuente == null ? -0.3 * escala : 0);
+    final grande = TextStyle(fontSize: 26 * k * escala, fontWeight: peso, height: 1.18,
+        letterSpacing: -0.3 * escala);
     // centrada si cabe; si no (letra muy grande en pantalla chica), se recorta en vez de desbordar
     return LayoutBuilder(
       builder: (_, caja) => SingleChildScrollView(
@@ -678,7 +570,7 @@ class _LetraViva extends StatelessWidget {
         duration: Mov.normal,
         opacity: anterior.isEmpty ? 0 : 0.38,
         child: Text(anterior, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: alinear,
-            style: TextStyle(fontSize: 15 * k * math.max(1, escala * 0.8), fontWeight: FontWeight.w700, fontFamily: fuente, color: tinta)),
+            style: TextStyle(fontSize: 15 * k * math.max(1, escala * 0.8), fontWeight: FontWeight.w700, color: tinta)),
       ),
       SizedBox(height: 10 * k),
       AnimatedSwitcher(
@@ -717,7 +609,7 @@ class _LetraViva extends StatelessWidget {
         duration: Mov.normal,
         opacity: siguiente.isEmpty ? 0 : 0.55,
         child: Text(siguiente, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: alinear,
-            style: TextStyle(fontSize: 16 * k * math.max(1, escala * 0.8), fontWeight: FontWeight.w800, fontFamily: fuente, color: tinta)),
+            style: TextStyle(fontSize: 16 * k * math.max(1, escala * 0.8), fontWeight: FontWeight.w800, color: tinta)),
       ),
     ]),
         ),
@@ -747,43 +639,6 @@ class _Barras extends StatelessWidget {
             ),
           ),
       ]);
-}
-
-/// El texto de la historia como una pegatina inclinada, con su emoji.
-class _Pegatina extends StatelessWidget {
-  const _Pegatina({required this.texto, required this.emoji, required this.k, required this.acento, required this.t});
-  final String texto;
-  final String? emoji;
-  final double k;
-  final Color acento;
-  final double t;
-
-  @override
-  Widget build(BuildContext context) => Transform.rotate(
-        angle: -0.07 + 0.012 * math.sin(t * 1.6),
-        child: Container(
-          padding: EdgeInsets.symmetric(horizontal: 16 * k, vertical: 10 * k),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.95),
-            borderRadius: BorderRadius.circular(18 * k),
-            boxShadow: [
-              BoxShadow(color: acento.withValues(alpha: 0.45), blurRadius: 22 * k),
-              BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 8 * k, offset: Offset(0, 3 * k)),
-            ],
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (emoji != null) Text(emoji!, style: TextStyle(fontSize: 24 * k)),
-            if (emoji != null && texto.isNotEmpty) SizedBox(width: 8 * k),
-            if (texto.isNotEmpty)
-              Flexible(
-                child: Text(texto,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 16 * k, fontWeight: FontWeight.w800, color: const Color(0xFF111318), height: 1.2)),
-              ),
-          ]),
-        ),
-      );
 }
 
 // ============================================================ el visor

@@ -1494,12 +1494,12 @@ class VitrinaMusical extends StatelessWidget {
   Widget build(BuildContext context) {
     if (piezas.isEmpty && !propia) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Esp.lado, 18, Esp.lado, 4),
+      padding: const EdgeInsets.fromLTRB(Esp.lado, Esp.entreSecciones - 4, Esp.lado, 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(child: Text(propia ? 'Mi vitrina' : 'Su vitrina', style: estiloTituloSeccion)),
           if (propia && alEditar != null)
-            TextButton.icon(onPressed: alEditar, icon: const Icon(Icons.edit_rounded, size: 18), label: const Text('Elegir')),
+            TextButton.icon(onPressed: alEditar, icon: const Icon(Icons.edit_rounded, size: 18), label: Text('Elegir', style: TextStyle(fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily))),
         ]),
         const SizedBox(height: 8),
         if (piezas.isEmpty)

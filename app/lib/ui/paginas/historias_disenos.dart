@@ -3,19 +3,23 @@ part of 'historias_ui.dart';
 // ============================================================ los diseños con dibujo propio
 //
 // Los 10 diseños nuevos de las historias (vinilo, neón, cristal, polaroid, ecualizador, cassette,
-// minimal, holograma, revista y ondas). Cada uno es un objeto del mundo de la música, no solo un
-// color: el disco que gira, la cinta con sus carretes, la portada de revista…
+// minimal, holograma, revista y ondas). Cada uno conserva su idea (el disco, la cinta, la foto, el
+// trazo de luz…) pero todos comparten la misma retícula moderna:
 //
-// Rendimiento (60 fps también en teléfonos sencillos): el lienzo se reconstruye en cada cuadro, así
-// que todo lo quieto (fondos, texturas, la carátula, los textos) va dentro de un RepaintBoundary y
-// sus pintores no piden repintarse; solo se repinta lo que se mueve (el disco gira como una capa ya
-// pintada, las barras, los anillos). Nada de BackdropFilter: el «vidrio» va sobre un fondo que ya
-// está desenfocado. Sin animaciones (o en las miniaturas del selector) todo queda quieto.
+//   · una sola familia (la de la app): título grande y apretado, artista más fino, etiquetas
+//     pequeñas en mayúsculas;
+//   · la carátula con esquinas de 22 y una sombra amplia y suave, sin marcos;
+//   · el fondo, un degradado de los tonos de la carátula con un velo oscuro abajo y grano finísimo;
+//   · lo que escribió la persona, en una tarjeta translúcida; la marca «Caudal», pequeña, abajo.
+//
+// Rendimiento (60 fps también en teléfonos sencillos): todo lo quieto (fondos, grano, la carátula,
+// los textos) va dentro de un RepaintBoundary y sus pintores no piden repintarse; solo se repinta lo
+// que se mueve (el disco, las barras, las ondas). Sin animaciones (o en las miniaturas del selector)
+// todo queda quieto y sin desenfoques.
 
-/// Las tipografías de los diseños que no van dentro de la app (se cargan una vez, al usarlas).
-const _fuentesDisenos = ['caveat', 'marker'];
-
-Future<void> cargarFuentesDisenos() => Future.wait([for (final f in _fuentesDisenos) LetraAspecto.cargarFuente(f)]);
+/// Ya no hay tipografías aparte: todos los diseños usan la letra de la app. Se conserva la llamada
+/// (el lienzo y el creador la piden) para no tocar a quien la usa.
+Future<void> cargarFuentesDisenos() async {}
 
 const _tinta = Color(0xFF15161A);
 
@@ -24,9 +28,10 @@ Color _vivo(Color c, {double s = 0.7, double v = 1}) {
   return h.withSaturation(math.max(h.saturation, s)).withValue(math.max(h.value, v)).toColor();
 }
 
-Color _girarTono(Color c, double grados) {
+/// El mismo tono con el brillo como mucho en [v] (para que el blanco siempre se lea encima).
+Color _tope(Color c, double v) {
   final h = HSVColor.fromColor(c);
-  return h.withHue((h.hue + grados) % 360).toColor();
+  return h.withValue(math.min(h.value, v)).toColor();
 }
 
 /// Un acento que se lee sobre papel claro.
@@ -35,37 +40,44 @@ Color _acentoSobreClaro(Color c) {
   return h.withSaturation(math.max(h.saturation, 0.55)).withValue(math.min(h.value, 0.62)).toColor();
 }
 
-Color _papelMinimal(PaletaPortada p) => Color.lerp(const Color(0xFFF6F6F4), p.fondo, 0.07)!;
+Color _papelMinimal(PaletaPortada p) => Color.lerp(const Color(0xFFF6F5F2), p.fondo, 0.06)!;
+
+/// El degradado de la carátula: tres tonos de su color dominante, de más claro arriba a casi negro
+/// abajo (el título y la letra se leen siempre en blanco).
+List<Color> _tonosCaratula(PaletaPortada p, {double luz = 1}) => [
+      _tope(Color.lerp(p.fondo, p.acento, 0.24)!, 0.5 * luz),
+      _tope(Color.lerp(p.fondo, p.contraste, 0.25)!, 0.32 * luz),
+      _tope(Color.lerp(p.fondo, p.contraste, 0.6)!, 0.14),
+    ];
 
 /// Los colores de cada diseño nuevo (el acento tiñe el creador, el botón y las sombras).
 ColoresHistoria _coloresDiseno(String estilo, PaletaPortada p) {
-  final negro = Colors.black;
+  const noche = Color(0xFF08070D);
   switch (estilo) {
-    case 'vinilo':
-      return ColoresHistoria([Color.lerp(p.fondo, negro, 0.62)!, Color.lerp(p.fondo, negro, 0.35)!, Color.lerp(p.contraste, negro, 0.55)!],
-          p.acento);
     case 'neon':
       final n = _vivo(p.acento, s: 0.75);
-      return ColoresHistoria([const Color(0xFF07060D), Color.lerp(const Color(0xFF07060D), n, 0.16)!, const Color(0xFF07060D)], n);
+      return ColoresHistoria([Color.lerp(noche, p.fondo, 0.38)!, Color.lerp(noche, p.fondo, 0.18)!, noche], n);
     case 'cristal':
-      return ColoresHistoria([Color.lerp(p.fondo, negro, 0.2)!, p.fondo, p.contraste], p.acento);
+      return ColoresHistoria(_tonosCaratula(p, luz: 1.15), p.acento);
     case 'polaroid':
-      return ColoresHistoria(const [Color(0xFFB98A5E), Color(0xFF9C6D43), Color(0xFF7D5331)], _vivo(p.acento, s: 0.5, v: 0.9));
+      return ColoresHistoria(_tonosCaratula(p), _vivo(p.acento, s: 0.5, v: 0.9));
     case 'ecualizador':
-      return ColoresHistoria([const Color(0xFF05060A), Color.lerp(p.fondo, negro, 0.45)!, const Color(0xFF05060A)], _vivo(p.acento));
+      return ColoresHistoria(_tonosCaratula(p, luz: 0.8), _vivo(p.acento));
     case 'cassette':
-      return ColoresHistoria([Color.lerp(p.contraste, const Color(0xFF1E1A2E), 0.6)!, Color.lerp(p.fondo, const Color(0xFF2A1F3D), 0.5)!,
-          const Color(0xFF14101C)], _vivo(p.acento, s: 0.6));
+      return ColoresHistoria(_tonosCaratula(p, luz: 0.9), _vivo(p.acento, s: 0.6));
     case 'minimal':
       final papel = _papelMinimal(p);
       return ColoresHistoria([papel, papel, papel], _acentoSobreClaro(p.acento));
     case 'holograma':
-      return const ColoresHistoria([Color(0xFF120E2A), Color(0xFF2B1E5A), Color(0xFF0E1838)], Color(0xFFB8A4FF));
+      const indigo = Color(0xFF241A4E);
+      return ColoresHistoria([for (final c in _tonosCaratula(p)) Color.lerp(c, indigo, 0.45)!],
+          Color.lerp(p.acento, const Color(0xFFB8A4FF), 0.5)!);
     case 'revista':
-      return ColoresHistoria([Color.lerp(p.fondo, negro, 0.45)!, Color.lerp(p.fondo, negro, 0.7)!], p.acento);
+      return ColoresHistoria([_tope(p.fondo, 0.3), _tope(Color.lerp(p.fondo, Colors.black, 0.6)!, 0.14)], p.acento);
+    case 'vinilo':
     case 'ondas':
     default:
-      return ColoresHistoria([Color.lerp(p.fondo, negro, 0.6)!, p.fondo, Color.lerp(p.fondo, negro, 0.6)!], p.acento);
+      return ColoresHistoria(_tonosCaratula(p), p.acento);
   }
 }
 
@@ -90,8 +102,10 @@ class _Lienzo {
   final bool ligero;
 
   late final double k = (math.min(ancho / 400, alto / 711)).clamp(0.35, 1.6).toDouble();
-  late final ColoresHistoria colores =
-      DisenosHistoria.esExclusivo(h.estilo) ? _coloresExclusivo(h.estilo) : _coloresDiseno(h.estilo, p);
+  late final ColoresHistoria colores = ColoresHistoria.de(h.estilo, p);
+
+  /// Lienzos diminutos (menos de 300 de alto): sin tarjeta, sin marca y el título en una línea.
+  bool get compacto => alto < 300;
 
   /// El tiempo de lo que es solo adorno (sin animaciones se queda quieto).
   double get tm => animar ? ms / 1000.0 : 2.2;
@@ -100,11 +114,18 @@ class _Lienzo {
   double get avance => (ms / math.max(1, h.largo.inMilliseconds)).clamp(0.0, 1.0);
 
   /// Arriba: las barras de progreso y quién es. Abajo: responder / «Visto por» y las etiquetas.
-  double get arriba => 86 * k;
-  double get abajo => (118 + (h.etiquetas.isNotEmpty ? 40 : 0)) * k;
+  double get arriba => 76 * k;
+  double get abajo => (100 + (h.etiquetas.isNotEmpty ? 36 : 0)) * k;
 
   /// Golpe del bombo simulado (125 pulsaciones por minuto), de 1 a 0.
   double get golpe => animar ? math.pow(1 - ((ms / 480.0) % 1), 3).toDouble() : 0;
+
+  /// «0:05 / 0:15».
+  String get tiempo {
+    final s = (ms / 1000).floor().clamp(0, 5999);
+    String mmss(int x) => '${x ~/ 60}:${(x % 60).toString().padLeft(2, '0')}';
+    return '${mmss(s)} / ${mmss(h.largo.inSeconds)}';
+  }
 
   String get url => h.cancion.miniatura;
   bool get conTexto => h.texto.isNotEmpty || h.emoji != null;
@@ -134,58 +155,54 @@ class _DisenoHistoria extends StatelessWidget {
   }
 }
 
-/// La letra viva con los colores y la tipografía de un diseño.
-Widget _letra(_Lienzo l,
-        {Color tinta = Colors.white,
-        Color? brillo,
-        String? fuente,
-        FontWeight peso = FontWeight.w900,
-        bool izquierda = false,
-        double escala = 1,
-        Color? acento}) =>
+// ============================================================ el estilo común
+
+const _meses = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+
+String _fechaCorta(DateTime f) => '${f.day} ${_meses[f.month - 1]} ${f.year}';
+
+TextStyle _estiloTitulo(double k, Color tinta, {double tam = 36}) =>
+    TextStyle(fontSize: tam * k, fontWeight: FontWeight.w800, height: 1.05, letterSpacing: -0.5 * k, color: tinta);
+
+TextStyle _estiloArtista(double k, Color tinta) =>
+    TextStyle(fontSize: 17 * k, fontWeight: FontWeight.w500, height: 1.25, color: tinta.withValues(alpha: 0.75));
+
+TextStyle _estiloEtiqueta(double k, Color tinta, {double alfa = 0.6}) => TextStyle(
+    fontSize: 11 * k,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 1.2 * k,
+    height: 1.2,
+    color: tinta.withValues(alpha: alfa),
+    fontFeatures: const [FontFeature.tabularFigures()]);
+
+/// La sombra de todas las piezas: amplia, baja y suave.
+List<BoxShadow> _sombraSuave(double k, {double alfa = 0.35}) =>
+    [BoxShadow(color: Colors.black.withValues(alpha: alfa), blurRadius: 40 * k, offset: Offset(0, 18 * k))];
+
+/// La letra viva con los colores de un diseño: sin resplandores, peso firme.
+Widget _letra(_Lienzo l, {Color tinta = Colors.white, bool izquierda = false, double escala = 0.92, Color? acento}) =>
     _LetraViva(
       letra: l.h.letra,
       indice: lineaActiva(l.h.letra, l.ms),
       ms: l.ms,
       k: l.k,
-      acento: acento ?? brillo ?? l.colores.acento,
+      acento: acento ?? l.colores.acento,
       animar: l.animar,
       tinta: tinta,
-      brillo: brillo,
-      fuente: fuente,
-      peso: peso,
+      brillo: Colors.transparent,
+      peso: FontWeight.w800,
       izquierda: izquierda,
       escala: escala,
     );
 
-/// El texto y el emoji de la historia, con la forma que le dé cada diseño.
-class _Rotulo extends StatelessWidget {
-  const _Rotulo({required this.l, required this.estilo, this.decoracion, this.padding, this.angulo = 0, this.lineas = 2});
-  final _Lienzo l;
-  final TextStyle estilo;
-  final Decoration? decoracion;
-  final EdgeInsets? padding;
-  final double angulo;
-  final int lineas;
-
-  @override
-  Widget build(BuildContext context) {
-    final h = l.h;
-    final k = l.k;
-    final fila = Row(mainAxisSize: MainAxisSize.min, children: [
-      if (h.emoji != null) Text(h.emoji!, style: TextStyle(fontSize: (estilo.fontSize ?? 16) * 1.25)),
-      if (h.emoji != null && h.texto.isNotEmpty) SizedBox(width: 7 * k),
-      if (h.texto.isNotEmpty)
-        Flexible(child: Text(h.texto, maxLines: lineas, overflow: TextOverflow.ellipsis, style: estilo)),
-    ]);
-    final caja = Container(
-      padding: padding ?? EdgeInsets.symmetric(horizontal: 14 * k, vertical: 8 * k),
-      decoration: decoracion,
-      child: fila,
+/// Un cuadrado lo más grande posible dentro de lo que quede (nunca desborda).
+Widget _cuadrado({double maximo = double.infinity, Alignment alinear = Alignment.center, required Widget Function(double lado) hijo}) =>
+    LayoutBuilder(
+      builder: (_, c) {
+        final lado = math.max(0.0, math.min(math.min(c.maxWidth, c.maxHeight), maximo));
+        return Align(alignment: alinear, heightFactor: 1, child: SizedBox(width: lado, height: lado, child: lado < 4 ? null : hijo(lado)));
+      },
     );
-    return RepaintBoundary(child: angulo == 0 ? caja : Transform.rotate(angle: angulo, child: caja));
-  }
-}
 
 class _Fondo extends StatelessWidget {
   const _Fondo(this.colores, {this.vertical = true});
@@ -206,7 +223,47 @@ class _Fondo extends StatelessWidget {
       );
 }
 
-/// Sombra arriba y abajo para que las barras, los nombres y el pie se lean sobre fondos claros.
+/// El fondo moderno: el degradado, el grano finísimo y el velo oscuro abajo (y arriba, apenas, para
+/// las barras de progreso).
+class _FondoModerno extends StatelessWidget {
+  const _FondoModerno(this.l, {this.colores, this.velo = 1, this.grano = true});
+  final _Lienzo l;
+  final List<Color>? colores;
+  final double velo;
+  final bool grano;
+
+  @override
+  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
+        _Fondo(colores ?? l.colores.fondo),
+        if (grano && !l.ligero) const RepaintBoundary(child: CustomPaint(painter: _PintorGranoFino())),
+        if (velo > 0) _VeloLectura(arriba: l.arriba * 1.3, abajo: l.alto * 0.5, fuerza: velo),
+      ]);
+}
+
+/// Grano de película finísimo (3,5 %): puntitos claros y oscuros, pintados una sola vez.
+class _PintorGranoFino extends CustomPainter {
+  const _PintorGranoFino();
+  static const alfa = 0.035;
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final azar = math.Random(11);
+    final claros = Path();
+    final oscuros = Path();
+    final n = (s.width * s.height / 60).clamp(400, 40000).toInt();
+    for (var i = 0; i < n; i++) {
+      final r = Rect.fromLTWH(azar.nextDouble() * s.width, azar.nextDouble() * s.height, 1.1, 1.1);
+      (i.isEven ? claros : oscuros).addRect(r);
+    }
+    canvas.drawPath(claros, Paint()..color = Colors.white.withValues(alpha: alfa));
+    canvas.drawPath(oscuros, Paint()..color = Colors.black.withValues(alpha: alfa * 1.6));
+  }
+
+  @override
+  bool shouldRepaint(_PintorGranoFino old) => false;
+}
+
+/// Sombra arriba y abajo para que las barras, los nombres, el pie y la letra se lean.
 class _VeloLectura extends StatelessWidget {
   const _VeloLectura({required this.arriba, required this.abajo, this.fuerza = 1});
   final double arriba;
@@ -225,7 +282,7 @@ class _VeloLectura extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                        colors: [Colors.black.withValues(alpha: 0.34 * fuerza), Colors.transparent]),
+                        colors: [Colors.black.withValues(alpha: 0.28 * fuerza), Colors.transparent]),
                   ),
                 ),
               ),
@@ -248,154 +305,262 @@ class _VeloLectura extends StatelessWidget {
       );
 }
 
-/// Un cuadrado lo más grande posible dentro de lo que quede (nunca desborda).
-Widget _cuadrado({double maximo = double.infinity, required Widget Function(double lado) hijo}) => LayoutBuilder(
-      builder: (_, c) {
-        final lado = math.max(0.0, math.min(math.min(c.maxWidth, c.maxHeight), maximo));
-        return Center(child: SizedBox(width: lado, height: lado, child: lado < 4 ? null : hijo(lado)));
-      },
-    );
+/// La carátula: esquinas de 22 y la sombra amplia. Nada de marcos.
+class _Caratula extends StatelessWidget {
+  const _Caratula(this.l, {required this.lado, this.alfaSombra = 0.35});
+  final _Lienzo l;
+  final double lado;
+  final double alfaSombra;
+  static const radio = 22.0;
 
-TextStyle _blanca(double tam, {FontWeight peso = FontWeight.w800, String? fuente, double alfa = 1, double espacio = 0,
-        List<Shadow>? sombras, double? alto}) =>
-    TextStyle(
-      fontSize: tam,
-      fontWeight: peso,
-      fontFamily: fuente,
-      color: Colors.white.withValues(alpha: alfa),
-      letterSpacing: espacio,
-      height: alto,
-      shadows: sombras,
-    );
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(radio * l.k), boxShadow: _sombraSuave(l.k, alfa: alfaSombra)),
+        child: RepaintBoundary(child: Portada(url: l.url, lado: lado, radio: radio * l.k, icono: Icons.music_note_rounded)),
+      );
+}
 
+/// La etiqueta pequeña, el título grande y el artista.
+class _Titulos extends StatelessWidget {
+  const _Titulos(this.l, {this.etiqueta, this.tinta = Colors.white, this.izquierda = false, this.colorEtiqueta, this.tam = 36});
+  final _Lienzo l;
+  final String? etiqueta;
+  final Color tinta;
+  final bool izquierda;
+  final Color? colorEtiqueta;
+  final double tam;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = l.k;
+    final alinear = izquierda ? TextAlign.left : TextAlign.center;
+    return RepaintBoundary(
+      child: SizedBox(
+        width: double.infinity,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: izquierda ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+          children: [
+            if (etiqueta != null && !l.compacto) ...[
+              Text(etiqueta!.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: alinear,
+                  style: _estiloEtiqueta(k, colorEtiqueta ?? tinta, alfa: colorEtiqueta != null ? 1 : 0.6)),
+              SizedBox(height: 10 * k),
+            ],
+            Text(l.h.cancion.titulo,
+                maxLines: l.compacto ? 1 : 2, overflow: TextOverflow.ellipsis, textAlign: alinear, style: _estiloTitulo(k, tinta, tam: tam)),
+            SizedBox(height: 6 * k),
+            Text(l.h.cancion.artista, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: alinear, style: _estiloArtista(k, tinta)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Lo que escribió la persona: una tarjeta translúcida (blanco 10 %, desenfoque 20, esquinas 18).
+class _TarjetaTexto extends StatelessWidget {
+  const _TarjetaTexto(this.l, {this.tinta = Colors.white});
+  final _Lienzo l;
+  final Color tinta;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = l.k;
+    final h = l.h;
+    final sobreClaro = tinta.computeLuminance() < 0.4;
+    final radio = BorderRadius.circular(18 * k);
+    final caja = Container(
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(horizontal: 18 * k, vertical: 14 * k),
+      decoration: BoxDecoration(
+        color: sobreClaro ? tinta.withValues(alpha: 0.05) : Colors.white.withValues(alpha: 0.1),
+        borderRadius: radio,
+        border: Border.all(color: (sobreClaro ? tinta : Colors.white).withValues(alpha: 0.08), width: 1),
+      ),
+      child: Row(children: [
+        if (h.emoji != null) Text(h.emoji!, style: TextStyle(fontSize: 24 * k, height: 1.1)),
+        if (h.emoji != null && h.texto.isNotEmpty) SizedBox(width: 12 * k),
+        if (h.texto.isNotEmpty)
+          Expanded(
+            child: Text(h.texto,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 21 * k, fontWeight: FontWeight.w700, height: 1.2, letterSpacing: -0.2 * k, color: tinta)),
+          ),
+      ]),
+    );
+    return RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: radio,
+        child: l.ligero || sobreClaro ? caja : BackdropFilter(filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20), child: caja),
+      ),
+    );
+  }
+}
+
+/// La marca, pequeña y discreta.
+Widget _marca(_Lienzo l, {Color tinta = Colors.white}) => l.compacto
+    ? const SizedBox.shrink()
+    : Padding(
+        padding: EdgeInsets.only(top: 12 * l.k),
+        child: Text('Caudal',
+            maxLines: 1,
+            style: TextStyle(fontSize: 12 * l.k, fontWeight: FontWeight.w800, letterSpacing: 0.2 * l.k, color: tinta.withValues(alpha: 0.42))),
+      );
+
+/// La retícula de todos: márgenes de 28, la tarjeta del texto arriba, la pieza del diseño, los
+/// títulos, la letra y la marca.
+class _Reticula extends StatelessWidget {
+  const _Reticula(this.l,
+      {required this.pieza,
+      this.etiqueta,
+      this.colorEtiqueta,
+      this.tinta = Colors.white,
+      this.izquierda = false,
+      this.bajoPieza,
+      this.acento});
+  final _Lienzo l;
+  final Widget pieza;
+  final String? etiqueta;
+  final Color? colorEtiqueta;
+  final Color tinta;
+  final bool izquierda;
+
+  /// Algo fino entre la pieza y los títulos (las barras, la línea del fragmento).
+  final Widget? bajoPieza;
+  final Color? acento;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = l.k;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(28 * k, l.arriba, 28 * k, l.abajo),
+      // el bloque entero va centrado en el alto que dejan el visor arriba y abajo: la pieza y la letra
+      // toman lo que necesitan (Flexible suelto) y lo que sobra se reparte arriba y abajo por igual
+      child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: izquierda ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+          children: [
+            if (l.conTexto && !l.compacto) Padding(padding: EdgeInsets.only(bottom: 24 * k), child: _TarjetaTexto(l, tinta: tinta)),
+            Flexible(flex: 3, child: pieza),
+            SizedBox(height: 26 * k),
+            if (bajoPieza != null) ...[bajoPieza!, SizedBox(height: 18 * k)],
+            _Titulos(l, etiqueta: etiqueta, tinta: tinta, izquierda: izquierda, colorEtiqueta: colorEtiqueta),
+            SizedBox(height: 16 * k),
+            Flexible(
+              flex: 2,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: (l.h.letra.isEmpty ? 70 : 180) * k),
+                child: _letra(l, tinta: tinta, izquierda: izquierda, acento: acento),
+              ),
+            ),
+            _marca(l, tinta: tinta),
+          ]),
+    );
+  }
+}
+
+// ============================================================ la carátula y los degradados de siempre
+
+/// «Carátula» y los degradados (aurora, atardecer, sakura, océano, bosque, medianoche): su degradado
+/// propio en diagonal, la carátula muy desenfocada detrás, y la retícula común encima.
+class _DisenoClasico extends StatelessWidget {
+  const _DisenoClasico(this.l, this.colores);
+  final _Lienzo l;
+  final ColoresHistoria colores;
+
+  @override
+  Widget build(BuildContext context) {
+    final portada = l.h.estilo == 'portada';
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.15,
+      child: ClipRect(
+        child: Stack(fit: StackFit.expand, children: [
+          _Fondo(colores.fondo, vertical: false),
+          if (!l.ligero && l.url.isNotEmpty)
+            RepaintBoundary(
+              child: Opacity(
+                opacity: portada ? 0.4 : 0.16,
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+                  child: Transform.scale(scale: 1.5, child: Portada(url: l.url, lado: l.ancho, alto: l.alto, radio: 0)),
+                ),
+              ),
+            ),
+          _FondoModerno(l, colores: const [Colors.transparent, Colors.transparent]),
+          _Reticula(
+            l,
+            etiqueta: portada ? 'Ahora suena' : DisenosHistoria.nombre(l.h.estilo),
+            colorEtiqueta: Color.lerp(colores.acento, Colors.white, 0.3),
+            acento: colores.acento,
+            pieza: _cuadrado(maximo: l.ancho * 0.64, hijo: (lado) => _Caratula(l, lado: lado)),
+          ),
+        ]),
+      ),
+    );
+  }
+}
 // ============================================================ vinilo
 
+/// La funda (la carátula) y el disco asomando por la derecha, girando despacio.
 class _DisenoVinilo extends StatelessWidget {
   const _DisenoVinilo(this.l);
   final _Lienzo l;
 
   @override
   Widget build(BuildContext context) {
-    final k = l.k;
     final c = l.colores;
+    final etiquetaDisco = _tope(Color.lerp(c.acento, l.p.fondo, 0.25)!, 0.85);
     return Stack(fit: StackFit.expand, children: [
-      _Fondo(c.fondo),
-      // la luz de la sala, de arriba a la izquierda
-      RepaintBoundary(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: const Alignment(-0.7, -0.6),
-              radius: 1.1,
-              colors: [c.acento.withValues(alpha: 0.2), Colors.transparent],
-            ),
-          ),
-        ),
-      ),
-      Padding(
-        padding: EdgeInsets.fromLTRB(22 * k, l.arriba, 22 * k, l.abajo),
-        child: Column(children: [
-          if (l.conTexto)
-            Padding(
-              padding: EdgeInsets.only(bottom: 10 * k),
-              child: _Rotulo(
-                l: l,
-                estilo: _blanca(15 * k, peso: FontWeight.w700),
-                decoracion: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(30 * k),
-                  border: Border.all(color: c.acento.withValues(alpha: 0.55), width: 1.2 * k),
-                ),
-              ),
-            ),
-          Expanded(
-            flex: 6,
-            child: LayoutBuilder(builder: (_, caja) {
-              final d = math.max(0.0, math.min(caja.maxWidth * 0.78, caja.maxHeight));
-              if (d < 8) return const SizedBox.shrink();
-              final cx = caja.maxWidth / 2 - 0.08 * d;
-              final cy = caja.maxHeight / 2;
-              final giro = l.tm * 2 * math.pi * 8 / 15; // 32 vueltas por minuto, entero cada 15 s
-              return Stack(clipBehavior: Clip.none, children: [
+      _FondoModerno(l),
+      _Reticula(
+        l,
+        etiqueta: 'Lado A · 33 RPM',
+        pieza: LayoutBuilder(builder: (_, caja) {
+          final lado = math.max(0.0, math.min(math.min(caja.maxWidth / 1.48, caja.maxHeight), l.ancho * 0.6));
+          if (lado < 8) return const SizedBox.shrink();
+          final d = lado * 0.94;
+          final asoma = lado * 0.48;
+          final giro = l.tm * 2 * math.pi * 8 / 15; // 32 vueltas por minuto, entero cada 15 s
+          return Align(
+            heightFactor: 1,
+            child: SizedBox(
+              width: lado + asoma,
+              height: lado,
+              child: Stack(children: [
                 Positioned(
-                  left: cx - d / 2,
-                  top: cy - d / 2,
+                  left: asoma + lado - d,
+                  top: (lado - d) / 2,
                   width: d,
                   height: d,
                   child: Stack(fit: StackFit.expand, children: [
-                    // sombra del disco en el plato
                     DecoratedBox(
-                      decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: [
-                        BoxShadow(color: Colors.black.withValues(alpha: 0.6), blurRadius: 30 * k, offset: Offset(0, 14 * k)),
-                        BoxShadow(color: c.acento.withValues(alpha: 0.18), blurRadius: 50 * k, spreadRadius: 4 * k),
-                      ]),
+                      decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: _sombraSuave(l.k, alfa: 0.4)),
                     ),
                     Transform.rotate(
                       angle: giro,
-                      child: RepaintBoundary(
-                        child: Stack(fit: StackFit.expand, children: [
-                          CustomPaint(painter: _PintorVinilo(c.acento)),
-                          Center(
-                            child: Container(
-                              width: d * 0.38,
-                              height: d * 0.38,
-                              decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.black, width: d * 0.008)),
-                              child: Portada(url: l.url, lado: d * 0.38, circulo: true, icono: Icons.album_rounded),
-                            ),
-                          ),
-                          Center(
-                            child: Container(
-                              width: d * 0.035,
-                              height: d * 0.035,
-                              decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF0B0B0D)),
-                            ),
-                          ),
-                        ]),
-                      ),
+                      child: RepaintBoundary(child: CustomPaint(painter: _PintorVinilo(etiquetaDisco))),
                     ),
                     // el brillo de los surcos no gira con el disco
                     const RepaintBoundary(child: CustomPaint(painter: _PintorBrilloVinilo())),
                   ]),
                 ),
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: _PintorBrazo(
-                      centro: Offset(cx, cy),
-                      d: d,
-                      vaiven: l.animar ? 0.006 * math.sin(l.tm * 2.1) : 0,
-                    ),
-                  ),
-                ),
-              ]);
-            }),
-          ),
-          SizedBox(height: 16 * k),
-          RepaintBoundary(
-            child: Column(children: [
-              Text(l.h.cancion.titulo,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: _blanca(30 * k, peso: FontWeight.w400, fuente: 'DMSerifDisplay', alto: 1.05)),
-              SizedBox(height: 6 * k),
-              Text(l.h.cancion.artista.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: _blanca(11.5 * k, peso: FontWeight.w800, alfa: 0.62, espacio: 3 * k)),
-            ]),
-          ),
-          SizedBox(height: 10 * k),
-          Expanded(flex: 5, child: _letra(l)),
-        ]),
+                Positioned(left: 0, top: 0, child: _Caratula(l, lado: lado)),
+              ]),
+            ),
+          );
+        }),
       ),
     ]);
   }
 }
 
 class _PintorVinilo extends CustomPainter {
-  const _PintorVinilo(this.acento);
-  final Color acento;
+  const _PintorVinilo(this.etiqueta);
+  final Color etiqueta;
 
   @override
   void paint(Canvas canvas, Size s) {
@@ -405,37 +570,27 @@ class _PintorVinilo extends CustomPainter {
         o,
         r,
         Paint()
-          ..shader = const RadialGradient(colors: [Color(0xFF222226), Color(0xFF111113), Color(0xFF050506)], stops: [0.2, 0.7, 1])
+          ..shader = const RadialGradient(colors: [Color(0xFF1C1C20), Color(0xFF0F0F11), Color(0xFF060607)], stops: [0.2, 0.7, 1])
               .createShader(Rect.fromCircle(center: o, radius: r)));
     final surco = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(0.5, r * 0.004);
-    var i = 0;
-    for (var x = 0.21; x < 0.97; x += 0.017) {
-      surco.color = Colors.white.withValues(alpha: i.isEven ? 0.035 : 0.065);
+      ..strokeWidth = math.max(0.5, r * 0.003)
+      ..color = Colors.white.withValues(alpha: 0.035);
+    for (var x = 0.4; x < 0.97; x += 0.022) {
       canvas.drawCircle(o, r * x, surco);
-      i++;
     }
-    // los silencios entre canciones: anillos más oscuros y lisos
-    final pausa = Paint()
+    // la etiqueta, de un solo color, con una marca para que se note el giro
+    canvas.drawCircle(o, r * 0.34, Paint()..color = etiqueta);
+    canvas.drawArc(Rect.fromCircle(center: o, radius: r * 0.26), -0.5, 1.0, false, Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = r * 0.012
-      ..color = Colors.black.withValues(alpha: 0.7);
-    for (final x in [0.5, 0.68, 0.84]) {
-      canvas.drawCircle(o, r * x, pausa);
-    }
-    // un reflejo del color de la carátula en el borde
-    canvas.drawCircle(
-        o,
-        r * 0.985,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = r * 0.03
-          ..color = acento.withValues(alpha: 0.12));
+      ..strokeCap = StrokeCap.round
+      ..color = Colors.white.withValues(alpha: 0.55));
+    canvas.drawCircle(o, r * 0.03, Paint()..color = const Color(0xFF0B0B0D));
   }
 
   @override
-  bool shouldRepaint(_PintorVinilo old) => old.acento != acento;
+  bool shouldRepaint(_PintorVinilo old) => old.etiqueta != etiqueta;
 }
 
 class _PintorBrilloVinilo extends CustomPainter {
@@ -449,7 +604,7 @@ class _PintorBrilloVinilo extends CustomPainter {
     canvas.save();
     canvas.clipPath(Path()
       ..addOval(rect)
-      ..addOval(Rect.fromCircle(center: o, radius: r * 0.2))
+      ..addOval(Rect.fromCircle(center: o, radius: r * 0.36))
       ..fillType = PathFillType.evenOdd);
     canvas.drawRect(
         rect,
@@ -458,10 +613,10 @@ class _PintorBrilloVinilo extends CustomPainter {
             center: Alignment.center,
             colors: [
               Colors.transparent,
-              Colors.white.withValues(alpha: 0.13),
+              Colors.white.withValues(alpha: 0.07),
               Colors.transparent,
               Colors.transparent,
-              Colors.white.withValues(alpha: 0.09),
+              Colors.white.withValues(alpha: 0.05),
               Colors.transparent,
               Colors.transparent,
             ],
@@ -475,72 +630,10 @@ class _PintorBrilloVinilo extends CustomPainter {
   bool shouldRepaint(_PintorBrilloVinilo old) => false;
 }
 
-/// El brazo del tocadiscos: base, contrapeso, el tubo y la cápsula apoyada en el disco.
-class _PintorBrazo extends CustomPainter {
-  const _PintorBrazo({required this.centro, required this.d, required this.vaiven});
-  final Offset centro;
-  final double d;
-  final double vaiven;
-
-  @override
-  void paint(Canvas canvas, Size s) {
-    final eje = centro + Offset(0.56 * d, -0.4 * d);
-    final aguja = centro + Offset(0.27 * d, -0.2 * d);
-    canvas.save();
-    canvas.translate(eje.dx, eje.dy);
-    canvas.rotate(vaiven);
-    canvas.translate(-eje.dx, -eje.dy);
-    final dir = (aguja - eje) / (aguja - eje).distance;
-    final metal = Paint()
-      ..shader = const LinearGradient(colors: [Color(0xFFE9EBEF), Color(0xFF9DA3AD), Color(0xFFD5D8DE)])
-          .createShader(Rect.fromPoints(eje, aguja));
-    // sombra del brazo sobre el disco
-    canvas.drawLine(eje + Offset(0.012 * d, 0.03 * d), aguja + Offset(0.012 * d, 0.03 * d),
-        Paint()
-          ..color = Colors.black.withValues(alpha: 0.35)
-          ..strokeWidth = 0.028 * d
-          ..strokeCap = StrokeCap.round
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 0.012 * d));
-    // contrapeso detrás del eje
-    final atras = eje - dir * (0.1 * d);
-    canvas.drawLine(eje, atras, Paint()
-      ..color = const Color(0xFF2A2C31)
-      ..strokeWidth = 0.06 * d
-      ..strokeCap = StrokeCap.round);
-    // el tubo
-    final cabeza = Offset.lerp(eje, aguja, 0.84)!;
-    canvas.drawLine(eje, cabeza, metal
-      ..strokeWidth = 0.022 * d
-      ..strokeCap = StrokeCap.round);
-    // la cápsula
-    canvas.save();
-    canvas.translate(cabeza.dx, cabeza.dy);
-    canvas.rotate(math.atan2(dir.dy, dir.dx));
-    final largo = (aguja - cabeza).distance + 0.03 * d;
-    canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(-0.01 * d, -0.03 * d, largo, 0.06 * d), Radius.circular(0.012 * d)),
-        Paint()..color = const Color(0xFF1C1D21));
-    canvas.drawRect(Rect.fromLTWH(largo * 0.25, -0.03 * d, largo * 0.12, 0.06 * d), Paint()..color = const Color(0xFFD5D8DE));
-    canvas.restore();
-    // la base del eje
-    canvas.drawCircle(eje, 0.075 * d, Paint()..color = const Color(0xFF16171A));
-    canvas.drawCircle(
-        eje,
-        0.055 * d,
-        Paint()
-          ..shader = const RadialGradient(colors: [Color(0xFFF2F3F5), Color(0xFF8B919B)], center: Alignment(-0.3, -0.3))
-              .createShader(Rect.fromCircle(center: eje, radius: 0.055 * d)));
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_PintorBrazo old) => old.centro != centro || old.d != d || old.vaiven != vaiven;
-}
-
 // ============================================================ neón
 
-/// Un letrero de neón sobrio: sala en penumbra del color de la carátula, un solo tubo fino que enmarca la
-/// historia y respira despacio, y el título con un brillo corto. Sin ladrillos ni parpadeos.
+/// La sala en penumbra del color de la carátula y un solo trazo de luz fino alrededor de la
+/// carátula, que respira despacio. Sin resplandores grandes ni letras de cartel.
 class _DisenoNeon extends StatelessWidget {
   const _DisenoNeon(this.l);
   final _Lienzo l;
@@ -549,113 +642,68 @@ class _DisenoNeon extends StatelessWidget {
   Widget build(BuildContext context) {
     final k = l.k;
     final n1 = l.colores.acento;
-    final suave = Color.lerp(n1, Colors.white, 0.55)!;
-    final respira = l.animar ? 0.88 + 0.12 * math.sin(l.tm * 1.2) : 1.0;
+    final respira = l.animar ? 0.85 + 0.15 * math.sin(l.tm * 1.2) : 1.0;
     return Stack(fit: StackFit.expand, children: [
-      _Fondo(l.colores.fondo),
-      // la sala en penumbra, apenas más clara donde está el cartel
-      RepaintBoundary(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: const Alignment(0, -0.25),
-              radius: 0.95,
-              colors: [n1.withValues(alpha: 0.1), Colors.transparent],
-            ),
-          ),
-        ),
-      ),
-      // el tubo
-      Positioned.fill(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(18 * k, l.arriba - 20 * k, 18 * k, l.abajo - 24 * k),
-          child: Opacity(
-            opacity: respira,
-            child: RepaintBoundary(child: CustomPaint(painter: _PintorTuboNeon(n1, k))),
-          ),
-        ),
-      ),
-      Padding(
-        padding: EdgeInsets.fromLTRB(40 * k, l.arriba + 6 * k, 40 * k, l.abajo),
-        child: Column(children: [
-          if (l.conTexto)
-            Padding(
-              padding: EdgeInsets.only(bottom: 12 * k),
-              child: _Rotulo(
-                l: l,
-                padding: EdgeInsets.zero,
-                estilo: TextStyle(fontSize: 15 * k, fontWeight: FontWeight.w700, color: suave, height: 1.25),
-              ),
-            ),
-          Expanded(
-            flex: 5,
-            child: _cuadrado(
-              maximo: l.ancho * 0.52,
-              hijo: (lado) => Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12 * k),
-                  border: Border.all(color: n1.withValues(alpha: 0.55), width: 1 * k),
+      _FondoModerno(l, velo: 0.6),
+      _Reticula(
+        l,
+        etiqueta: 'En vivo',
+        colorEtiqueta: Color.lerp(n1, Colors.white, 0.35),
+        pieza: LayoutBuilder(builder: (_, caja) {
+          final aire = 14 * k;
+          final lado = math.max(0.0, math.min(math.min(caja.maxWidth, caja.maxHeight) - 2 * aire, l.ancho * 0.56));
+          if (lado < 8) return const SizedBox.shrink();
+          return Align(
+            heightFactor: 1,
+            child: SizedBox(
+              width: lado + 2 * aire,
+              height: lado + 2 * aire,
+              child: Stack(children: [
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: respira,
+                    child: RepaintBoundary(child: CustomPaint(painter: _PintorTuboNeon(n1, k, radio: 22 * k + aire))),
+                  ),
                 ),
-                padding: EdgeInsets.all(1 * k),
-                child: RepaintBoundary(child: Portada(url: l.url, lado: lado - 2 * k, radio: 11 * k)),
-              ),
+                Positioned(left: aire, top: aire, child: _Caratula(l, lado: lado)),
+              ]),
             ),
-          ),
-          SizedBox(height: 22 * k),
-          RepaintBoundary(
-            child: Column(children: [
-              Text(l.h.cancion.titulo,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: _blanca(23 * k,
-                      peso: FontWeight.w800,
-                      espacio: -0.2,
-                      sombras: [Shadow(color: n1.withValues(alpha: 0.6), blurRadius: 10 * k)])),
-              SizedBox(height: 3 * k),
-              Text(l.h.cancion.artista,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 14 * k, fontWeight: FontWeight.w600, color: suave)),
-            ]),
-          ),
-          SizedBox(height: 12 * k),
-          Expanded(flex: 5, child: _letra(l, brillo: n1.withValues(alpha: 0.5))),
-        ]),
+          );
+        }),
       ),
     ]);
   }
 }
 
-/// Un solo tubo fino con un halo corto (dos trazos, sin desenfoques grandes).
+/// Un solo tubo fino con un halo corto.
 class _PintorTuboNeon extends CustomPainter {
-  const _PintorTuboNeon(this.color, this.k);
+  const _PintorTuboNeon(this.color, this.k, {required this.radio});
   final Color color;
   final double k;
+  final double radio;
 
   @override
   void paint(Canvas canvas, Size s) {
-    final r = RRect.fromRectAndRadius(Offset.zero & s, Radius.circular(28 * k));
+    final r = RRect.fromRectAndRadius((Offset.zero & s).deflate(1.5 * k), Radius.circular(radio));
     canvas.drawRRect(r, Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 5 * k
-      ..color = color.withValues(alpha: 0.28)
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 5 * k));
+      ..strokeWidth = 4 * k
+      ..color = color.withValues(alpha: 0.3)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 6 * k));
     canvas.drawRRect(r, Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6 * k
-      ..color = Color.lerp(color, Colors.white, 0.45)!);
+      ..strokeWidth = 1.3 * k
+      ..color = Color.lerp(color, Colors.white, 0.5)!);
   }
 
   @override
-  bool shouldRepaint(_PintorTuboNeon old) => old.color != color || old.k != k;
+  bool shouldRepaint(_PintorTuboNeon old) => old.color != color || old.k != k || old.radio != radio;
 }
 
 // ============================================================ cristal
 
-/// Vidrio limpio: fondo de color entero (los colores de la carátula), una sola tarjeta translúcida
-/// con un filo fino, y dentro la carátula, el título y la barra del fragmento. Sin manchas ni brillos.
+/// Vidrio: la carátula muy desenfocada de fondo y una sola tarjeta translúcida con un filo finísimo;
+/// dentro, la carátula y la barra del fragmento, como un reproductor.
 class _DisenoCristal extends StatelessWidget {
   const _DisenoCristal(this.l);
   final _Lienzo l;
@@ -663,94 +711,78 @@ class _DisenoCristal extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = l.k;
-    final c = l.colores;
-    final segundos = (l.ms / 1000).floor();
     final tiempo = TextStyle(
-        fontSize: 11.5 * k,
+        fontSize: 11 * k,
         fontWeight: FontWeight.w700,
+        letterSpacing: 0.4 * k,
         color: Colors.white.withValues(alpha: 0.7),
         fontFeatures: const [FontFeature.tabularFigures()]);
+    final segundos = (l.ms / 1000).floor();
     return Stack(fit: StackFit.expand, children: [
-      _Fondo(c.fondo, vertical: false),
-      Padding(
-        padding: EdgeInsets.fromLTRB(24 * k, l.arriba, 24 * k, l.abajo),
-        child: Column(children: [
-          if (l.conTexto)
-            Padding(
-              padding: EdgeInsets.only(bottom: 14 * k),
-              child: _Rotulo(
-                l: l,
-                estilo: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5 * k, color: Colors.white, height: 1.25),
-                decoracion: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(30 * k),
-                ),
-              ),
+      _Fondo(l.colores.fondo, vertical: false),
+      if (!l.ligero && l.url.isNotEmpty)
+        RepaintBoundary(
+          child: Opacity(
+            opacity: 0.38,
+            child: ImageFiltered(
+              imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+              child: Transform.scale(scale: 1.5, child: Portada(url: l.url, lado: l.ancho, alto: l.alto, radio: 0)),
             ),
-          Expanded(
-            flex: 7,
-            child: LayoutBuilder(builder: (_, caja) {
-              // la carátula ocupa lo que dejen los textos y la barra de la tarjeta
-              final lado = math.max(0.0, math.min(caja.maxWidth - 36 * k, caja.maxHeight - 150 * k));
-              if (lado < 8) return const SizedBox.shrink();
-              // la tarjeta nunca más angosta de lo que piden el título y los tiempos
-              final anchoTarjeta = math.min(caja.maxWidth, math.max(lado + 36 * k, 170 * k));
-              return Center(
-                child: Container(
-                  width: anchoTarjeta,
-                  padding: EdgeInsets.fromLTRB(18 * k, 18 * k, 18 * k, 16 * k),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(26 * k),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.2), width: 1 * k),
-                  ),
-                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    RepaintBoundary(child: Portada(url: l.url, lado: lado, radio: 16 * k)),
-                    SizedBox(height: 14 * k),
-                    RepaintBoundary(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(l.h.cancion.titulo,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: _blanca(19 * k, peso: FontWeight.w800, espacio: -0.2)),
-                        SizedBox(height: 2 * k),
-                        Text(l.h.cancion.artista,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: _blanca(13.5 * k, peso: FontWeight.w600, alfa: 0.7)),
-                      ]),
-                    ),
-                    SizedBox(height: 12 * k),
-                    // la barra del fragmento, como un reproductor
-                    SizedBox(
-                      height: 3 * k,
-                      child: LayoutBuilder(
-                        builder: (_, b) => Stack(children: [
-                          Container(
-                            decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.22), borderRadius: BorderRadius.circular(2 * k)),
-                          ),
-                          Container(
-                            width: b.maxWidth * l.avance,
-                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(2 * k)),
-                          ),
-                        ]),
+          ),
+        ),
+      ColoredBox(color: Colors.black.withValues(alpha: 0.16)),
+      _FondoModerno(l, colores: const [Colors.transparent, Colors.transparent], velo: 1.15),
+      _Reticula(
+        l,
+        pieza: LayoutBuilder(builder: (_, caja) {
+          // la carátula ocupa lo que dejen el filo de la tarjeta y la barra
+          final lado = math.max(0.0, math.min(math.min(caja.maxWidth - 36 * k, caja.maxHeight - 92 * k), l.ancho * 0.58));
+          if (lado < 8) return const SizedBox.shrink();
+          return Align(
+            heightFactor: 1,
+            child: Container(
+              width: lado + 36 * k,
+              padding: EdgeInsets.fromLTRB(18 * k, 18 * k, 18 * k, 14 * k),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(30 * k),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.16), width: 1),
+                boxShadow: _sombraSuave(k, alfa: 0.22),
+              ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                RepaintBoundary(child: Portada(url: l.url, lado: lado, radio: 18 * k, icono: Icons.music_note_rounded)),
+                SizedBox(height: 16 * k),
+                SizedBox(
+                  height: 3 * k,
+                  child: LayoutBuilder(
+                    builder: (_, b) => Stack(children: [
+                      Container(
+                          decoration:
+                              BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(2 * k))),
+                      Container(
+                        width: b.maxWidth * l.avance,
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(2 * k)),
                       ),
-                    ),
-                    SizedBox(height: 6 * k),
-                    Row(children: [
+                    ]),
+                  ),
+                ),
+                SizedBox(height: 8 * k),
+                // los tiempos se encogen si la tarjeta es muy angosta (miniaturas, pantallas chicas)
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                    width: math.max(lado, 140 * k),
+                    child: Row(children: [
                       Text('0:${segundos.toString().padLeft(2, '0')}', style: tiempo),
                       const Spacer(),
                       Text('0:${l.h.largo.inSeconds.toString().padLeft(2, '0')}', style: tiempo),
                     ]),
-                  ]),
+                  ),
                 ),
-              );
-            }),
-          ),
-          SizedBox(height: 16 * k),
-          Expanded(flex: 4, child: _letra(l, brillo: Colors.transparent)),
-        ]),
+              ]),
+            ),
+          );
+        }),
       ),
     ]);
   }
@@ -758,6 +790,7 @@ class _DisenoCristal extends StatelessWidget {
 
 // ============================================================ polaroid
 
+/// La foto instantánea: marco blanco fino, apenas inclinada, con la fecha escrita abajo.
 class _DisenoPolaroid extends StatelessWidget {
   const _DisenoPolaroid(this.l);
   final _Lienzo l;
@@ -765,142 +798,49 @@ class _DisenoPolaroid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = l.k;
-    const tintaPapel = Color(0xFF2B2620);
+    final fecha = l.h.creado ?? DateTime.now();
     return Stack(fit: StackFit.expand, children: [
-      RepaintBoundary(child: CustomPaint(painter: _PintorCorcho(l.colores.fondo))),
-      Padding(
-        padding: EdgeInsets.fromLTRB(22 * k, l.arriba, 22 * k, l.abajo),
-        child: Column(children: [
-          Expanded(
-            flex: 7,
-            child: LayoutBuilder(builder: (_, caja) {
-              final w = math.max(0.0, math.min(caja.maxWidth * 0.8, caja.maxHeight / 1.34));
-              if (w < 10) return const SizedBox.shrink();
-              final foto = w * 0.88;
-              return Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
-                Transform.rotate(
-                  angle: -0.06 + (l.animar ? 0.008 * math.sin(l.tm * 0.9) : 0),
-                  child: RepaintBoundary(
-                    child: Stack(clipBehavior: Clip.none, children: [
-                      Container(
-                        width: w,
-                        padding: EdgeInsets.fromLTRB(w * 0.06, w * 0.06, w * 0.06, w * 0.04),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFBFAF6),
-                          borderRadius: BorderRadius.circular(2 * k),
-                          boxShadow: [
-                            BoxShadow(color: Colors.black.withValues(alpha: 0.45), blurRadius: 18 * k, offset: Offset(4 * k, 10 * k)),
-                          ],
-                        ),
-                        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Container(
-                            decoration: BoxDecoration(border: Border.all(color: Colors.black.withValues(alpha: 0.12), width: 0.6)),
-                            child: Portada(url: l.url, lado: foto, radio: 0),
-                          ),
-                          SizedBox(height: w * 0.035),
-                          Text(l.h.cancion.titulo,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontFamily: 'CaveatBrush', fontSize: w * 0.095, color: tintaPapel, height: 1.1)),
-                          Text(l.h.cancion.artista,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontFamily: 'CaveatBrush', fontSize: w * 0.065, color: tintaPapel.withValues(alpha: 0.6))),
-                        ]),
-                      ),
-                      // la cinta que la pega al corcho
-                      Positioned(
-                        top: -w * 0.045,
-                        left: w * 0.32,
-                        child: Transform.rotate(
-                          angle: 0.05,
-                          child: Container(
-                            width: w * 0.36,
-                            height: w * 0.09,
-                            decoration: BoxDecoration(
-                              color: Color.lerp(l.colores.acento, Colors.white, 0.35)!.withValues(alpha: 0.72),
-                              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 3 * k)],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ]),
+      _FondoModerno(l),
+      _Reticula(
+        l,
+        etiqueta: 'Instantánea',
+        pieza: LayoutBuilder(builder: (_, caja) {
+          final w = math.max(0.0, math.min(math.min(caja.maxWidth * 0.78, caja.maxHeight / 1.2), l.ancho * 0.6));
+          if (w < 12) return const SizedBox.shrink();
+          final borde = w * 0.055;
+          final foto = w - 2 * borde;
+          return Align(
+            heightFactor: 1,
+            child: Transform.rotate(
+              angle: -0.035 + (l.animar ? 0.006 * math.sin(l.tm * 0.9) : 0),
+              child: RepaintBoundary(
+                child: Container(
+                  width: w,
+                  padding: EdgeInsets.fromLTRB(borde, borde, borde, 0),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFAF9F6),
+                    borderRadius: BorderRadius.circular(6 * k),
+                    boxShadow: _sombraSuave(k),
                   ),
-                ),
-                // el texto, en un papelito amarillo en la esquina
-                if (l.conTexto)
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: caja.maxWidth * 0.5),
-                      child: _Rotulo(
-                        l: l,
-                        angulo: 0.09,
-                        lineas: 3,
-                        padding: EdgeInsets.fromLTRB(12 * k, 10 * k, 12 * k, 12 * k),
-                        estilo: TextStyle(fontFamily: 'CaveatBrush', fontSize: 20 * k, color: tintaPapel, height: 1.05),
-                        decoracion: BoxDecoration(
-                          color: const Color(0xFFFFE57A),
-                          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 8 * k, offset: Offset(2 * k, 5 * k))],
-                        ),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Portada(url: l.url, lado: foto, radio: 2 * k, icono: Icons.music_note_rounded),
+                    SizedBox(
+                      height: w * 0.16,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(_fechaCorta(fecha),
+                            maxLines: 1, overflow: TextOverflow.clip, style: _estiloEtiqueta(w / 260, _tinta, alfa: 0.55)),
                       ),
                     ),
-                  ),
-              ]);
-            }),
-          ),
-          SizedBox(height: 16 * k),
-          // la letra, escrita en una tira de papel
-          Expanded(
-            flex: 4,
-            child: Transform.rotate(
-              angle: 0.012,
-              child: Container(
-                width: double.infinity,
-                padding: EdgeInsets.symmetric(horizontal: 14 * k, vertical: 8 * k),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFFDF7),
-                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 10 * k, offset: Offset(0, 4 * k))],
+                  ]),
                 ),
-                child: _letra(l, tinta: tintaPapel, fuente: 'CaveatBrush', peso: FontWeight.w400, escala: 1.12, acento: l.colores.acento),
               ),
             ),
-          ),
-        ]),
+          );
+        }),
       ),
     ]);
   }
-}
-
-class _PintorCorcho extends CustomPainter {
-  const _PintorCorcho(this.colores);
-  final List<Color> colores;
-
-  @override
-  void paint(Canvas canvas, Size s) {
-    final rect = Offset.zero & s;
-    canvas.drawRect(
-        rect, Paint()..shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colores).createShader(rect));
-    final azar = math.Random(5);
-    final p = Paint();
-    final cuantos = (s.width * s.height / 260).clamp(200, 2600).toInt();
-    final base = math.max(0.6, s.width / 330);
-    for (var i = 0; i < cuantos; i++) {
-      final claro = azar.nextDouble() < 0.4;
-      p.color = (claro ? const Color(0xFFE2BA8A) : const Color(0xFF4A2F1A)).withValues(alpha: 0.18 + azar.nextDouble() * 0.3);
-      canvas.drawCircle(Offset(azar.nextDouble() * s.width, azar.nextDouble() * s.height), base * (0.4 + azar.nextDouble() * 1.3), p);
-    }
-    // viñeta suave
-    canvas.drawRect(
-        rect,
-        Paint()
-          ..shader = RadialGradient(colors: [Colors.transparent, Colors.black.withValues(alpha: 0.35)], stops: const [0.55, 1])
-              .createShader(rect));
-  }
-
-  @override
-  bool shouldRepaint(_PintorCorcho old) => !listEquals(old.colores, colores);
 }
 
 // ============================================================ ecualizador
@@ -913,91 +853,20 @@ class _DisenoEcualizador extends StatelessWidget {
   Widget build(BuildContext context) {
     final k = l.k;
     final c = l.colores;
-    final s = (l.ms / 1000).floor();
     return Stack(fit: StackFit.expand, children: [
-      _Fondo(c.fondo),
-      RepaintBoundary(child: CustomPaint(painter: _PintorRejilla(c.acento, k))),
-      Padding(
-        padding: EdgeInsets.fromLTRB(26 * k, l.arriba, 26 * k, l.abajo),
-        child: Column(children: [
-          if (l.conTexto)
-            Padding(
-              padding: EdgeInsets.only(bottom: 12 * k),
-              child: _Rotulo(
-                l: l,
-                estilo: TextStyle(fontSize: 14.5 * k, fontWeight: FontWeight.w700, color: Colors.white, height: 1.25),
-                decoracion: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(30 * k),
-                ),
-              ),
-            ),
-          Expanded(
-            flex: 5,
-            child: _cuadrado(
-              maximo: l.ancho * 0.58,
-              hijo: (lado) => DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14 * k),
-                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 22 * k, offset: Offset(0, 10 * k))],
-                ),
-                child: RepaintBoundary(child: Portada(url: l.url, lado: lado, radio: 14 * k)),
-              ),
-            ),
-          ),
-          SizedBox(height: 10 * k),
-          SizedBox(
-            height: 64 * k,
-            width: double.infinity,
-            child: CustomPaint(painter: _PintorEcualizador(t: l.tm, color: c.acento, k: k)),
-          ),
-          SizedBox(height: 10 * k),
-          RepaintBoundary(
-            child: Text(l.h.cancion.titulo,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: _blanca(22 * k, peso: FontWeight.w800, espacio: -0.2)),
-          ),
-          SizedBox(height: 4 * k),
-          Row(children: [
-            Expanded(
-              child: Text(l.h.cancion.artista,
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: _blanca(13 * k, peso: FontWeight.w700, alfa: 0.7)),
-            ),
-            Text('0:${s.toString().padLeft(2, '0')} / 0:${l.h.largo.inSeconds}',
-                style: TextStyle(
-                    fontSize: 12 * k,
-                    fontWeight: FontWeight.w800,
-                    color: c.acento,
-                    fontFeatures: const [FontFeature.tabularFigures()])),
-          ]),
-          SizedBox(height: 10 * k),
-          Expanded(flex: 4, child: _letra(l, brillo: Colors.transparent)),
-        ]),
+      _FondoModerno(l),
+      _Reticula(
+        l,
+        etiqueta: l.tiempo,
+        pieza: _cuadrado(maximo: l.ancho * 0.64, hijo: (lado) => _Caratula(l, lado: lado)),
+        bajoPieza: SizedBox(
+          height: (l.compacto ? 18 : 38) * k,
+          width: double.infinity,
+          child: CustomPaint(painter: _PintorEcualizador(t: l.tm, color: c.acento, k: k)),
+        ),
       ),
     ]);
   }
-}
-
-class _PintorRejilla extends CustomPainter {
-  const _PintorRejilla(this.color, this.k);
-  final Color color;
-  final double k;
-
-  @override
-  void paint(Canvas canvas, Size s) {
-    final p = Paint()
-      ..color = color.withValues(alpha: 0.05)
-      ..strokeWidth = 1;
-    final paso = 26 * k;
-    for (var y = paso; y < s.height; y += paso) {
-      canvas.drawLine(Offset(0, y), Offset(s.width, y), p);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_PintorRejilla old) => old.color != color || old.k != k;
 }
 
 /// Cuánto sube la barra [i] de [n] en el segundo [t]: varias ondas + el golpe del bombo en los graves.
@@ -1010,29 +879,27 @@ double nivelEcualizador(int i, int n, double t) {
   return (base * (0.62 + 0.38 * (1 - x)) + graves + agudos).clamp(0.06, 1.0).toDouble();
 }
 
-/// Las barras del ecualizador: un solo color, más claro arriba, sin reflejos ni tapitas.
+/// Las barras del ecualizador: finas, de un solo color, centradas en su línea.
 class _PintorEcualizador extends CustomPainter {
   const _PintorEcualizador({required this.t, required this.color, required this.k});
   final double t;
   final Color color;
   final double k;
 
-  static const _n = 28;
+  static const _n = 32;
 
   @override
   void paint(Canvas canvas, Size s) {
-    final suelo = s.height;
+    final medio = s.height / 2;
     final paso = s.width / _n;
-    final ancho = paso * 0.5;
-    final barra = Paint();
+    final ancho = math.max(1.0, paso * 0.34);
+    final barra = Paint()..color = Color.lerp(color, Colors.white, 0.35)!.withValues(alpha: 0.85);
     for (var i = 0; i < _n; i++) {
       final v = nivelEcualizador(i, _n, t);
       final x = i * paso + (paso - ancho) / 2;
-      final alto = math.max(ancho, v * suelo * 0.96);
-      final r = Rect.fromLTWH(x, suelo - alto, ancho, alto);
-      barra.shader = LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter,
-          colors: [color.withValues(alpha: 0.55), Color.lerp(color, Colors.white, 0.3)!]).createShader(r);
-      canvas.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(ancho / 2)), barra);
+      final alto = math.max(ancho, v * s.height);
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(x, medio - alto / 2, ancho, alto), Radius.circular(ancho / 2)), barra);
     }
   }
 
@@ -1042,6 +909,7 @@ class _PintorEcualizador extends CustomPainter {
 
 // ============================================================ cassette
 
+/// Una cinta dibujada con trazo fino: la carátula hace de etiqueta y por la ventana giran los carretes.
 class _DisenoCassette extends StatelessWidget {
   const _DisenoCassette(this.l);
   final _Lienzo l;
@@ -1049,103 +917,45 @@ class _DisenoCassette extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = l.k;
-    final c = l.colores;
     return Stack(fit: StackFit.expand, children: [
-      _Fondo(c.fondo),
-      RepaintBoundary(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-                center: const Alignment(0, -0.25), radius: 0.85, colors: [c.acento.withValues(alpha: 0.16), Colors.transparent]),
-          ),
-        ),
-      ),
-      Padding(
-        padding: EdgeInsets.fromLTRB(20 * k, l.arriba, 20 * k, l.abajo),
-        child: Column(children: [
-          if (l.conTexto)
-            Padding(
-              padding: EdgeInsets.only(bottom: 14 * k),
-              child: _Rotulo(
-                l: l,
-                angulo: -0.035,
-                estilo: TextStyle(fontFamily: 'PermanentMarker', fontSize: 16 * k, color: const Color(0xFF26211B), height: 1.15),
-                decoracion: BoxDecoration(
-                  color: const Color(0xFFEDE3CB),
-                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 6 * k, offset: Offset(0, 3 * k))],
+      _FondoModerno(l),
+      _Reticula(
+        l,
+        etiqueta: 'Lado A · 60 min',
+        pieza: LayoutBuilder(builder: (_, caja) {
+          final w = math.max(0.0, math.min(math.min(caja.maxWidth, caja.maxHeight / 0.64), l.ancho * 0.84));
+          if (w < 20) return const SizedBox.shrink();
+          final h = w * 0.64;
+          final g = _GeometriaCassette(w, h);
+          return Align(
+            heightFactor: 1,
+            child: Container(
+              width: w,
+              height: h,
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(w * 0.05), boxShadow: _sombraSuave(k, alfa: 0.3)),
+              child: Stack(children: [
+                RepaintBoundary(child: CustomPaint(size: Size(w, h), painter: const _PintorCassette())),
+                // la etiqueta es la carátula
+                Positioned.fromRect(
+                  rect: g.etiqueta,
+                  child: RepaintBoundary(
+                    child: Portada(url: l.url, lado: g.etiqueta.width, alto: g.etiqueta.height, radio: w * 0.028),
+                  ),
                 ),
-              ),
+                Positioned.fromRect(
+                  rect: g.ventana,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(g.ventana.height * 0.5),
+                    child: ColoredBox(
+                      color: Colors.black.withValues(alpha: 0.62),
+                      child: CustomPaint(painter: _PintorCarretes(giro: l.tm * 2 * math.pi * 0.8, avance: l.avance, k: k)),
+                    ),
+                  ),
+                ),
+              ]),
             ),
-          Expanded(
-            flex: 6,
-            child: LayoutBuilder(builder: (_, caja) {
-              final w = math.max(0.0, math.min(caja.maxWidth, caja.maxHeight / 0.64));
-              if (w < 20) return const SizedBox.shrink();
-              final h = w * 0.64;
-              final g = _GeometriaCassette(w, h);
-              return Center(
-                child: SizedBox(
-                  width: w,
-                  height: h,
-                  child: Stack(children: [
-                    RepaintBoundary(child: CustomPaint(size: Size(w, h), painter: _PintorCassette(c.acento))),
-                    // los carretes giran y la cinta pasa de uno a otro
-                    Positioned.fromRect(
-                      rect: g.ventana,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(g.ventana.height * 0.5),
-                        child: CustomPaint(painter: _PintorCarretes(giro: l.tm * 2 * math.pi * 0.8, avance: l.avance, k: k)),
-                      ),
-                    ),
-                    // lo escrito en la etiqueta
-                    Positioned(
-                      left: g.etiqueta.left + w * 0.03,
-                      right: w - g.etiqueta.right + w * 0.03,
-                      top: g.etiqueta.top + h * 0.035,
-                      height: g.ventana.top - g.etiqueta.top - h * 0.05,
-                      child: RepaintBoundary(
-                        child: Row(children: [
-                          Container(
-                            width: w * 0.055,
-                            alignment: Alignment.center,
-                            child: Text('A',
-                                style: TextStyle(fontSize: w * 0.06, fontWeight: FontWeight.w900, color: const Color(0xFF26211B))),
-                          ),
-                          SizedBox(width: w * 0.015),
-                          AspectRatio(aspectRatio: 1, child: LayoutBuilder(builder: (_, b) => Portada(url: l.url, lado: b.maxWidth, radio: 2))),
-                          SizedBox(width: w * 0.025),
-                          Expanded(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
-                              Flexible(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(maxWidth: w * 0.62),
-                                    child: Text(l.h.cancion.titulo,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(fontFamily: 'PermanentMarker', fontSize: w * 0.058, color: const Color(0xFF1F3A8A), height: 1.15)),
-                                  ),
-                                ),
-                              ),
-                              Text(l.h.cancion.artista,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: w * 0.032, fontWeight: FontWeight.w700, color: const Color(0xFF26211B).withValues(alpha: 0.7))),
-                            ]),
-                          ),
-                        ]),
-                      ),
-                    ),
-                  ]),
-                ),
-              );
-            }),
-          ),
-          SizedBox(height: 14 * k),
-          Expanded(flex: 5, child: _letra(l)),
-        ]),
+          );
+        }),
       ),
     ]);
   }
@@ -1154,83 +964,45 @@ class _DisenoCassette extends StatelessWidget {
 /// Dónde va cada parte del cassette (las comparten el dibujo quieto y lo que se mueve).
 class _GeometriaCassette {
   _GeometriaCassette(this.w, this.h)
-      : etiqueta = Rect.fromLTWH(w * 0.075, h * 0.08, w * 0.85, h * 0.6),
-        ventana = Rect.fromLTWH(w * 0.25, h * 0.4, w * 0.5, h * 0.2);
+      : etiqueta = Rect.fromLTWH(w * 0.07, h * 0.08, w * 0.86, h * 0.6),
+        ventana = Rect.fromLTWH(w * 0.24, h * 0.42, w * 0.52, h * 0.19);
   final double w;
   final double h;
   final Rect etiqueta;
   final Rect ventana;
 }
 
+/// El cuerpo: vidrio oscuro con un filo finísimo y la base trapezoidal en trazo.
 class _PintorCassette extends CustomPainter {
-  const _PintorCassette(this.acento);
-  final Color acento;
+  const _PintorCassette();
 
   @override
   void paint(Canvas canvas, Size s) {
-    final g = _GeometriaCassette(s.width, s.height);
     final w = s.width;
     final h = s.height;
-    final cuerpo = RRect.fromRectAndRadius(Offset.zero & s, Radius.circular(w * 0.035));
-    canvas.drawRRect(cuerpo.shift(Offset(0, h * 0.04)), Paint()
-      ..color = Colors.black.withValues(alpha: 0.45)
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, w * 0.03));
-    canvas.drawRRect(
-        cuerpo,
-        Paint()
-          ..shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-              colors: [Color(0xFF3A3742), Color(0xFF24222A), Color(0xFF1A181F)]).createShader(Offset.zero & s));
-    canvas.drawRRect(cuerpo.deflate(w * 0.012), Paint()
+    final cuerpo = RRect.fromRectAndRadius(Offset.zero & s, Radius.circular(w * 0.05));
+    canvas.drawRRect(cuerpo, Paint()..color = const Color(0xFF101014).withValues(alpha: 0.82));
+    canvas.drawRRect(cuerpo.deflate(0.5), Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = w * 0.004
-      ..color = Colors.white.withValues(alpha: 0.08));
-    // tornillos
-    final tornillo = Paint()..color = const Color(0xFF8C8F98);
-    final ranura = Paint()
-      ..color = const Color(0xFF3A3C42)
-      ..strokeWidth = w * 0.004;
-    for (final o in [Offset(w * 0.035, h * 0.055), Offset(w * 0.965, h * 0.055), Offset(w * 0.035, h * 0.945), Offset(w * 0.965, h * 0.945),
-      Offset(w * 0.5, h * 0.9)]) {
-      canvas.drawCircle(o, w * 0.013, tornillo);
-      canvas.drawLine(o - Offset(w * 0.008, 0), o + Offset(w * 0.008, 0), ranura);
-    }
-    // la etiqueta de papel con sus franjas
-    final et = RRect.fromRectAndRadius(g.etiqueta, Radius.circular(w * 0.012));
-    canvas.drawRRect(et, Paint()..color = const Color(0xFFF2E8D5));
-    canvas.save();
-    canvas.clipRRect(et);
-    final franja = g.etiqueta.top + g.etiqueta.height * 0.5;
-    canvas.drawRect(Rect.fromLTWH(g.etiqueta.left, franja, g.etiqueta.width, g.etiqueta.height * 0.13), Paint()..color = acento);
-    canvas.drawRect(Rect.fromLTWH(g.etiqueta.left, franja + g.etiqueta.height * 0.13, g.etiqueta.width, g.etiqueta.height * 0.07),
-        Paint()..color = _girarTono(acento, 35));
-    // renglones para escribir
-    final renglon = Paint()
-      ..color = const Color(0xFF26211B).withValues(alpha: 0.12)
-      ..strokeWidth = w * 0.003;
-    canvas.drawLine(Offset(g.etiqueta.left + w * 0.03, franja - h * 0.02), Offset(g.etiqueta.right - w * 0.03, franja - h * 0.02), renglon);
-    canvas.restore();
-    // la ventana (oscura y algo transparente) por donde se ven los carretes
-    final ventana = RRect.fromRectAndRadius(g.ventana.inflate(w * 0.012), Radius.circular(g.ventana.height * 0.6));
-    canvas.drawRRect(ventana, Paint()..color = const Color(0xFF15141A));
-    // abajo, la parte por donde pasa la cinta
+      ..strokeWidth = 1
+      ..color = Colors.white.withValues(alpha: 0.16));
+    final trazo = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = Colors.white.withValues(alpha: 0.18);
     final base = Path()
-      ..moveTo(w * 0.2, h)
-      ..lineTo(w * 0.26, h * 0.76)
-      ..lineTo(w * 0.74, h * 0.76)
-      ..lineTo(w * 0.8, h)
-      ..close();
-    canvas.drawPath(base, Paint()..color = const Color(0xFF2C2A33));
-    final hueco = Paint()..color = const Color(0xFF0D0C10);
-    for (final x in [0.33, 0.67]) {
-      canvas.drawCircle(Offset(w * x, h * 0.87), w * 0.018, hueco);
-    }
-    for (final x in [0.44, 0.56]) {
-      canvas.drawRect(Rect.fromCenter(center: Offset(w * x, h * 0.88), width: w * 0.03, height: w * 0.03), hueco);
+      ..moveTo(w * 0.22, h)
+      ..lineTo(w * 0.27, h * 0.78)
+      ..lineTo(w * 0.73, h * 0.78)
+      ..lineTo(w * 0.78, h);
+    canvas.drawPath(base, trazo);
+    for (final x in [0.36, 0.64]) {
+      canvas.drawCircle(Offset(w * x, h * 0.89), w * 0.014, trazo);
     }
   }
 
   @override
-  bool shouldRepaint(_PintorCassette old) => old.acento != acento;
+  bool shouldRepaint(_PintorCassette old) => false;
 }
 
 class _PintorCarretes extends CustomPainter {
@@ -1241,32 +1013,25 @@ class _PintorCarretes extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size s) {
-    final r = s.height * 0.3;
+    final r = s.height * 0.26;
     final cinta = 0.2 + 0.6 * avance;
     final centros = [Offset(s.width * 0.2, s.height / 2), Offset(s.width * 0.8, s.height / 2)];
-    final rollo = [r * (1.2 + 1.6 * (1 - cinta)), r * (1.2 + 1.6 * cinta)];
-    // la cinta tensa entre los dos rollos
-    canvas.drawRect(Rect.fromLTRB(centros[0].dx, s.height * 0.86, centros[1].dx, s.height * 0.92),
-        Paint()..color = const Color(0xFF3B2A20));
+    final rollo = [r * (1.15 + 1.2 * (1 - cinta)), r * (1.15 + 1.2 * cinta)];
+    final cubo = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1, 1.4 * k)
+      ..color = Colors.white.withValues(alpha: 0.85);
+    final rayo = Paint()
+      ..strokeWidth = math.max(1, 1.4 * k)
+      ..strokeCap = StrokeCap.round
+      ..color = Colors.white.withValues(alpha: 0.85);
     for (var i = 0; i < 2; i++) {
       final o = centros[i];
-      canvas.drawCircle(
-          o,
-          rollo[i],
-          Paint()
-            ..shader = const RadialGradient(colors: [Color(0xFF5A3F2E), Color(0xFF3B2A20), Color(0xFF2A1E17)], stops: [0.3, 0.8, 1])
-                .createShader(Rect.fromCircle(center: o, radius: rollo[i])));
-      // el cubo blanco con sus dientes
-      canvas.drawCircle(o, r, Paint()..color = const Color(0xFFF1F1F3));
-      canvas.drawCircle(o, r * 0.55, Paint()..color = const Color(0xFF1B1A20));
-      final diente = Paint()..color = const Color(0xFFF1F1F3);
-      for (var d = 0; d < 6; d++) {
-        final a = giro * (i == 0 ? 1.0 : 1.35) + d * math.pi / 3;
-        canvas.save();
-        canvas.translate(o.dx, o.dy);
-        canvas.rotate(a);
-        canvas.drawRect(Rect.fromLTWH(r * 0.3, -r * 0.09, r * 0.3, r * 0.18), diente);
-        canvas.restore();
+      canvas.drawCircle(o, rollo[i], Paint()..color = const Color(0xFF3A2B22).withValues(alpha: 0.85));
+      canvas.drawCircle(o, r, cubo);
+      for (var d = 0; d < 3; d++) {
+        final a = giro * (i == 0 ? 1.0 : 1.35) + d * 2 * math.pi / 3;
+        canvas.drawLine(o + Offset(math.cos(a), math.sin(a)) * r * 0.35, o + Offset(math.cos(a), math.sin(a)) * r * 0.85, rayo);
       }
     }
   }
@@ -1277,6 +1042,7 @@ class _PintorCarretes extends CustomPainter {
 
 // ============================================================ minimal
 
+/// Papel claro, todo alineado a la izquierda, un solo color (la línea del fragmento).
 class _DisenoMinimal extends StatelessWidget {
   const _DisenoMinimal(this.l);
   final _Lienzo l;
@@ -1287,58 +1053,38 @@ class _DisenoMinimal extends StatelessWidget {
     final acento = l.colores.acento;
     return Stack(fit: StackFit.expand, children: [
       ColoredBox(color: l.colores.fondo.first),
-      Padding(
-        padding: EdgeInsets.fromLTRB(32 * k, l.arriba + 14 * k, 32 * k, l.abajo + 6 * k),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          RepaintBoundary(
-            child: Row(children: [
-              Portada(url: l.url, lado: 54 * k, radio: 3 * k),
-              SizedBox(width: 14 * k),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(l.h.cancion.titulo,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15 * k, fontWeight: FontWeight.w800, color: _tinta, letterSpacing: -0.2)),
-                  SizedBox(height: 2 * k),
-                  Text(l.h.cancion.artista,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13 * k, fontWeight: FontWeight.w500, color: _tinta.withValues(alpha: 0.55))),
-                ]),
-              ),
+      // un velo muy suave para que las barras de arriba y el pie (blancos) se lean sobre el papel
+      _VeloLectura(arriba: l.arriba * 1.1, abajo: l.abajo * 0.9, fuerza: 0.4),
+      _Reticula(
+        l,
+        tinta: _tinta,
+        izquierda: true,
+        etiqueta: 'Ahora suena',
+        colorEtiqueta: acento,
+        acento: acento,
+        pieza: _cuadrado(
+          maximo: l.ancho * 0.66,
+          alinear: Alignment.bottomLeft,
+          hijo: (lado) => _Caratula(l, lado: lado, alfaSombra: 0.18),
+        ),
+        bajoPieza: SizedBox(
+          height: 2 * k,
+          child: LayoutBuilder(
+            builder: (_, b) => Stack(children: [
+              Container(color: _tinta.withValues(alpha: 0.1)),
+              Container(width: b.maxWidth * l.avance, color: acento),
             ]),
           ),
-          SizedBox(height: 18 * k),
-          // el único color: lo que va del fragmento
-          SizedBox(
-            height: 2 * k,
-            child: LayoutBuilder(
-              builder: (_, b) => Stack(children: [
-                Container(color: _tinta.withValues(alpha: 0.1)),
-                Container(width: b.maxWidth * l.avance, color: acento),
-              ]),
-            ),
-          ),
-          Expanded(child: _letra(l, tinta: _tinta, izquierda: true, escala: 1.5, peso: FontWeight.w800, acento: acento)),
-          if (l.conTexto)
-            RepaintBoundary(
-              child: Text('${l.h.emoji ?? ''}${l.h.emoji != null && l.h.texto.isNotEmpty ? '  ' : ''}${l.h.texto}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 17 * k, fontWeight: FontWeight.w500, color: _tinta.withValues(alpha: 0.75), height: 1.3)),
-            ),
-        ]),
+        ),
       ),
-      _VeloLectura(arriba: 104 * k, abajo: 150 * k + (l.h.etiquetas.isNotEmpty ? 40 * k : 0), fuerza: 0.75),
     ]);
   }
 }
 
 // ============================================================ holograma
 
-/// Lámina tornasol, con medida: fondo índigo de color entero con un velo nacarado muy tenue, y la
-/// carátula con un filo iridiscente que gira despacio. Sin destellos ni letras de cartel.
+/// Lámina tornasol, con medida: fondo de la carátula teñido de índigo, un velo nacarado muy tenue y
+/// la carátula con un filo iridiscente finísimo que gira despacio.
 class _DisenoHolograma extends StatelessWidget {
   const _DisenoHolograma(this.l);
   final _Lienzo l;
@@ -1350,57 +1096,24 @@ class _DisenoHolograma extends StatelessWidget {
     return Stack(fit: StackFit.expand, children: [
       _Fondo(l.colores.fondo, vertical: false),
       RepaintBoundary(child: CustomPaint(painter: _PintorTornasol(t: l.animar ? t : 0))),
-      Padding(
-        padding: EdgeInsets.fromLTRB(26 * k, l.arriba, 26 * k, l.abajo),
-        child: Column(children: [
-          if (l.conTexto)
-            Padding(
-              padding: EdgeInsets.only(bottom: 14 * k),
-              child: _Rotulo(
-                l: l,
-                estilo: TextStyle(fontSize: 14.5 * k, fontWeight: FontWeight.w700, color: Colors.white, height: 1.25),
-                decoracion: BoxDecoration(
-                  borderRadius: BorderRadius.circular(30 * k),
-                  color: Colors.white.withValues(alpha: 0.12),
-                ),
-              ),
+      _FondoModerno(l, colores: const [Colors.transparent, Colors.transparent]),
+      _Reticula(
+        l,
+        etiqueta: 'Edición holográfica',
+        pieza: _cuadrado(
+          maximo: l.ancho * 0.64,
+          hijo: (lado) => DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(23.5 * k),
+              gradient: SweepGradient(colors: _laminaHolograma, transform: GradientRotation(t * 0.25)),
+              boxShadow: _sombraSuave(k),
             ),
-          Expanded(
-            flex: 6,
-            child: _cuadrado(
-              maximo: l.ancho * 0.6,
-              hijo: (lado) => DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20 * k),
-                  gradient: SweepGradient(colors: _laminaHolograma, transform: GradientRotation(t * 0.25)),
-                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 24 * k, offset: Offset(0, 12 * k))],
-                ),
-                child: Padding(
-                  padding: EdgeInsets.all(2 * k),
-                  child: RepaintBoundary(child: Portada(url: l.url, lado: lado - 4 * k, radio: 18 * k)),
-                ),
-              ),
+            child: Padding(
+              padding: EdgeInsets.all(1.5 * k),
+              child: RepaintBoundary(child: Portada(url: l.url, lado: lado - 3 * k, radio: 22 * k, icono: Icons.music_note_rounded)),
             ),
           ),
-          SizedBox(height: 20 * k),
-          RepaintBoundary(
-            child: Column(children: [
-              Text(l.h.cancion.titulo,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: _blanca(22 * k, peso: FontWeight.w800, espacio: -0.2)),
-              SizedBox(height: 3 * k),
-              Text(l.h.cancion.artista,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: _blanca(14 * k, peso: FontWeight.w600, alfa: 0.72)),
-            ]),
-          ),
-          SizedBox(height: 12 * k),
-          Expanded(flex: 5, child: _letra(l, brillo: Colors.transparent)),
-        ]),
+        ),
       ),
     ]);
   }
@@ -1425,7 +1138,7 @@ class _PintorTornasol extends CustomPainter {
           ..shader = LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [for (final c in _laminaHolograma) c.withValues(alpha: 0.1)],
+            colors: [for (final c in _laminaHolograma) c.withValues(alpha: 0.08)],
             transform: GradientRotation(t * 0.08),
           ).createShader(rect));
   }
@@ -1436,8 +1149,7 @@ class _PintorTornasol extends CustomPainter {
 
 // ============================================================ revista
 
-const _meses = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
-
+/// La portada de una revista: la foto a sangre, la cabecera, y abajo el titular grande.
 class _DisenoRevista extends StatelessWidget {
   const _DisenoRevista(this.l);
   final _Lienzo l;
@@ -1450,7 +1162,7 @@ class _DisenoRevista extends StatelessWidget {
     final fecha = l.h.creado ?? DateTime.now();
     final numero = fecha.difference(DateTime(fecha.year)).inDays + 1;
     final altoFoto = l.alto * 0.62;
-    final tieneTexto = l.h.texto.isNotEmpty;
+    final meta = _estiloEtiqueta(k, Colors.white, alfa: 0.85);
     return Stack(fit: StackFit.expand, children: [
       ColoredBox(color: banda),
       // la foto de portada a sangre, con un acercamiento muy lento
@@ -1485,98 +1197,54 @@ class _DisenoRevista extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [
-                Colors.black.withValues(alpha: 0.5),
+                Colors.black.withValues(alpha: 0.45),
                 Colors.transparent,
-                banda.withValues(alpha: 0.35),
+                banda.withValues(alpha: 0.4),
                 banda,
-              ], stops: const [0, 0.32, 0.7, 1]),
+              ], stops: const [0, 0.28, 0.6, 0.88]),
             ),
           ),
         ),
       ),
+      if (!l.ligero) const RepaintBoundary(child: CustomPaint(painter: _PintorGranoFino())),
       // la cabecera
       Positioned(
-        top: l.arriba - 6 * k,
-        left: 20 * k,
-        right: 20 * k,
+        top: l.arriba - 4 * k,
+        left: 28 * k,
+        right: 28 * k,
         child: RepaintBoundary(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('Caudal',
                 maxLines: 1,
-                style: TextStyle(fontFamily: 'DMSerifDisplay', fontSize: 44 * k, color: Colors.white, height: 1.0)),
-            Container(height: 1.2 * k, color: Colors.white.withValues(alpha: 0.85), margin: EdgeInsets.only(top: 4 * k, bottom: 5 * k)),
+                style: TextStyle(fontSize: 46 * k, fontWeight: FontWeight.w800, letterSpacing: -1.6 * k, color: Colors.white, height: 1.0)),
+            Container(height: 1, color: Colors.white.withValues(alpha: 0.6), margin: EdgeInsets.only(top: 8 * k, bottom: 8 * k)),
             Row(children: [
-              Flexible(
-                child: Text('Nº $numero',
-                    maxLines: 1, overflow: TextOverflow.clip, style: _blanca(10.5 * k, peso: FontWeight.w900, espacio: 1.5 * k)),
-              ),
+              Flexible(child: Text('Nº $numero', maxLines: 1, overflow: TextOverflow.clip, style: meta)),
               Expanded(
                 flex: 3,
-                child: Text('${fecha.day} ${_meses[fecha.month - 1]} ${fecha.year}',
-                    maxLines: 1,
-                    overflow: TextOverflow.clip,
-                    textAlign: TextAlign.center,
-                    style: _blanca(10.5 * k, peso: FontWeight.w800, espacio: 1.5 * k)),
+                child: Text(_fechaCorta(fecha), maxLines: 1, overflow: TextOverflow.clip, textAlign: TextAlign.center, style: meta),
               ),
-              Flexible(
-                child: Text('24 H',
-                    maxLines: 1, overflow: TextOverflow.clip, style: _blanca(10.5 * k, peso: FontWeight.w900, espacio: 1.5 * k)),
-              ),
+              Flexible(child: Text('24 H', maxLines: 1, overflow: TextOverflow.clip, textAlign: TextAlign.right, style: meta)),
             ]),
           ]),
         ),
       ),
-      // titular, entradilla y dos columnas: la letra y lo que escribió
+      // titular, lo que escribió y la letra
       Positioned(
-        left: 22 * k,
-        right: 22 * k,
-        top: altoFoto * 0.8,
+        left: 28 * k,
+        right: 28 * k,
+        top: altoFoto * 0.78,
         bottom: l.abajo,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          RepaintBoundary(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(l.h.cancion.artista.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5 * k, fontWeight: FontWeight.w800, letterSpacing: 1.5 * k, color: _vivo(c.acento, s: 0.45))),
-              SizedBox(height: 2 * k),
-              Text(l.h.cancion.titulo,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: _blanca(36 * k, peso: FontWeight.w400, fuente: 'DMSerifDisplay', alto: 1.0)),
-            ]),
-          ),
-          Container(height: 1 * k, color: Colors.white.withValues(alpha: 0.35), margin: EdgeInsets.symmetric(vertical: 10 * k)),
-          Expanded(
-            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Expanded(
-                flex: tieneTexto ? 6 : 1,
-                child: _letra(l,
-                    izquierda: true, escala: tieneTexto ? 0.72 : 0.9, fuente: 'DMSerifDisplay', peso: FontWeight.w400, brillo: Colors.transparent),
-              ),
-              if (tieneTexto) ...[
-                Container(width: 1 * k, color: Colors.white.withValues(alpha: 0.3), margin: EdgeInsets.symmetric(horizontal: 12 * k)),
-                Expanded(
-                  flex: 4,
-                  child: RepaintBoundary(
-                    child: Align(
-                      alignment: Alignment.topLeft,
-                      child: Text('${l.h.emoji != null ? '${l.h.emoji} ' : ''}«${l.h.texto}»',
-                          maxLines: 5,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontFamily: 'DMSerifDisplay',
-                              fontSize: 17 * k,
-                              fontStyle: FontStyle.italic,
-                              height: 1.15,
-                              color: Colors.white.withValues(alpha: 0.9))),
-                    ),
-                  ),
-                ),
-              ],
-            ]),
-          ),
-        ]),
+        // la tarjeta del texto solo si queda sitio para ella y para la letra (pantallas muy bajas)
+        child: LayoutBuilder(
+          builder: (_, caja) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _Titulos(l, etiqueta: 'En portada', izquierda: true, colorEtiqueta: _vivo(c.acento, s: 0.45), tam: 38),
+            if (l.conTexto && !l.compacto && caja.maxHeight > 300 * k)
+              Padding(padding: EdgeInsets.only(top: 16 * k), child: _TarjetaTexto(l)),
+            SizedBox(height: 12 * k),
+            Expanded(child: _letra(l, izquierda: true, escala: 0.85)),
+          ]),
+        ),
       ),
     ]);
   }
@@ -1584,6 +1252,7 @@ class _DisenoRevista extends StatelessWidget {
 
 // ============================================================ ondas
 
+/// La carátula late con el bombo y de ella salen ondas finas que se apagan al alejarse.
 class _DisenoOndas extends StatelessWidget {
   const _DisenoOndas(this.l);
   final _Lienzo l;
@@ -1593,126 +1262,60 @@ class _DisenoOndas extends StatelessWidget {
     final k = l.k;
     final c = l.colores;
     return Stack(fit: StackFit.expand, children: [
-      RepaintBoundary(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(center: const Alignment(0, -0.3), radius: 1.1, colors: [c.fondo[1], c.fondo.first]),
-          ),
-        ),
-      ),
-      Padding(
-        padding: EdgeInsets.fromLTRB(24 * k, l.arriba, 24 * k, l.abajo),
-        child: Column(children: [
-          if (l.conTexto)
-            Padding(
-              padding: EdgeInsets.only(bottom: 10 * k),
-              child: _Rotulo(
-                l: l,
-                estilo: _blanca(15 * k, peso: FontWeight.w700),
-                decoracion: BoxDecoration(
-                  color: c.acento.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(30 * k),
-                ),
+      _FondoModerno(l),
+      _Reticula(
+        l,
+        etiqueta: 'Ahora suena',
+        pieza: LayoutBuilder(builder: (_, caja) {
+          final lado = math.max(0.0, math.min(math.min(caja.maxWidth * 0.8, caja.maxHeight * 0.84), l.ancho * 0.6));
+          if (lado < 8) return const SizedBox.shrink();
+          return Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _PintorOndas(t: l.tm, lado: lado, radio: 22 * k, color: c.acento, k: k, animar: l.animar),
               ),
             ),
-          Expanded(
-            flex: 6,
-            child: LayoutBuilder(builder: (_, caja) {
-              final d = math.max(0.0, math.min(caja.maxWidth * 0.56, caja.maxHeight * 0.78));
-              if (d < 8) return const SizedBox.shrink();
-              final escala = 1 + 0.03 * l.golpe;
-              return Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: _PintorOndas(
-                      t: l.tm,
-                      radio: d / 2,
-                      alcance: math.max(l.ancho, l.alto) * 0.7,
-                      color: c.acento,
-                      otro: _vivo(_girarTono(c.acento, -40), s: 0.6),
-                      k: k,
-                      animar: l.animar,
-                    ),
-                  ),
-                ),
-                Transform.scale(
-                  scale: escala,
-                  child: Container(
-                    width: d,
-                    height: d,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 3 * k),
-                      boxShadow: [BoxShadow(color: c.acento.withValues(alpha: 0.55), blurRadius: 40 * k, spreadRadius: 4 * k)],
-                    ),
-                    child: RepaintBoundary(child: Portada(url: l.url, lado: d, circulo: true)),
-                  ),
-                ),
-              ]);
-            }),
-          ),
-          SizedBox(height: 14 * k),
-          RepaintBoundary(
-            child: Column(children: [
-              Text(l.h.cancion.titulo,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: _blanca(22 * k, peso: FontWeight.w900, espacio: -0.3)),
-              Text(l.h.cancion.artista,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: _blanca(14 * k, peso: FontWeight.w600, alfa: 0.72)),
-            ]),
-          ),
-          SizedBox(height: 10 * k),
-          Expanded(flex: 5, child: _letra(l)),
-        ]),
+            Transform.scale(scale: 1 + 0.015 * l.golpe, child: _Caratula(l, lado: lado)),
+          ]);
+        }),
       ),
     ]);
   }
 }
 
+/// Ondas con la forma de la carátula, de trazo fino, que crecen y se apagan.
 class _PintorOndas extends CustomPainter {
-  const _PintorOndas({required this.t, required this.radio, required this.alcance, required this.color, required this.otro,
-      required this.k, required this.animar});
+  const _PintorOndas({required this.t, required this.lado, required this.radio, required this.color, required this.k,
+      required this.animar});
   final double t;
+  final double lado;
   final double radio;
-  final double alcance;
   final Color color;
-  final Color otro;
   final double k;
   final bool animar;
 
-  static const _n = 6;
+  static const _n = 4;
 
   @override
   void paint(Canvas canvas, Size s) {
     final o = s.center(Offset.zero);
     final p = Paint()..style = PaintingStyle.stroke;
+    final tono = Color.lerp(color, Colors.white, 0.4)!;
     for (var i = 0; i < _n; i++) {
-      final fase = ((animar ? t * 0.3 : 0.15) + i / _n) % 1;
-      final r = radio + fase * (alcance - radio);
-      final vida = math.pow(1 - fase, 1.6).toDouble();
+      final fase = ((animar ? t * 0.25 : 0.12) + i / _n) % 1;
+      final m = lado * (1.06 + fase * 0.36);
+      final vida = math.pow(1 - fase, 1.4).toDouble();
       p
-        ..strokeWidth = (0.8 + 3.2 * vida) * k
-        ..color = Color.lerp(color, otro, fase)!.withValues(alpha: 0.6 * vida);
-      canvas.drawCircle(o, r, p);
-    }
-    // un anillo de puntos que gira despacio pegado a la carátula
-    final punto = Paint()..color = Colors.white.withValues(alpha: 0.55);
-    const puntos = 48;
-    for (var i = 0; i < puntos; i++) {
-      final a = i * 2 * math.pi / puntos + (animar ? t * 0.2 : 0);
-      final rr = radio * 1.14;
-      canvas.drawCircle(o + Offset(math.cos(a) * rr, math.sin(a) * rr), (i % 4 == 0 ? 1.8 : 1.0) * k, punto);
+        ..strokeWidth = 1.2 * k
+        ..color = tono.withValues(alpha: 0.3 * vida);
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromCenter(center: o, width: m, height: m), Radius.circular(radio * m / lado)), p);
     }
   }
 
   @override
   bool shouldRepaint(_PintorOndas old) =>
-      old.t != t || old.radio != radio || old.alcance != alcance || old.color != color || old.k != k || old.animar != animar;
+      old.t != t || old.lado != lado || old.radio != radio || old.color != color || old.k != k || old.animar != animar;
 }
 
 // ============================================================ el selector del creador

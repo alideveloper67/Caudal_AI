@@ -55,7 +55,8 @@ class MenuComunidad {
 
   /// Los grupos de la hoja, en orden.
   static final secciones = <(String, List<EntradaComunidad>)>[
-    ('Tu gente', [perfil, amigos, directorio, juntos]),
+    // «Amigos» no va aquí: se entra desde Mensajes (y la barra lateral de pantallas anchas)
+    ('Tu gente', [perfil, directorio, juntos]),
     ('Música de la gente', [musica, subir, mapa]),
     ('Juega y mezcla', [jugar, mezclador, platos]),
   ];

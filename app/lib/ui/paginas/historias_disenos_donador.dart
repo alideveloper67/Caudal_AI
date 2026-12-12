@@ -4,8 +4,9 @@ part of 'historias_ui.dart';
 //
 // Doce diseños solo para donadores (supabase/disenos_donador.sql y disenos_donador_2.sql). Tienen colores
 // propios (no salen de la carátula): son escenas sobrias, con una sola idea cada una y movimiento lento
-// o ninguno. Lo que se repite en todas: fondo de color entero, la carátula, el título, el artista y la
-// letra, sin resplandores ni tipografías de cartel.
+// o ninguno. Encima de cada escena va la misma retícula moderna que los demás diseños (_Reticula en
+// historias_disenos.dart): una sola familia, carátula de esquinas 22 con sombra amplia, la tarjeta
+// translúcida del texto, grano finísimo, velo oscuro abajo y la marca discreta.
 //
 //   Aurora boreal, Galaxia, Fuego líquido, Disco de oro, Lluvia de neón, Cristal prisma (los primeros)
 //   Duotono, Papel, Mármol, Grano de película, Seda, Crepúsculo (los segundos, más quietos)
@@ -26,7 +27,7 @@ ColoresHistoria _coloresExclusivo(String estilo) => switch (estilo) {
       'duotono' => const ColoresHistoria([Color(0xFF1C2A66), Color(0xFF1C2A66)], Color(0xFFFF8F70)),
       'papel' => const ColoresHistoria([Color(0xFFF2F1ED), Color(0xFFF2F1ED)], Color(0xFFB3261E)),
       'marmol' => const ColoresHistoria([Color(0xFF111113), Color(0xFF1B1B1E), Color(0xFF0E0E10)], Color(0xFFC9A55C)),
-      'grano' => const ColoresHistoria([Color(0xFF15120F), Color(0xFF1E1A16), Color(0xFF100E0C)], Color(0xFFE8B866)),
+      'grano' => const ColoresHistoria([Color(0xFF5E4C3C), Color(0xFF3D3125), Color(0xFF1A1511)], Color(0xFFE8B866)),
       'seda' => const ColoresHistoria([Color(0xFF1D0F25), Color(0xFF341634), Color(0xFF170B1C)], Color(0xFFE7A1B0)),
       'crepusculo' => const ColoresHistoria([Color(0xFF2B2350), Color(0xFFB8657A), Color(0xFFEFA683)], Color(0xFFFFC9A3)),
       _ => const ColoresHistoria([Color(0xFF0F1117), Color(0xFF1A1D28), Color(0xFF0F1117)], Color(0xFFB8C7FF)),
@@ -39,23 +40,21 @@ class _DisenoExclusivo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const serif = 'DMSerifDisplay';
     final hijo = switch (l.h.estilo) {
-      'aurora_boreal' => _Escena(l, vivo: _PintorAurora.new, pieza: _PiezaCuadrada(l, radio: 18)),
+      'aurora_boreal' => _Escena(l, vivo: _PintorAurora.new, pieza: _PiezaCuadrada(l)),
       'cosmos' => _Escena(l, vivo: _PintorGalaxia.new, pieza: _PiezaPlaneta(l)),
-      'fuego_liquido' => _Escena(l, vivo: _PintorLava.new, pieza: _PiezaCuadrada(l, radio: 18)),
-      'disco_oro' => _Escena(l, pieza: _PiezaDiscoOro(l), fuenteTitulo: serif),
-      'lluvia_neon' => _Escena(l, vivo: _PintorLluvia.new, pieza: _PiezaCuadrada(l, radio: 14, borde: l.colores.acento)),
-      'duotono' => _Escena(l, pieza: _PiezaDuotono(l), maximoPieza: 320),
-      'papel' => _Escena(l, pieza: _PiezaCuadrada(l, radio: 2, maximo: 230, borde: _tintaPapel, sombra: false),
-          fuenteTitulo: serif, fuenteLetra: serif, claro: true),
-      'marmol' => _Escena(l, pieza: _PiezaCuadrada(l, radio: 4, borde: l.colores.acento), fuenteTitulo: serif, fuenteLetra: serif),
+      'fuego_liquido' => _Escena(l, vivo: _PintorLava.new, pieza: _PiezaCuadrada(l)),
+      'disco_oro' => _Escena(l, pieza: _PiezaDiscoOro(l)),
+      'lluvia_neon' => _Escena(l, vivo: _PintorLluvia.new, pieza: _PiezaCuadrada(l)),
+      'duotono' => _Escena(l, pieza: _PiezaDuotono(l)),
+      'papel' => _Escena(l, pieza: _PiezaCuadrada(l, alfaSombra: 0.16), claro: true),
+      'marmol' => _Escena(l, pieza: _PiezaCuadrada(l)),
       'grano' => _Escena(l,
           vivo: (t, a, k, an) => _PintorGrano((t * 12).floorToDouble() / 12, a, k, an),
-          pieza: _PiezaCuadrada(l, radio: 2),
+          pieza: _PiezaCuadrada(l, calida: true),
           encima: true),
-      'seda' => _Escena(l, vivo: _PintorSeda.new, pieza: _PiezaCuadrada(l, radio: 20)),
-      'crepusculo' => _Escena(l, vivo: _PintorCrepusculo.new, pieza: _PiezaCuadrada(l, radio: 22)),
+      'seda' => _Escena(l, vivo: _PintorSeda.new, pieza: _PiezaCuadrada(l)),
+      'crepusculo' => _Escena(l, vivo: _PintorCrepusculo.new, pieza: _PiezaCuadrada(l)),
       _ => _Escena(l, vivo: _PintorLuzPrisma.new, pieza: _PiezaPrisma(l)),
     };
     return MediaQuery.withClampedTextScaling(maxScaleFactor: 1.15, child: ClipRect(child: hijo));
@@ -64,30 +63,20 @@ class _DisenoExclusivo extends StatelessWidget {
 
 typedef _Fabrica = CustomPainter Function(double t, Color acento, double k, bool animar);
 
-/// La escena común: fondo de color entero + lo quieto + lo que se mueve + la carátula, el título y la letra.
+/// La escena común: el fondo de la escena + lo quieto + lo que se mueve + el grano y el velo, y encima
+/// la misma retícula moderna que los demás diseños (tarjeta del texto, la pieza, los títulos, la letra
+/// y la marca).
 class _Escena extends StatelessWidget {
-  const _Escena(this.l,
-      {required this.pieza,
-      this.vivo,
-      this.fuenteTitulo,
-      this.fuenteLetra,
-      this.claro = false,
-      this.encima = false,
-      this.maximoPieza = 280});
+  const _Escena(this.l, {required this.pieza, this.vivo, this.claro = false, this.encima = false});
   final _Lienzo l;
   final Widget pieza;
   final _Fabrica? vivo;
-
-  /// Títulos con serifa (papel, mármol, disco de oro); null = la letra de la app.
-  final String? fuenteTitulo;
-  final String? fuenteLetra;
 
   /// Fondo claro: textos en tinta.
   final bool claro;
 
   /// Lo que se mueve va por encima de la carátula (el grano de la película la cubre también).
   final bool encima;
-  final double maximoPieza;
 
   @override
   Widget build(BuildContext context) {
@@ -97,64 +86,20 @@ class _Escena extends StatelessWidget {
     final capaViva = vivo == null
         ? null
         : IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: vivo!(l.tm, c.acento, k, l.animar))));
-    final serifa = fuenteTitulo != null;
     return Stack(fit: StackFit.expand, children: [
       _Fondo(c.fondo),
       // lo quieto de la escena (estrellas, vetas, papel…): se pinta una vez
       RepaintBoundary(child: CustomPaint(painter: _PintorQuieto(l.h.estilo, c.acento, k))),
       if (!encima) ?capaViva,
-      // las barras de arriba y el pie de abajo se leen siempre (más suave sobre lo claro)
-      _VeloLectura(arriba: l.arriba, abajo: l.abajo, fuerza: claro ? 0.35 : 0.7),
-      Padding(
-        padding: EdgeInsets.fromLTRB(28 * k, l.arriba, 28 * k, l.abajo),
-        child: Column(children: [
-          if (l.conTexto)
-            Padding(
-              padding: EdgeInsets.only(bottom: 14 * k),
-              child: _Rotulo(
-                l: l,
-                estilo: TextStyle(fontSize: 14.5 * k, fontWeight: FontWeight.w700, color: tinta, height: 1.25),
-                decoracion: BoxDecoration(
-                  color: claro ? _tintaPapel.withValues(alpha: 0.06) : Colors.white.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(30 * k),
-                ),
-              ),
-            ),
-          Expanded(flex: 6, child: _cuadrado(maximo: maximoPieza * k, hijo: (_) => pieza)),
-          SizedBox(height: 18 * k),
-          RepaintBoundary(
-            child: Column(children: [
-              Text(l.h.cancion.titulo,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: fuenteTitulo,
-                    fontSize: (serifa ? 28 : 22) * k,
-                    fontWeight: serifa ? FontWeight.w400 : FontWeight.w800,
-                    letterSpacing: serifa ? 0 : -0.3,
-                    height: 1.15,
-                    color: tinta,
-                  )),
-              SizedBox(height: 3 * k),
-              Text(l.h.cancion.artista,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 14 * k, fontWeight: FontWeight.w600, color: tinta.withValues(alpha: claro ? 0.62 : 0.7))),
-            ]),
-          ),
-          SizedBox(height: 12 * k),
-          Expanded(
-            flex: 5,
-            child: _letra(l,
-                tinta: tinta,
-                brillo: Colors.transparent,
-                fuente: fuenteLetra,
-                peso: fuenteLetra != null ? FontWeight.w400 : FontWeight.w800,
-                acento: c.acento),
-          ),
-        ]),
+      // el grano finísimo y el velo de abajo (más suave sobre lo claro)
+      _FondoModerno(l, colores: const [Colors.transparent, Colors.transparent], velo: claro ? 0.3 : 0.9, grano: !claro),
+      _Reticula(
+        l,
+        tinta: tinta,
+        etiqueta: DisenosHistoria.nombre(l.h.estilo),
+        colorEtiqueta: claro ? c.acento : Color.lerp(c.acento, Colors.white, 0.25),
+        acento: c.acento,
+        pieza: pieza,
       ),
       if (encima) ?capaViva,
     ]);
@@ -163,42 +108,28 @@ class _Escena extends StatelessWidget {
 
 // ------------------------------------------------------------ las piezas del centro
 
-/// La carátula cuadrada: sombra suave y, si se pide, un filo fino del color del diseño.
+/// La carátula cuadrada de la retícula común (esquinas de 22, sombra amplia, sin marco).
 class _PiezaCuadrada extends StatelessWidget {
-  const _PiezaCuadrada(this.l, {required this.radio, this.borde, this.sombra = true, this.maximo});
+  const _PiezaCuadrada(this.l, {this.alfaSombra = 0.35, this.calida = false});
   final _Lienzo l;
-  final double radio;
-  final Color? borde;
-  final bool sombra;
-  final double? maximo;
+  final double alfaSombra;
+
+  /// La carátula en tonos cálidos y apagados, como una copia vieja de película.
+  final bool calida;
+
+  static const _matrizCalida = <double>[
+    0.50, 0.38, 0.12, 0, 14,
+    0.36, 0.46, 0.10, 0, 6,
+    0.26, 0.34, 0.26, 0, -4,
+    0, 0, 0, 1, 0,
+  ];
 
   @override
-  Widget build(BuildContext context) {
-    final k = l.k;
-    return _cuadrado(
-      maximo: (maximo ?? double.infinity) * k,
-      hijo: (lado) => DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(radio * k),
-          boxShadow: [
-            if (sombra) BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 24 * k, offset: Offset(0, 12 * k)),
-          ],
-        ),
-        child: Stack(fit: StackFit.expand, children: [
-          RepaintBoundary(child: Portada(url: l.url, lado: lado, radio: radio * k, icono: Icons.music_note_rounded)),
-          if (borde != null)
-            IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(radio * k),
-                  border: Border.all(color: borde!.withValues(alpha: 0.55), width: 1 * k),
-                ),
-              ),
-            ),
-        ]),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      _cuadrado(maximo: l.ancho * 0.64, hijo: (lado) {
+        final c = _Caratula(l, lado: lado, alfaSombra: alfaSombra);
+        return calida ? ColorFiltered(colorFilter: const ColorFilter.matrix(_matrizCalida), child: c) : c;
+      });
 }
 
 /// La carátula en dos tonos (las sombras en el azul del fondo, las luces en coral).
@@ -226,10 +157,14 @@ class _PiezaDuotono extends StatelessWidget {
     final k = l.k;
     final oscuro = Color.lerp(l.colores.fondo.first, Colors.black, 0.25)!;
     return _cuadrado(
-      hijo: (lado) => RepaintBoundary(
-        child: ColorFiltered(
-          colorFilter: ColorFilter.matrix(_matriz(oscuro, l.colores.acento)),
-          child: Portada(url: l.url, lado: lado, radio: 4 * k, icono: Icons.music_note_rounded),
+      maximo: l.ancho * 0.6,
+      hijo: (lado) => DecoratedBox(
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(22 * k), boxShadow: _sombraSuave(k)),
+        child: RepaintBoundary(
+          child: ColorFiltered(
+            colorFilter: ColorFilter.matrix(_matriz(oscuro, l.colores.acento)),
+            child: Portada(url: l.url, lado: lado, radio: 22 * k, icono: Icons.music_note_rounded),
+          ),
         ),
       ),
     );
@@ -246,7 +181,7 @@ class _PiezaPlaneta extends StatelessWidget {
     final k = l.k;
     final a = l.colores.acento;
     return _cuadrado(
-      maximo: 300 * k,
+      maximo: l.ancho * 0.84,
       hijo: (lado) {
         final d = lado * 0.62;
         return Stack(alignment: Alignment.center, children: [
@@ -317,7 +252,7 @@ class _PiezaDiscoOro extends StatelessWidget {
     final oro = l.colores.acento;
     final giro = l.tm * 2 * math.pi / 8; // una vuelta cada 8 s
     return _cuadrado(
-      maximo: 300 * k,
+      maximo: l.ancho * 0.6,
       hijo: (lado) => Stack(fit: StackFit.expand, children: [
         DecoratedBox(
           decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: [
@@ -415,16 +350,16 @@ class _PiezaPrisma extends StatelessWidget {
   Widget build(BuildContext context) {
     final k = l.k;
     return _cuadrado(
-      maximo: 270 * k,
+      maximo: l.ancho * 0.58,
       hijo: (lado) => DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18 * k),
+          borderRadius: BorderRadius.circular(23.5 * k),
           gradient: SweepGradient(colors: _espectro, transform: GradientRotation(l.tm * 0.15)),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 24 * k, offset: Offset(0, 12 * k))],
+          boxShadow: _sombraSuave(k),
         ),
         child: Padding(
-          padding: EdgeInsets.all(1.6 * k),
-          child: RepaintBoundary(child: Portada(url: l.url, lado: lado - 3.2 * k, radio: 16.5 * k, icono: Icons.music_note_rounded)),
+          padding: EdgeInsets.all(1.5 * k),
+          child: RepaintBoundary(child: Portada(url: l.url, lado: lado - 3 * k, radio: 22 * k, icono: Icons.music_note_rounded)),
         ),
       ),
     );
@@ -488,25 +423,16 @@ class _PintorQuieto extends CustomPainter {
         canvas.drawRect(Offset.zero & s, Paint()
           ..shader = RadialGradient(colors: [acento.withValues(alpha: 0.12), Colors.transparent]).createShader(foco));
       case 'lluvia_neon':
-        // la ciudad en silueta y la luz rosa en el horizonte
-        final base = s.height * 0.8;
+        // la luz rosa en el horizonte
+        final base = s.height * 0.9;
         final horizonte = Rect.fromCircle(center: Offset(s.width / 2, base), radius: s.width * 0.9);
         canvas.drawRect(Offset.zero & s, Paint()
           ..shader = RadialGradient(colors: [acento.withValues(alpha: 0.2), Colors.transparent]).createShader(horizonte));
-        var x = 0.0;
-        final edificio = Paint()..color = const Color(0xFF070914);
-        final ventana = Paint()..color = const Color(0xFFFFD9A0).withValues(alpha: 0.22);
-        while (x < s.width) {
-          final w = s.width * (0.1 + azar.nextDouble() * 0.12);
-          final h = s.height * (0.1 + azar.nextDouble() * 0.16);
-          canvas.drawRect(Rect.fromLTWH(x, base - h, w - 2 * k, s.height - base + h), edificio);
-          for (var y = base - h + 8 * k; y < base - 6 * k; y += 12 * k) {
-            for (var vx = x + 6 * k; vx < x + w - 9 * k; vx += 10 * k) {
-              if (azar.nextDouble() < 0.1) canvas.drawRect(Rect.fromLTWH(vx, y, 3 * k, 4 * k), ventana);
-            }
-          }
-          x += w;
-        }
+        // el reflejo rosa en el suelo mojado
+        final suelo = Rect.fromLTWH(0, s.height * 0.72, s.width, s.height * 0.28);
+        canvas.drawRect(suelo, Paint()
+          ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              colors: [Colors.transparent, acento.withValues(alpha: 0.28)]).createShader(suelo));
       case 'papel':
         // la fibra del papel: puntitos de tinta casi invisibles
         final p = Paint();
@@ -521,7 +447,7 @@ class _PintorQuieto extends CustomPainter {
         // la viñeta del proyector
         final todo = Offset.zero & s;
         canvas.drawRect(todo, Paint()
-          ..shader = RadialGradient(radius: 0.85, colors: [Colors.transparent, Colors.black.withValues(alpha: 0.45)], stops: const [0.55, 1])
+          ..shader = RadialGradient(radius: 0.8, colors: [Colors.transparent, Colors.black.withValues(alpha: 0.7)], stops: const [0.45, 1])
               .createShader(todo));
       case 'duotono':
         // un velo muy suave del coral abajo
@@ -553,21 +479,21 @@ class _PintorQuieto extends CustomPainter {
     final gris = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 7; i++) {
+    for (var i = 0; i < 11; i++) {
       final y0 = azar.nextDouble() * 0.9;
       final camino = veta(y0, y0 + 0.15 + azar.nextDouble() * 0.35);
       gris
-        ..strokeWidth = (0.5 + azar.nextDouble() * 1.4) * k
-        ..color = Colors.white.withValues(alpha: 0.04 + azar.nextDouble() * 0.07);
+        ..strokeWidth = (0.7 + azar.nextDouble() * 1.8) * k
+        ..color = const Color(0xFFE8E6E1).withValues(alpha: 0.12 + azar.nextDouble() * 0.16);
       canvas.drawPath(camino, gris);
     }
     final oro = veta(0.18, 0.62);
     canvas.drawPath(oro, gris
-      ..strokeWidth = 5 * k
-      ..color = acento.withValues(alpha: 0.06));
+      ..strokeWidth = 6 * k
+      ..color = acento.withValues(alpha: 0.1));
     canvas.drawPath(oro, gris
-      ..strokeWidth = 1.1 * k
-      ..color = acento.withValues(alpha: 0.5));
+      ..strokeWidth = 1.4 * k
+      ..color = acento.withValues(alpha: 0.75));
   }
 
   @override
@@ -661,32 +587,49 @@ class _PintorGalaxia extends _PintorVivo {
   }
 }
 
-/// Lava: gotas grandes y tenues que suben y bajan despacio (parece líquido sin desenfocar nada).
+/// Fuego líquido: detrás de todo, un degradado naranja-rojo en capas que ondulan despacio, como metal
+/// fundido (tres mantos con el borde en curva, sin desenfoques en vivo).
 class _PintorLava extends _PintorVivo {
   const _PintorLava(super.t, super.acento, super.k, super.animar);
 
+  static const _mantos = [
+    (Color(0xFFFF8A3D), 0.30, 0.55),
+    (Color(0xFFE2471B), 0.48, 0.5),
+    (Color(0xFF9E1C12), 0.66, 0.6),
+  ];
+
   @override
   void paint(Canvas canvas, Size s) {
-    final azar = math.Random(5);
-    final p = Paint();
-    for (var i = 0; i < 7; i++) {
-      final x = s.width * (0.08 + azar.nextDouble() * 0.84);
-      final vel = 0.06 + azar.nextDouble() * 0.06;
-      final fase = azar.nextDouble() * math.pi * 2;
-      final y = s.height * (0.6 + 0.32 * math.sin(t * vel * 2 * math.pi / 3 + fase));
-      final r = s.width * (0.18 + azar.nextDouble() * 0.14);
-      final c = Offset(x + math.sin(t * 0.3 + i) * 10 * k, y);
-      p.shader = RadialGradient(colors: [
-        const Color(0xFFFFB35C).withValues(alpha: 0.28),
-        const Color(0xFFE2471B).withValues(alpha: 0.14),
-        Colors.transparent,
-      ], stops: const [0, 0.5, 1]).createShader(Rect.fromCircle(center: c, radius: r));
-      canvas.drawCircle(c, r, p);
+    final w = s.width;
+    final h = s.height;
+    for (var m = 0; m < _mantos.length; m++) {
+      final (color, base, alfa) = _mantos[m];
+      final camino = Path()..moveTo(0, h);
+      const pasos = 24;
+      for (var i = 0; i <= pasos; i++) {
+        final x = w * i / pasos;
+        final y = h * base +
+            math.sin(x / w * math.pi * 2 + t * (0.25 + m * 0.07) + m * 1.9) * h * 0.035 +
+            math.sin(x / w * math.pi * 4.3 - t * 0.18 + m) * h * 0.015;
+        camino.lineTo(x, y);
+      }
+      camino
+        ..lineTo(w, h)
+        ..close();
+      final r = Rect.fromLTWH(0, h * (base - 0.05), w, h * (1.05 - base));
+      canvas.drawPath(
+          camino,
+          Paint()
+            ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [
+              color.withValues(alpha: alfa * 0.55),
+              color.withValues(alpha: alfa * 0.25),
+              Colors.transparent,
+            ], stops: const [0, 0.45, 1]).createShader(r));
     }
   }
 }
 
-/// Lluvia fina y lenta, de agua (blanca y transparente), sobre la ciudad.
+/// Lluvia de neón: líneas finas de lluvia por todo el fondo, cayendo en diagonal.
 class _PintorLluvia extends _PintorVivo {
   const _PintorLluvia(super.t, super.acento, super.k, super.animar);
 
@@ -694,18 +637,19 @@ class _PintorLluvia extends _PintorVivo {
   void paint(Canvas canvas, Size s) {
     final azar = math.Random(31);
     final p = Paint()..strokeCap = StrokeCap.round;
-    final suelo = s.height * 0.82;
-    for (var i = 0; i < 55; i++) {
-      final x0 = azar.nextDouble() * (s.width + 30 * k);
+    final rosa = Color.lerp(acento, Colors.white, 0.55)!;
+    final n = (s.width * s.height / (2600 * k * k)).clamp(60, 160).toInt();
+    for (var i = 0; i < n; i++) {
+      final x0 = azar.nextDouble() * (s.width + 40 * k);
       final vel = 0.35 + azar.nextDouble() * 0.25;
       final f = (t * vel + azar.nextDouble()) % 1;
-      final y = -40 * k + f * (suelo + 40 * k);
-      final largo = (16 + azar.nextDouble() * 18) * k;
-      final x = x0 - f * 20 * k;
+      final y = -40 * k + f * (s.height + 60 * k);
+      final largo = (18 + azar.nextDouble() * 22) * k;
+      final x = x0 - f * 24 * k;
       p
-        ..strokeWidth = 0.8 * k
-        ..color = Colors.white.withValues(alpha: 0.08 + azar.nextDouble() * 0.14);
-      canvas.drawLine(Offset(x, y), Offset(x + largo * 0.12, y - largo), p);
+        ..strokeWidth = math.max(0.8, 0.9 * k)
+        ..color = (i % 5 == 0 ? rosa : Colors.white).withValues(alpha: 0.14 + azar.nextDouble() * 0.16);
+      canvas.drawLine(Offset(x, y), Offset(x + largo * 0.14, y - largo), p);
     }
   }
 }
@@ -739,10 +683,10 @@ class _PintorSeda extends _PintorVivo {
     final w = s.width;
     final h = s.height;
     for (var b = 0; b < _cintas.length; b++) {
-      final centro = h * (0.22 + b * 0.24);
+      final centro = h * (0.12 + b * 0.3);
       double y(double x, double desfase) =>
-          centro + math.sin(x / w * math.pi * 1.6 + t * 0.22 + b * 1.3 + desfase) * h * 0.07;
-      double grosor(double x) => h * (0.07 + 0.035 * math.sin(x / w * math.pi * 2.2 - t * 0.18 + b));
+          centro + (x / w - 0.5) * h * (b.isEven ? 0.22 : -0.18) + math.sin(x / w * math.pi * 1.6 + t * 0.22 + b * 1.3 + desfase) * h * 0.06;
+      double grosor(double x) => h * (0.11 + 0.04 * math.sin(x / w * math.pi * 2.2 - t * 0.18 + b));
       final camino = Path()..moveTo(0, y(0, 0));
       const pasos = 28;
       for (var i = 1; i <= pasos; i++) {
@@ -754,15 +698,15 @@ class _PintorSeda extends _PintorVivo {
         camino.lineTo(x, y(x, 0.35) + grosor(x));
       }
       camino.close();
-      final r = Rect.fromLTWH(0, centro - h * 0.1, w, h * 0.3);
+      final r = Rect.fromLTWH(0, centro - h * 0.2, w, h * 0.5);
       final c = _cintas[b];
       canvas.drawPath(
           camino,
           Paint()
             ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [
-              c.withValues(alpha: 0.03),
-              c.withValues(alpha: 0.16),
-              c.withValues(alpha: 0.04),
+              c.withValues(alpha: 0.06),
+              c.withValues(alpha: 0.26),
+              c.withValues(alpha: 0.08),
             ]).createShader(r));
     }
   }
@@ -800,15 +744,15 @@ class _PintorGrano extends _PintorVivo {
     final azar = math.Random((t * 12).round() + 1);
     final claro = Paint();
     final oscuro = Paint();
-    final n = (s.width * s.height / (260 * k * k)).clamp(250, 1400).toInt();
+    final n = (s.width * s.height / (90 * k * k)).clamp(600, 4500).toInt();
     for (var i = 0; i < n; i++) {
       final o = Offset(azar.nextDouble() * s.width, azar.nextDouble() * s.height);
-      final r = (0.4 + azar.nextDouble() * 0.5) * k;
+      final r = (0.7 + azar.nextDouble() * 0.7) * k;
       if (i.isEven) {
-        claro.color = Colors.white.withValues(alpha: 0.03 + azar.nextDouble() * 0.05);
+        claro.color = const Color(0xFFFFF1DC).withValues(alpha: 0.1 + azar.nextDouble() * 0.06);
         canvas.drawCircle(o, r, claro);
       } else {
-        oscuro.color = Colors.black.withValues(alpha: 0.05 + azar.nextDouble() * 0.07);
+        oscuro.color = Colors.black.withValues(alpha: 0.08 + azar.nextDouble() * 0.06);
         canvas.drawCircle(o, r, oscuro);
       }
     }

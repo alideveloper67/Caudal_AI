@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderSliver;
 
 import '../../nucleo/chat.dart';
 import '../../nucleo/escuchando_ahora.dart' show Escuchando;
@@ -73,8 +74,17 @@ class _PerfilPaginaState extends State<PerfilPagina> {
   TemporadaDe? _temporada;
   bool _visitaAnotada = false;
   final _recargarMural = ValueNotifier<int>(0);
+  // las pestañas: la fila va en su sitio dentro de la lista y, al llegar a la barra de arriba, pasan a ella
+  // (así no queda hueco sobre ellas mientras no están fijas, y se pueden tocar junto a «volver»)
+  final _scroll = ScrollController();
+  final _clavePestanas = GlobalKey();
+  bool _fijas = false;
   // seguir sin ser amigos (supabase/seguidores.sql): lo comparten el botón y los contadores
   SeguimientoControl? _seg;
+  // la pestaña elegida (Música, Actividad, Mural): se recuerda mientras la pantalla está abierta
+  int _pestana = 0;
+  // ya se intentó pedir lo social (para distinguir «cargando» de «no llegó»)
+  bool _socialListo = false;
 
   @override
   void initState() {
@@ -91,6 +101,7 @@ class _PerfilPaginaState extends State<PerfilPagina> {
   @override
   void dispose() {
     _recargarMural.dispose();
+    _scroll.dispose();
     _seg?.dispose();
     super.dispose();
   }
@@ -104,7 +115,10 @@ class _PerfilPaginaState extends State<PerfilPagina> {
       });
     }
     final api = _api;
-    if (api == null || (p.privado && !p.esMio)) return;
+    if (api == null || (p.privado && !p.esMio)) {
+      if (mounted && !_socialListo) setState(() => _socialListo = true);
+      return;
+    }
     try {
       if (p.esMio) {
         await api.revisarCompleto();
@@ -126,10 +140,22 @@ class _PerfilPaginaState extends State<PerfilPagina> {
     } catch (_) {
       // sin red: el perfil se ve como siempre
     }
+    if (mounted && !_socialListo) setState(() => _socialListo = true);
     if (!p.esMio && !_visitaAnotada) {
       _visitaAnotada = true;
       await api.registrarVisita(p.usuario);
     }
+  }
+
+  /// ¿Ya subió la fila de pestañas hasta la barra de arriba? Entonces se ve la copia fija.
+  void _alDesplazar() {
+    final ctx = _clavePestanas.currentContext;
+    final sliver = ctx?.findAncestorRenderObjectOfType<RenderSliver>();
+    final fijas = sliver != null &&
+        _scroll.hasClients &&
+        _scroll.offset > 0 &&
+        _scroll.offset >= sliver.constraints.precedingScrollExtent - MediaQuery.paddingOf(context).top - kToolbarHeight;
+    if (fijas != _fijas) setState(() => _fijas = fijas);
   }
 
   void _guardado(PerfilSocial? nuevo) {
@@ -426,13 +452,38 @@ class _PerfilPaginaState extends State<PerfilPagina> {
 
   // ------------------------------------------------------------ pantalla
 
+  /// La barra de arriba: transparente sobre la portada; con las pestañas ya fijas, sólida y con ellas dentro.
+  PreferredSizeWidget _barraArriba(Perfil? p) {
+    final fijas = _fijas && p != null && !p.privado;
+    final color = p == null ? C.acento : colorConAnimo(colorDelPerfil(p.colorPerfil), p.privado && !p.esMio ? null : _ps?.animo);
+    return AppBar(
+      backgroundColor: fijas ? Color.alphaBlend(color.withValues(alpha: 0.05), C.fondo) : Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      shape: fijas ? Border(bottom: BorderSide(color: C.borde.withValues(alpha: 0.6), width: 0.5)) : null,
+      titleSpacing: 0,
+      title: fijas
+          ? _BarraPestanas(elegida: _pestana.clamp(0, 2), color: color, alElegir: _elegirPestana)
+          : null,
+      // con «volver» a la izquierda, un hueco igual a la derecha para que queden centradas
+      actions: fijas && Navigator.of(context).canPop() ? const [SizedBox(width: 48)] : null,
+    );
+  }
+
+  void _elegirPestana(int i) {
+    if (i == _pestana) return;
+    Haptico.seleccion();
+    setState(() => _pestana = i);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = _perfil;
     return Scaffold(
       extendBodyBehindAppBar: true,
       // solo «volver»: compartir, bloquear y reportar viven en la fila de acciones del perfil
-      appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0, scrolledUnderElevation: 0),
+      // al bajar, las pestañas suben a esta barra (junto a «volver») y la barra toma fondo
+      appBar: _barraArriba(p),
       body: _cargando && p == null
           ? const Center(child: CircularProgressIndicator())
           : _error != null && p == null
@@ -456,7 +507,8 @@ class _PerfilPaginaState extends State<PerfilPagina> {
                         _seg?.cargar();
                         return _cargar(silencioso: true);
                       },
-                      child: _contenido(p!, p.esMio),
+                      // la portada bloqueada (sin ser donador) va al final de «Música»: se reordena si cambia
+                      child: ListenableBuilder(listenable: Premium.i, builder: (context, _) => _contenido(p!, p.esMio)),
                     ),
     );
   }
@@ -469,9 +521,10 @@ class _PerfilPaginaState extends State<PerfilPagina> {
     final cumple = (ps?.cumpleHoy ?? false) || Cumpleanos.i.esDe(p.id);
     final visible = !p.privado || p.esMio;
     final amigo = p.relacion == Relacion.amigo;
-    // Orden (como Instagram / Spotify): quién es → cuánto mueve → qué puedo hacer → qué suena ahora →
-    // sus historias → su música. Lo demás, debajo.
-    final secciones = <Widget>[
+    // Arriba, quién es (como Instagram / Spotify): cabecera → cuánto mueve → qué puedo hacer → qué suena
+    // ahora → sus historias. Debajo, tres pestañas fijas al bajar: Música, Actividad y Mural. Un perfil
+    // privado ajeno no tiene pestañas: solo el aviso.
+    final cabecera = <Widget>[
       _Cabecera(
         perfil: p,
         color: color,
@@ -512,9 +565,7 @@ class _PerfilPaginaState extends State<PerfilPagina> {
       ),
       // lo que suena ahora (solo entre amigos y si la persona lo muestra: lo decide el servidor)
       if (!propio && amigo)
-        _Centrado(
-          child: TarjetaEscuchandoAhora(key: ValueKey('escuchando_${p.id}'), otro: p.id, nombre: p.visible, color: color),
-        ),
+        TarjetaEscuchandoAhora(key: ValueKey('escuchando_${p.id}'), otro: p.id, nombre: p.visible, color: color),
       // historias destacadas: en el mío y en el de cualquiera que pueda ver (el servidor decide: donadores,
       // perfiles públicos de mayores o amigos, sin bloqueos)
       if (visible)
@@ -522,11 +573,25 @@ class _PerfilPaginaState extends State<PerfilPagina> {
           padding: const EdgeInsets.only(top: Esp.s),
           child: FilaDestacadas(key: ValueKey('destacadas_${p.usuario}'), usuario: p.usuario, propio: propio, color: color),
         ),
+      // portada de donadores (canción del momento, letra y mascota): va arriba, es la carta de presentación.
+      // La ve la propia persona y sus amigos (si no hay nada, no ocupa lugar)
+      // En el mío, sin ser donador es solo una invitación bloqueada: esa va al final de «Música».
+      if (visible && (!propio || Premium.i.activo))
+        PortadaDePerfil(usuario: p.usuario, propia: propio, esAmiga: amigo, color: color, social: _social),
+      if (propio && !p.privado && !p.publico)
+        _AvisoPropio(
+          icono: Icons.lock_outline_rounded,
+          texto: 'Tu perfil es privado: solo lo ven tus amigos. Puedes hacerlo público desde «Editar perfil».',
+        ),
+      if (p.privado) _Privado(perfil: p, color: color),
+    ];
+
+    final musica = <Widget>[
       // canción de fondo de donadores (va antes de la presentación: si la hay, la presentación no suena sola)
       if (visible)
         CancionDePerfil(
             key: ValueKey('cancion_perfil_${p.usuario}'), usuario: p.usuario, color: color, propio: propio, nombre: p.visible),
-      if (ps != null) ...[
+      if (ps != null)
         // la presentación solo suena sola en perfiles de donadores (ps.suenaSola lo dice el servidor); en los
         // demás queda como un botón discreto para escucharla
         FranjaPresentacion(
@@ -542,145 +607,159 @@ class _PerfilPaginaState extends State<PerfilPagina> {
               : 'Elige una canción para tu perfil. Quien lo visite podrá escucharla con un toque.',
           alEditar: propio ? _editarPresentacion : null,
         ),
-        if (propio && ps.pasos != null)
-          ProgresoPerfil(
-            pasos: ps.pasos!,
-            completo: ps.completo,
-            alPaso: _alPaso,
-            usandoAro: ps.usarAroCompleto,
-            alCambiarAro: (v) => _conApi((api) async => _guardado(await api.guardar({'usar_aro_completo': v}))),
-          ),
-        if (propio && _actividad != null)
-          TarjetaVisitas(actividad: _actividad!, color: color, alPulsar: () => verVisitas(context, _actividad!)),
-        if (propio) BotonAdnMusical(color: color),
-        if (!propio && cumple && ps.puedoEscribirMural) BotonCumple(nombre: p.visible, alPulsar: _dedicarCumple),
-      ],
-      if (p.privado) _Privado(perfil: p, color: color),
-      if (!p.privado) ...[
-        // «Su música esta semana» (supabase/estadisticas_perfil.sql): el servidor decide quién la ve
-        SeccionEstadisticasPerfil(key: ValueKey('estadisticas_${p.usuario}'), usuario: p.usuario, propio: propio, color: color),
-        // entre amigos, la compatibilidad musical con su porqué; con el resto, la afinidad de siempre
-        if (!propio && amigo)
-          TarjetaCompatibilidad(
-            key: ValueKey('compat_${p.id}'),
-            otro: p.id,
-            nombre: p.visible,
-            color: color,
-            respaldo: p.afinidad == null ? null : _Afinidad(valor: p.afinidad!, nombre: p.visible, color: color),
-          )
-        else if (!propio && p.afinidad != null)
-          _Afinidad(valor: p.afinidad!, nombre: p.visible, color: color),
-        // «Lo que los dos aman» y «Escuchar nuestra mezcla» (respeta perfil privado y estadísticas ocultas)
-        if (!propio) LoQueLosDosAman(key: ValueKey('en_comun_${p.id}'), otro: p.id, nombre: p.visible, color: color),
-      ],
-      // portada de donadores: la ve la propia persona y sus amigos (si no hay nada, no ocupa lugar)
-      if (visible)
-        PortadaDePerfil(usuario: p.usuario, propia: propio, esAmiga: amigo, color: color, social: _social),
-      if (!p.privado) ...[
-        // y la vitrina musical: hasta 3 listas o canciones fijas
-        if (ps != null)
-          VitrinaMusical(
-            piezas: ps.vitrina,
-            color: color,
-            propia: propio,
-            alEditar: propio ? _editarVitrina : null,
-            alAbrir: (x) => abrirPiezaVitrina(context, x, propia: propio, social: _social),
-          ),
-        // vitrina de logros: los que la persona eligió lucir (en el propio, con sus logros del dispositivo)
-        VitrinaLogros(
-          usuario: p.usuario,
-          propio: propio,
-          sesion: s.cuenta.sesion,
-          logros: propio ? VigiaLogros.vigente?.logros : null,
-          alCambiarVitrina: propio ? VigiaLogros.vigente?.pronto : null,
+      // la vitrina musical: hasta 3 listas o canciones fijas
+      if (ps != null)
+        VitrinaMusical(
+          piezas: ps.vitrina,
+          color: color,
+          propia: propio,
+          alEditar: propio ? _editarVitrina : null,
+          alAbrir: (x) => abrirPiezaVitrina(context, x, propia: propio, social: _social),
         ),
-        // insignias de temporada (y en el mío, la temporada activa con su marco)
-        SeccionTemporadas(propio: propio, datos: _temporada),
-        if (propio && !p.publico)
-          _AvisoPropio(
-            icono: Icons.lock_outline_rounded,
-            texto: 'Tu perfil es privado: solo lo ven tus amigos. Puedes hacerlo público desde «Editar perfil».',
-          ),
-        if (p.cancionFav != null) _CancionFavorita(cancion: p.cancionFav!, color: color, propio: propio),
-        if (p.artistaFav.isNotEmpty) _ArtistaFavorito(nombre: p.artistaFav, color: color, propio: propio),
-        if (p.insignias.isNotEmpty)
-          _Seccion(titulo: 'Insignias', hijo: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Esp.lado),
-            child: Wrap(spacing: 8, runSpacing: 8, children: [for (final i in p.insignias) ChipInsignia(insignia: i)]),
-          )),
-        if (p.topArtistas.isNotEmpty || p.topCanciones.isNotEmpty) _TopDelMes(perfil: p, propio: propio),
-        if (propio && !p.mostrarTop)
-          _AvisoPropio(
-            icono: Icons.visibility_off_outlined,
-            texto: 'Tus estadísticas están ocultas para los demás. Solo tú ves esta parte.',
-          ),
-        if (ps != null)
-          SeccionMural(
-            key: ValueKey('mural_${p.usuario}'),
-            usuario: p.usuario,
-            nombre: p.visible,
-            propio: propio,
-            color: color,
-            api: _api,
-            recargar: _recargarMural,
-            alCambiarAbierto: propio
-                ? (abierto) => _conApi((api) async {
-                      _guardado(await api.guardar({'mural_abierto': abierto}));
-                      if (mounted) _aviso(abierto ? 'Tu mural está abierto.' : 'Cerraste tu mural.');
-                    })
-                : null,
-          ),
-        SeccionListasPerfil(usuario: p.usuario, propio: propio, social: _social),
-        _Seccion(
-          titulo: p.esMio ? 'Mi música subida' : 'Su música subida',
-          detalle: p.numSubidas > 0 ? '${p.numSubidas}' : null,
-          hijo: p.subidas.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Esp.lado, vertical: 6),
-                  child: Text(
-                    propio
-                        ? 'Aún no subiste canciones. Con «Subir música» tu música sonará para toda la comunidad.'
-                        : 'Todavía no subió canciones.',
-                    style: estiloSecundario,
-                  ),
-                )
-              : Column(children: [
-                  for (final x in p.subidas)
-                    ListenableBuilder(
-                      listenable: s.reproductor,
-                      builder: (context, _) => FilaSubida(
-                        subida: x,
-                        mostrarAutor: false,
-                        sonando: suenaSubida(s, x),
-                        alReproducir: () {
-                          final cola = propio ? p.subidas : p.subidas.where((e) => e.publicada).toList();
-                          reproducirSubida(context, _social, cola, cola.indexWhere((e) => e.id == x.id));
-                        },
-                        alReportar: propio ? null : () => reportarSubidaDialogo(context, _social, x),
-                        alBorrar: propio
-                            ? () async {
-                                if (await borrarSubidaDialogo(context, _social, x)) _cargar(silencioso: true);
-                              }
-                            : null,
-                      ),
+      if (p.topArtistas.isNotEmpty || p.topCanciones.isNotEmpty) _TopDelMes(perfil: p, propio: propio),
+      if (propio && !p.mostrarTop)
+        _AvisoPropio(
+          icono: Icons.visibility_off_outlined,
+          texto: 'Tus estadísticas están ocultas para los demás. Solo tú ves esta parte.',
+        ),
+      if (p.cancionFav != null) _CancionFavorita(cancion: p.cancionFav!, color: color, propio: propio),
+      if (p.artistaFav.isNotEmpty) _ArtistaFavorito(nombre: p.artistaFav, color: color, propio: propio),
+      SeccionListasPerfil(usuario: p.usuario, propio: propio, social: _social),
+      _Seccion(
+        titulo: p.esMio ? 'Mi música subida' : 'Su música subida',
+        detalle: p.numSubidas > 0 ? '${p.numSubidas}' : null,
+        hijo: p.subidas.isEmpty
+            ? Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Esp.lado, vertical: 6),
+                child: Text(
+                  propio
+                      ? 'Aún no subiste canciones. Con «Subir música» tu música sonará para toda la comunidad.'
+                      : 'Todavía no subió canciones.',
+                  style: estiloSecundario,
+                ),
+              )
+            : Column(children: [
+                for (final x in p.subidas)
+                  ListenableBuilder(
+                    listenable: s.reproductor,
+                    builder: (context, _) => FilaSubida(
+                      subida: x,
+                      mostrarAutor: false,
+                      sonando: suenaSubida(s, x),
+                      alReproducir: () {
+                        final cola = propio ? p.subidas : p.subidas.where((e) => e.publicada).toList();
+                        reproducirSubida(context, _social, cola, cola.indexWhere((e) => e.id == x.id));
+                      },
+                      alReportar: propio ? null : () => reportarSubidaDialogo(context, _social, x),
+                      alBorrar: propio
+                          ? () async {
+                              if (await borrarSubidaDialogo(context, _social, x)) _cargar(silencioso: true);
+                            }
+                          : null,
                     ),
-                ]),
-        ),
-      ],
-      const SizedBox(height: 120),
+                  ),
+              ]),
+      ),
+      // la portada bloqueada (mi perfil sin ser donador), al final y sin estorbar arriba
+      if (visible && propio && !Premium.i.activo)
+        PortadaDePerfil(usuario: p.usuario, propia: propio, esAmiga: amigo, color: color, social: _social),
     ];
-    final lista = ListView(
-      padding: EdgeInsets.zero,
+
+    final actividad = <Widget>[
+      if (ps != null && propio && ps.pasos != null)
+        ProgresoPerfil(
+          pasos: ps.pasos!,
+          completo: ps.completo,
+          alPaso: _alPaso,
+          usandoAro: ps.usarAroCompleto,
+          alCambiarAro: (v) => _conApi((api) async => _guardado(await api.guardar({'usar_aro_completo': v}))),
+        ),
+      if (ps != null && propio && _actividad != null)
+        TarjetaVisitas(actividad: _actividad!, color: color, alPulsar: () => verVisitas(context, _actividad!)),
+      if (ps != null && propio) BotonAdnMusical(color: color),
+      // «Su música esta semana» (supabase/estadisticas_perfil.sql): el servidor decide quién la ve
+      SeccionEstadisticasPerfil(key: ValueKey('estadisticas_${p.usuario}'), usuario: p.usuario, propio: propio, color: color),
+      // entre amigos, la compatibilidad musical con su porqué; con el resto, la afinidad de siempre
+      if (!propio && amigo)
+        TarjetaCompatibilidad(
+          key: ValueKey('compat_${p.id}'),
+          otro: p.id,
+          nombre: p.visible,
+          color: color,
+          respaldo: p.afinidad == null ? null : _Afinidad(valor: p.afinidad!, nombre: p.visible, color: color),
+        )
+      else if (!propio && p.afinidad != null)
+        _Afinidad(valor: p.afinidad!, nombre: p.visible, color: color),
+      // «Lo que los dos aman» y «Escuchar nuestra mezcla» (respeta perfil privado y estadísticas ocultas)
+      if (!propio) LoQueLosDosAman(key: ValueKey('en_comun_${p.id}'), otro: p.id, nombre: p.visible, color: color),
+      // insignias de temporada (y en el mío, la temporada activa con su marco)
+      SeccionTemporadas(propio: propio, datos: _temporada),
+      // vitrina de logros: los que la persona eligió lucir (en el propio, con sus logros del dispositivo)
+      VitrinaLogros(
+        usuario: p.usuario,
+        propio: propio,
+        sesion: s.cuenta.sesion,
+        logros: propio ? VigiaLogros.vigente?.logros : null,
+        alCambiarVitrina: propio ? VigiaLogros.vigente?.pronto : null,
+      ),
+      if (p.insignias.isNotEmpty)
+        _Seccion(titulo: 'Insignias', hijo: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Esp.lado),
+          child: Wrap(spacing: 8, runSpacing: 8, children: [for (final i in p.insignias) ChipInsignia(insignia: i)]),
+        )),
+      if (ps != null && !propio && cumple && ps.puedoEscribirMural) BotonCumple(nombre: p.visible, alPulsar: _dedicarCumple),
+    ];
+
+    final mural = <Widget>[
+      if (ps != null)
+        SeccionMural(
+          key: ValueKey('mural_${p.usuario}'),
+          usuario: p.usuario,
+          nombre: p.visible,
+          propio: propio,
+          color: color,
+          api: _api,
+          recargar: _recargarMural,
+          alCambiarAbierto: propio
+              ? (abierto) => _conApi((api) async {
+                    _guardado(await api.guardar({'mural_abierto': abierto}));
+                    if (mounted) _aviso(abierto ? 'Tu mural está abierto.' : 'Cerraste tu mural.');
+                  })
+              : null,
+        )
+      else
+        _MuralSinDatos(cargando: !_socialListo),
+    ];
+
+    final grupos = [musica, actividad, mural];
+    final pestana = _pestana.clamp(0, grupos.length - 1);
+
+    final lista = CustomScrollView(
+      controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(),
-      children: [
-        // la cabecera, las cifras y los botones llegan juntos (sin escalonar): son lo primero que se lee
-        for (final (i, w) in secciones.indexed) i < 3 ? w : Entrada(indice: i - 2, child: _Centrado(child: w)),
+      slivers: [
+        SliverList.list(children: [
+          // la cabecera, las cifras y los botones llegan juntos (sin escalonar): son lo primero que se lee
+          for (final (i, w) in cabecera.indexed) i < 3 ? w : Entrada(indice: i - 2, child: _Centrado(child: w)),
+        ]),
+        if (!p.privado) ...[
+          const SliverToBoxAdapter(child: SizedBox(height: Esp.xl)),
+          SliverToBoxAdapter(
+            child: _BarraPestanas(
+                key: _clavePestanas, elegida: pestana, color: color, alElegir: _elegirPestana),
+          ),
+          SliverList.list(children: [
+            for (final (i, w) in grupos[pestana].indexed)
+              _Aparecer(key: ValueKey('pestana_${pestana}_$i'), child: _Centrado(child: w)),
+          ]),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 120)),
       ],
     );
     final animo = ps?.animo;
-    if (animo == null) return lista;
-    // un resplandor suave del color del ánimo detrás de todo
     return Stack(children: [
+      if (animo != null)
+      // un resplandor suave del color del ánimo detrás de todo
       Positioned.fill(
         child: IgnorePointer(
           child: AnimatedContainer(
@@ -695,7 +774,21 @@ class _PerfilPaginaState extends State<PerfilPagina> {
           ),
         ),
       ),
-      lista,
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (_) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _alDesplazar();
+          });
+          return false;
+        },
+        child: NotificationListener<ScrollUpdateNotification>(
+          onNotification: (_) {
+            _alDesplazar();
+            return false;
+          },
+          child: lista,
+        ),
+      ),
     ]);
   }
 
@@ -1473,6 +1566,128 @@ class _TarjetaEscuchandoAhoraState extends State<TarjetaEscuchandoAhora> {
 
 // ============================================================ secciones de abajo
 
+/// Las tres pestañas del perfil (Música · Actividad · Mural): en su sitio bajo la cabecera y, al bajar,
+/// dentro de la barra de arriba junto a «volver».
+class _BarraPestanas extends StatelessWidget {
+  const _BarraPestanas({super.key, required this.elegida, required this.color, required this.alElegir});
+
+  static const nombres = ['Música', 'Actividad', 'Mural'];
+
+  final int elegida;
+  final Color color;
+  final ValueChanged<int> alElegir;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: kToolbarHeight,
+      child: _Centrado(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Esp.lado),
+          child: LayoutBuilder(builder: (context, caja) {
+            final cada = caja.maxWidth / nombres.length;
+            return Stack(children: [
+              Row(children: [
+                for (final (i, n) in nombres.indexed)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: i == elegida,
+                      label: 'Pestaña $n',
+                      excludeSemantics: true,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => alElegir(i),
+                        child: SizedBox(
+                          height: kToolbarHeight,
+                          child: Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: AnimatedDefaultTextStyle(
+                                duration: Mov.rapido,
+                                style: (Theme.of(context).textTheme.titleSmall ?? const TextStyle()).copyWith(
+                                  fontSize: 15,
+                                  letterSpacing: -0.1,
+                                  fontWeight: i == elegida ? FontWeight.w800 : FontWeight.w600,
+                                  color: i == elegida ? C.texto : C.texto3,
+                                ),
+                                child: Text(n, key: ValueKey('pestana_$n')),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ]),
+              // la rayita del color del perfil bajo la elegida
+              AnimatedPositioned(
+                duration: Mov.normal,
+                curve: Mov.curva,
+                left: cada * elegida + cada * 0.3,
+                width: cada * 0.4,
+                bottom: 6,
+                height: 3,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: Color.lerp(color, C.texto, 0.15), borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
+            ]);
+          }),
+        ),
+      ),
+    );
+  }
+}
+
+/// Lo de una pestaña entra con un fundido corto al cambiar (sin animaciones, de golpe).
+class _Aparecer extends StatefulWidget {
+  const _Aparecer({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<_Aparecer> createState() => _AparecerState();
+}
+
+class _AparecerState extends State<_Aparecer> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: Mov.normal, value: 0);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      _c.value = 1;
+    } else if (_c.value == 0 && !_c.isAnimating) {
+      _c.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FadeTransition(opacity: CurvedAnimation(parent: _c, curve: Mov.curva), child: widget.child);
+}
+
+/// La pestaña Mural cuando lo social no llegó (o aún está llegando).
+class _MuralSinDatos extends StatelessWidget {
+  const _MuralSinDatos({required this.cargando});
+  final bool cargando;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(Esp.lado, Esp.entreSecciones, Esp.lado, 0),
+        child: cargando
+            ? const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)))
+            : const Text('No pudimos cargar el mural. Desliza hacia abajo para volver a intentarlo.',
+                textAlign: TextAlign.center, style: estiloSecundario),
+      );
+}
+
 class _Seccion extends StatelessWidget {
   const _Seccion({required this.titulo, required this.hijo, this.detalle});
   final String titulo;
@@ -1486,7 +1701,7 @@ class _Seccion extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(Esp.lado, 0, Esp.lado, 10),
             child: Row(children: [
-              Flexible(child: Text(titulo, style: estiloTituloSeccion.copyWith(fontSize: 19))),
+              Flexible(child: Text(titulo, style: estiloTituloSeccion)),
               if (detalle != null) ...[
                 const SizedBox(width: 8),
                 Text(detalle!, style: estiloSecundario),

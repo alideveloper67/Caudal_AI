@@ -47,7 +47,7 @@ List<Escucha> _historial() => [
     ];
 
 final _ahora = DateTime(2026, 12, 10);
-const _carpeta = r'C:\Users\USER\AppData\Local\Temp\claude\ec29f026d20d029c\9712b926-0af7-4948-994c-46a1218aec1a\scratchpad\movil';
+final _carpeta = '${Directory.systemTemp.path}${Platform.pathSeparator}caudal_anio_tarjetas';
 
 final _top = {
   'suficiente': true,
@@ -235,6 +235,93 @@ void main() {
       expect(find.text('Todavía es pronto para tu resumen'), findsOneWidget);
       expect(find.text('Compartir'), findsNothing);
     });
+  });
+
+  group('diseño', () {
+    test('cada capítulo tiene su color entero de la paleta y el texto se lee (contraste ≥ 4,5)', () {
+      for (final cap in capitulosDe(r, donador: true, comunidad: true)) {
+        final fondo = fondoCapitulo(cap);
+        expect(paletaAnual, contains(fondo), reason: cap);
+        final tinta = tintaSobre(fondo);
+        expect(contrasteAnual(fondo, tinta), greaterThanOrEqualTo(4.5), reason: cap);
+        // las formas de fondo no le quitan contraste al texto que pasa por encima
+        expect(contrasteAnual(tonoDe(fondo), tinta), greaterThanOrEqualTo(4.5), reason: '$cap (formas)');
+      }
+      expect(contrasteAnual(colorTarjetaResumen, tintaSobre(colorTarjetaResumen)), greaterThanOrEqualTo(4.5));
+      expect(tintaSobre(azulAnual), const Color(0xFFFFFFFF));
+      expect(tintaSobre(limaAnual), const Color(0xFF000000));
+    });
+
+    test('dos capítulos seguidos nunca repiten color', () {
+      for (final donador in [true, false]) {
+        for (final comunidad in [true, false]) {
+          final caps = capitulosDe(r, donador: donador, comunidad: comunidad);
+          for (var i = 1; i < caps.length; i++) {
+            expect(fondoCapitulo(caps[i]), isNot(fondoCapitulo(caps[i - 1])), reason: '${caps[i - 1]} → ${caps[i]}');
+          }
+        }
+      }
+    });
+
+    // Cada capítulo pintado tal como sale en la pantalla de cada teléfono (el lienzo de 360 de ancho toma el
+    // alto que deja la pantalla), en los extremos del alto y en las dos exportaciones: sin desbordes.
+    for (final (nombre, tam) in [('360x640', Size(360, 640)), ('412x915', Size(412, 915))]) {
+      testWidgets('cada capítulo se pinta sin desbordes · $nombre', (t) async {
+        t.view.physicalSize = tam * 2;
+        t.view.devicePixelRatio = 2;
+        addTearDown(t.view.reset);
+        const com = ComunidadAnual(
+            oyentes: 1240,
+            artistas: [
+              PuestoComunidad(nombre: 'Un artista con un nombre larguísimo de verdad', oyentes: 300),
+              PuestoComunidad(nombre: 'Artista 2', oyentes: 260),
+              PuestoComunidad(nombre: 'Artista 3', oyentes: 220),
+              PuestoComunidad(nombre: 'Artista 4', oyentes: 200),
+              PuestoComunidad(nombre: 'Artista 5', oyentes: 180),
+            ],
+            puestos: [PuestoPropio(artista: 'Un artista con un nombre larguísimo de verdad', top: 5)]);
+        // como lo pinta la página en este teléfono (con y sin la barra del video), una pantalla muy
+        // apaisada (manda el alto) y las dos exportaciones
+        final medidas = <({double alto, EdgeInsets margen})>[
+          lienzoEnPantalla(tam.width, tam.height, 56, 66),
+          lienzoEnPantalla(tam.width, tam.height, 56, 118),
+          lienzoEnPantalla(tam.height, tam.width, 56, 66),
+          (alto: altoHistoria, margen: EdgeInsets.zero),
+          (alto: altoCuadrada, margen: EdgeInsets.zero),
+        ];
+        final fallos = <String>[];
+        for (final cap in capitulosDe(r, donador: true, comunidad: true)) {
+          for (final (:alto, :margen) in medidas) {
+            for (final (interactivo, compartir, donador) in [(true, null, false), (true, true, true), (false, true, true)]) {
+              await t.pumpWidget(MaterialApp(
+                theme: temaCaudal(),
+                home: Scaffold(
+                  body: FittedBox(
+                    fit: BoxFit.contain,
+                    alignment: Alignment.topLeft,
+                    child: TarjetaAnual(
+                      capitulo: cap,
+                      r: r,
+                      alto: alto,
+                      donador: donador,
+                      comunidad: com,
+                      compartir: compartir,
+                      interactivo: interactivo && alto > altoCuadrada,
+                      margen: interactivo ? margen : EdgeInsets.zero,
+                      extrasDonador: 6,
+                    ),
+                  ),
+                ),
+              ));
+              final error = t.takeException();
+              if (error != null) fallos.add('$cap a $alto (interactivo: $interactivo, donador: $donador): $error');
+            }
+          }
+        }
+        expect(fallos, isEmpty, reason: nombre);
+        await t.pumpWidget(const SizedBox());
+      });
+    }
   });
 
   group('tarjetas para compartir', () {

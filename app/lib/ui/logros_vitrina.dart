@@ -59,7 +59,7 @@ class _VitrinaLogrosState extends State<VitrinaLogros> {
 
   Widget _caja(List<String> vitrina, int total, Map<String, int> fechas) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Esp.lado, 18, Esp.lado, 4),
+      padding: const EdgeInsets.fromLTRB(Esp.lado, Esp.entreSecciones - 4, Esp.lado, 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           const Expanded(child: Text('Logros', style: estiloTituloSeccion)),
