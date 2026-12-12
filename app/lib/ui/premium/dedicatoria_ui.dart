@@ -202,6 +202,7 @@ ControlFragmento controlDeReproductor(Reproductor r) => ControlFragmento(
       actual: () => r.actual,
       sonando: () => r.estado == EstadoRepro.sonando,
       duracion: () => r.duracion.value,
+      posicion: () => r.posicion.value,
       reproducir: (p) => r.reproducirPista(p, conRadio: false, modo: 'audio'),
       buscar: r.buscar,
       pausar: r.pausar,

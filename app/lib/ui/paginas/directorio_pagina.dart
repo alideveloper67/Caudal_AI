@@ -209,6 +209,12 @@ class _DirectorioPaginaState extends State<DirectorioPagina> {
     if (api == null || p.esMio) return null;
     return _seg.putIfAbsent(p.usuario, () {
       final c = SeguimientoControl(api, p.usuario);
+      if (p.traeSeguimiento) {
+        // ya vino en la lista: nada de pedirlo tarjeta por tarjeta
+        c.poner(Seguimiento(
+            seguidores: p.seguidores, loSigo: p.loSigo, meSigue: p.teSigue, puedoSeguir: p.puedoSeguir));
+        return c;
+      }
       _segPidiendo.add(p.usuario);
       c.cargar().whenComplete(() {
         if (mounted) setState(() => _segPidiendo.remove(p.usuario));
@@ -397,10 +403,11 @@ class TarjetaPerfil extends StatelessWidget {
   });
 
   /// Alto de cada tarjeta en la rejilla de dos columnas.
-  static const altoEnRejilla = 384.0;
+  static const altoEnRejilla = 372.0;
 
-  static const _alto = 76.0; // la franja del fondo
-  static const _radioFoto = 32.0; // foto de 64
+  static const _alto = 60.0; // la franja del fondo
+  static const _radioFoto = 30.0; // foto de 60
+  static const _lado = 72.0; // la foto con el aro de historias
   static const _radio = 24.0;
 
   final PerfilTarjeta perfil;
@@ -438,41 +445,64 @@ class TarjetaPerfil extends StatelessWidget {
           onTap: alAbrir,
           child: LayoutBuilder(builder: (context, caja) {
             final fijo = caja.hasBoundedHeight;
-            final medio = _medio(context, color);
-            return Stack(children: [
-              // el fondo del perfil arriba; sin imagen, un degradado de su color
-              Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                child: FondoBanner(color: color, bannerUrl: p.bannerUrl, alto: _alto, velo: 0.25),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(Esp.l, _alto - 42, Esp.l, Esp.l),
-                child: Column(
-                  mainAxisSize: fijo ? MainAxisSize.max : MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Align(alignment: Alignment.centerLeft, child: _foto(color, fondo)),
-                    const SizedBox(height: Esp.s),
-                    if (fijo)
-                      // si algo no cabe se recorta abajo en vez de romper la tarjeta
-                      Expanded(
-                        child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(), child: medio),
-                      )
-                    else
-                      medio,
-                    const SizedBox(height: Esp.m),
+            final cuerpo = Padding(
+              padding: const EdgeInsets.fromLTRB(Esp.l, Esp.s, Esp.l, 0),
+              child: _cuerpo(context, color, lineasBio: fijo ? 1 : 2),
+            );
+            return Column(
+              mainAxisSize: fijo ? MainAxisSize.max : MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _cabecera(color, fondo),
+                if (fijo)
+                  // si algo no cabe se recorta abajo en vez de romper la tarjeta
+                  Expanded(child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(), child: cuerpo))
+                else
+                  cuerpo,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Esp.l, 0, Esp.l, Esp.m),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     _cifras(),
-                    const SizedBox(height: Esp.m),
+                    const SizedBox(height: Esp.s),
                     _botones(color),
-                  ],
+                  ]),
                 ),
-              ),
-            ]);
+              ],
+            );
           }),
         ),
       ),
+    );
+  }
+
+  /// La franja del fondo, la foto montada encima y, a su lado, el nombre y el @usuario.
+  Widget _cabecera(Color color, Color fondo) {
+    final p = perfil;
+    const izquierda = Esp.l - 6;
+    return SizedBox(
+      height: _alto + 44,
+      child: Stack(clipBehavior: Clip.none, children: [
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          child: FondoBanner(color: color, bannerUrl: p.bannerUrl, alto: _alto, velo: 0.25),
+        ),
+        if (p.compatibilidad != null)
+          Positioned(top: Esp.s + 2, right: Esp.s + 2, child: _Compatible(porcentaje: p.compatibilidad!)),
+        Positioned(left: izquierda, bottom: 0, child: _foto(color, fondo)),
+        Positioned(
+          left: izquierda + _lado + Esp.s,
+          right: Esp.l,
+          top: _alto + 4,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            NombreEfecto(p.visible,
+                efecto: p.efectoNombre,
+                estilo: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: -0.2, height: 1.2)),
+            Text('@${p.usuario}', maxLines: 1, overflow: TextOverflow.ellipsis, style: estiloSecundario),
+          ]),
+        ),
+      ]),
     );
   }
 
@@ -486,8 +516,8 @@ class TarjetaPerfil extends StatelessWidget {
           nombre: perfil.visible, fotoUrl: perfil.fotoUrl, marco: perfil.marco, userId: perfil.id, color: color, radio: _radioFoto),
     );
     return SizedBox(
-      width: 84,
-      height: 84,
+      width: _lado,
+      height: _lado,
       child: Center(
         child: Hero(
           tag: 'avatar_${perfil.id}',
@@ -504,30 +534,67 @@ class TarjetaPerfil extends StatelessWidget {
     );
   }
 
-  /// Nombre, usuario, distinciones, bio y lo que suena.
-  Widget _medio(BuildContext context, Color color) {
+  /// Distinciones, bio y su canción: lo que suena ahora o, si no, la de su presentación (o su favorita).
+  Widget _cuerpo(BuildContext context, Color color, {int lineasBio = 2}) {
     final p = perfil;
     final e = escuchando;
+    final c = p.cancionTarjeta;
+    Widget? cancion;
+    if (e != null) {
+      cancion = _FilaCancion(
+        etiqueta: 'Escuchando ahora',
+        titulo: e.titulo,
+        artista: e.artista,
+        miniatura: '${e.pista['miniatura'] ?? ''}',
+        sonando: true,
+        color: color,
+        semantica: '${p.visible} está escuchando ${e.titulo}${e.artista.isEmpty ? '' : ', de ${e.artista}'}. Toca para reproducirla',
+        alPulsar: alEscuchar,
+      );
+    } else if (c != null) {
+      final etiqueta = p.presentacion != null ? 'Su presentación' : 'Su canción favorita';
+      cancion = _FilaCancion(
+        etiqueta: etiqueta,
+        titulo: c.titulo,
+        artista: c.artista,
+        miniatura: c.miniatura,
+        color: color,
+        semantica: '$etiqueta: ${c.titulo}${c.artista.isEmpty ? '' : ', de ${c.artista}'}. Toca para reproducirla',
+        alPulsar: c.videoId.isEmpty ? null : () => Caudal.leer(context).reproducirPista(context, c.comoPista()),
+      );
+    }
+    final teSigue = seguimiento?.meSigue ?? p.teSigue;
+    final enComun = p.amigosComun;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      NombreEfecto(p.visible,
-          efecto: p.efectoNombre,
-          estilo: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: -0.2, height: 1.2)),
-      const SizedBox(height: 2),
-      Text('@${p.usuario}', maxLines: 1, overflow: TextOverflow.ellipsis, style: estiloSecundario),
-      if (p.titulos.isNotEmpty || p.fundador || p.esArtista) ...[
+      if (teSigue || enComun > 0) ...[
+        Wrap(spacing: Esp.s, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          if (teSigue)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(color: C.superficie3, borderRadius: BorderRadius.circular(8)),
+              child: const Text('Te sigue', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: C.texto2)),
+            ),
+          if (enComun > 0)
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.people_alt_rounded, size: 15, color: C.texto3),
+              const SizedBox(width: 4),
+              Text(enComun == 1 ? '1 amigo en común' : '$enComun amigos en común',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: C.texto2)),
+            ]),
+        ]),
         const SizedBox(height: Esp.s),
+      ],
+      if (p.titulos.isNotEmpty || p.fundador || p.esArtista) ...[
         DistincionesPerfil(
             titulos: p.titulos, fundador: p.fundador, artista: p.esArtista, compacto: true, alineacion: WrapAlignment.start),
+        const SizedBox(height: Esp.s),
       ],
-      const SizedBox(height: Esp.s),
-      Text(p.bio.isEmpty ? 'Sin descripción todavía.' : p.bio,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 13.5, height: 1.3, color: p.bio.isEmpty ? C.texto3 : C.texto2)),
-      if (e != null) ...[
+      if (p.bio.isNotEmpty) ...[
+        Text(p.bio,
+            maxLines: lineasBio, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, height: 1.3, color: C.texto2)),
         const SizedBox(height: Esp.m),
-        _Escuchando(e: e, nombre: p.visible, color: color, alPulsar: alEscuchar),
       ],
+      if (cancion != null) ...[cancion, const SizedBox(height: Esp.m)],
     ]);
   }
 
@@ -580,47 +647,108 @@ class TarjetaPerfil extends StatelessWidget {
   }
 }
 
-/// La fila «Escuchando ahora» de la tarjeta: ondas animadas, título · artista y un toque para sonarla.
-class _Escuchando extends StatelessWidget {
-  const _Escuchando({required this.e, required this.nombre, required this.color, required this.alPulsar});
-  final Escuchando e;
-  final String nombre;
+/// La canción de la tarjeta: carátula, «Escuchando ahora» / «Su presentación» / «Su canción favorita»,
+/// título · artista y un toque para sonarla.
+class _FilaCancion extends StatelessWidget {
+  const _FilaCancion({
+    required this.etiqueta,
+    required this.titulo,
+    required this.artista,
+    required this.miniatura,
+    required this.color,
+    required this.semantica,
+    required this.alPulsar,
+    this.sonando = false,
+  });
+  final String etiqueta;
+  final String titulo;
+  final String artista;
+  final String miniatura;
   final Color color;
+  final String semantica;
   final VoidCallback? alPulsar;
+  final bool sonando;
 
   @override
   Widget build(BuildContext context) {
     final tono = Color.lerp(color, C.texto, 0.35)!;
     return Semantics(
-      button: true,
-      label: '$nombre está escuchando ${e.titulo}${e.artista.isEmpty ? '' : ', de ${e.artista}'}. Toca para reproducirla',
+      button: alPulsar != null,
+      label: semantica,
       excludeSemantics: true,
       child: Material(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(14),
+        color: color.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(16),
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           onTap: alPulsar,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(Esp.m, 9, Esp.s, 9),
+            padding: const EdgeInsets.fromLTRB(7, 7, Esp.s, 7),
             child: Row(children: [
-              BarrasSonando(color: tono, alto: 12),
-              const SizedBox(width: Esp.s),
+              Portada(url: miniatura, lado: 42, radio: 10),
+              const SizedBox(width: Esp.s + 2),
               Expanded(
-                child: Text.rich(
-                  TextSpan(children: [
-                    TextSpan(text: e.titulo, style: const TextStyle(fontWeight: FontWeight.w700, color: C.texto)),
-                    if (e.artista.isNotEmpty) TextSpan(text: ' · ${e.artista}', style: const TextStyle(color: C.texto2)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Row(children: [
+                    if (sonando) ...[BarrasSonando(color: tono, alto: 9), const SizedBox(width: 5)],
+                    Flexible(
+                      child: Text(etiqueta.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.9, color: tono)),
+                    ),
                   ]),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13, height: 1.25),
-                ),
+                  const SizedBox(height: 2),
+                  Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: titulo, style: const TextStyle(fontWeight: FontWeight.w700, color: C.texto)),
+                      if (artista.isNotEmpty) TextSpan(text: ' · $artista', style: const TextStyle(color: C.texto2)),
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, height: 1.25),
+                  ),
+                ]),
               ),
-              Icon(Icons.play_arrow_rounded, size: 20, color: tono),
+              if (alPulsar != null)
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+                  child: Icon(Icons.play_arrow_rounded, size: 20, color: _textoSobre(color)),
+                ),
             ]),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// «87 % compatibles»: cuánto se parecen sus gustos y los tuyos, sobre la franja de color.
+class _Compatible extends StatelessWidget {
+  const _Compatible({required this.porcentaje});
+  final int porcentaje;
+
+  @override
+  Widget build(BuildContext context) {
+    final alto = porcentaje >= 70;
+    return Semantics(
+      label: 'Sus gustos y los tuyos coinciden en un $porcentaje por ciento',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Colors.white.withValues(alpha: alto ? 0.35 : 0.15)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(alto ? Icons.auto_awesome_rounded : Icons.graphic_eq_rounded, size: 14, color: Colors.white),
+          const SizedBox(width: 5),
+          Text('$porcentaje % compatibles',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
+        ]),
       ),
     );
   }
@@ -655,7 +783,7 @@ class _BotonGrande extends StatelessWidget {
         foregroundColor: tinta,
         disabledBackgroundColor: relleno == null ? C.superficie3.withValues(alpha: 0.4) : relleno!.withValues(alpha: 0.4),
         disabledForegroundColor: tinta.withValues(alpha: 0.6),
-        minimumSize: const Size.fromHeight(44),
+        minimumSize: const Size.fromHeight(40),
         padding: const EdgeInsets.symmetric(horizontal: Esp.m),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         // con la letra del tema (un TextStyle suelto caería en la del sistema)

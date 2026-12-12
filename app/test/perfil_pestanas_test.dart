@@ -86,14 +86,15 @@ String _hace(Duration d) => DateTime.now().subtract(d).toUtc().toIso8601String()
 
 Map<String, dynamic> _tarjeta(String usuario, String nombre,
         {String relacion = 'ninguna', int likes = 0, String color = '', String bio = '', int subidas = 0,
-        bool artista = false, bool fundador = false}) =>
+        bool artista = false, bool fundador = false, Map<String, dynamic>? presentacion, Map<String, dynamic>? fav,
+        int? compatibilidad, int amigosComun = 0, Map<String, dynamic>? seguir}) =>
     {
       'id': 'id-$usuario',
       'usuario': usuario,
       'nombre': nombre,
       'foto_url': '',
       'bio': bio,
-      'cancion_fav': null,
+      'cancion_fav': fav,
       'color_perfil': color,
       'relacion': relacion,
       'likes': likes,
@@ -105,6 +106,10 @@ Map<String, dynamic> _tarjeta(String usuario, String nombre,
       'banner_url': '',
       'marco': 'ninguno',
       'efecto_nombre': 'ninguno',
+      'presentacion': presentacion,
+      'compatibilidad': compatibilidad,
+      'amigos_comun': amigosComun,
+      ...?seguir,
     };
 
 Map<String, dynamic> _perfil(String usuario, String nombre,
@@ -241,11 +246,14 @@ void main() {
 
   final gente = [
     _tarjeta('luis', 'Luis Quispe', relacion: 'amigo', likes: 129, color: '#F59E0B',
-        bio: 'Salsa, boleros y lo que suene en la combi.', subidas: 3, artista: true),
-    _tarjeta('sofi', 'Sofía Mendoza', likes: 7, color: '#EC4899', bio: 'Indie y café.'),
+        bio: 'Salsa, boleros y lo que suene en la combi.', subidas: 3, artista: true, compatibilidad: 87, amigosComun: 3),
+    _tarjeta('sofi', 'Sofía Mendoza', likes: 7, color: '#EC4899', bio: 'Indie y café.',
+        presentacion: {'video_id': 'pres1234567', 'titulo': 'Lamento boliviano', 'artista': 'Enanitos Verdes', 'miniatura': '', 'inicio': 40},
+        fav: {'video_id': 'fav12345678', 'titulo': 'Otra', 'artista': 'Alguien', 'miniatura': ''}),
     _tarjeta('mateo', 'Mateo Rivas', relacion: 'enviada', likes: 2400, color: '#8B5CF6', fundador: true,
         bio: 'DJ de fin de semana. Pásate por mi sala los viernes.'),
-    _tarjeta('valentina_rodriguez', 'Valentina Rodríguez Salazar', relacion: 'recibida', likes: 99999),
+    _tarjeta('valentina_rodriguez', 'Valentina Rodríguez Salazar', relacion: 'recibida', likes: 99999,
+        fav: {'video_id': 'fav00000001', 'titulo': 'Ojitos lindos', 'artista': 'Bad Bunny', 'miniatura': ''}),
   ];
 
   Object? servidorDirectorio(String f, Map c) => switch (f) {
@@ -302,6 +310,59 @@ void main() {
     await t.tap(find.textContaining('Vivir mi vida', findRichText: true));
     await esperar(t);
     expect(repro.pistasPedidas.map((p) => p['video_id']), ['dQw4w9WgXcQ']);
+    await cerrar(t);
+  });
+
+  testWidgets('directorio: la tarjeta muestra su presentación (o su favorita) y suena al tocarla', (t) async {
+    await montar(t, const DirectorioPagina(), servidorDirectorio);
+    // Sofía tiene presentación y favorita: manda la presentación
+    expect(find.text('SU PRESENTACIÓN'), findsOneWidget);
+    expect(find.textContaining('Lamento boliviano', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Otra', findRichText: true), findsNothing);
+    // Valentina solo tiene favorita
+    expect(find.text('SU CANCIÓN FAVORITA'), findsOneWidget);
+    expect(find.textContaining('Ojitos lindos', findRichText: true), findsOneWidget);
+    // sin bio no sale el relleno «Sin descripción todavía.»
+    expect(find.text('Sin descripción todavía.'), findsNothing);
+    await t.tap(find.textContaining('Lamento boliviano', findRichText: true));
+    await esperar(t);
+    expect(repro.pistasPedidas.map((p) => p['video_id']), ['pres1234567']);
+    // si suena algo ahora, «Escuchando ahora» ocupa el lugar de la canción
+    escuchaLuis();
+    await esperar(t);
+    expect(find.text('ESCUCHANDO AHORA'), findsOneWidget);
+    await cerrar(t);
+  });
+
+  testWidgets('directorio: con lo de seguir en la lista no pide nada por tarjeta; % compatibles, te sigue y amigos en común',
+      (t) async {
+    final lista = [
+      _tarjeta('rosa', 'Rosa Díaz', compatibilidad: 92, amigosComun: 2,
+          seguir: {'te_sigue': true, 'lo_sigo': false, 'seguidores': 40, 'puedo_seguir': true}),
+      _tarjeta('tito', 'Tito Paz', amigosComun: 1,
+          seguir: {'te_sigue': false, 'lo_sigo': true, 'seguidores': 7, 'puedo_seguir': true}),
+    ];
+    final ses = await montar(t, const DirectorioPagina(), (f, c) => switch (f) {
+          'explorar_perfiles' => lista,
+          'seguir' => {'estado': 'siguiendo', 'seguidores': 41},
+          _ => null,
+        });
+    expect(ses.llamadas.where((l) => l.$1 == 'perfil_seguimiento'), isEmpty);
+    final rosa = find.ancestor(of: find.text('Rosa Díaz'), matching: find.byType(TarjetaPerfil));
+    final tito = find.ancestor(of: find.text('Tito Paz'), matching: find.byType(TarjetaPerfil));
+    expect(find.descendant(of: rosa, matching: find.text('92 % compatibles')), findsOneWidget);
+    expect(find.descendant(of: tito, matching: find.textContaining('compatibles')), findsNothing, reason: 'sin dato, sin porcentaje');
+    expect(find.descendant(of: rosa, matching: find.text('Te sigue')), findsOneWidget);
+    expect(find.descendant(of: tito, matching: find.text('Te sigue')), findsNothing);
+    expect(find.descendant(of: rosa, matching: find.text('2 amigos en común')), findsOneWidget);
+    expect(find.descendant(of: tito, matching: find.text('1 amigo en común')), findsOneWidget);
+    expect(find.descendant(of: rosa, matching: find.text('40 seguidores')), findsOneWidget);
+    expect(find.descendant(of: rosa, matching: find.text('Seguir de vuelta')), findsOneWidget);
+    expect(find.descendant(of: tito, matching: find.text('Siguiendo')), findsOneWidget);
+    await t.tap(find.descendant(of: rosa, matching: find.text('Seguir de vuelta')));
+    await esperar(t);
+    expect(ses.llamadas.where((l) => l.$1 == 'seguir').map((l) => l.$2['p_usuario']), ['rosa']);
+    expect(find.descendant(of: rosa, matching: find.text('41 seguidores')), findsOneWidget);
     await cerrar(t);
   });
 

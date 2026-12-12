@@ -165,7 +165,35 @@ class PerfilTarjeta {
     this.bannerUrl = '',
     this.marco = Cosmeticos.ninguno,
     this.efectoNombre = Cosmeticos.ninguno,
+    this.presentacion,
+    this.compatibilidad,
+    this.amigosComun = 0,
+    this.teSigue = false,
+    this.loSigo = false,
+    this.seguidores = 0,
+    this.puedoSeguir = false,
+    this.traeSeguimiento = false,
   });
+
+  /// Cuánto se parecen sus gustos y los míos (0 a 100); null si no hay datos o los oculta.
+  final int? compatibilidad;
+
+  /// Cuántos amigos tenemos en común.
+  final int amigosComun;
+
+  /// Lo de seguir, cuando el servidor ya lo manda en la lista (3.1.3 en adelante). Si
+  /// [traeSeguimiento] es false (servidor viejo) la app lo pide tarjeta por tarjeta.
+  final bool teSigue;
+  final bool loSigo;
+  final int seguidores;
+  final bool puedoSeguir;
+  final bool traeSeguimiento;
+
+  /// Su canción de presentación (la que suena al abrir su perfil), si eligió una.
+  final CancionFav? presentacion;
+
+  /// La canción que mejor lo presenta en la tarjeta: la de presentación o, si no, su favorita.
+  CancionFav? get cancionTarjeta => presentacion ?? cancionFav;
 
   /// Imagen de fondo (ruta `<id>/banner.jpg`), vacía si no tiene.
   final String bannerUrl;
@@ -212,20 +240,32 @@ class PerfilTarjeta {
         bannerUrl: _s(d['banner_url']),
         marco: Cosmeticos.marco(d['marco']),
         efectoNombre: Cosmeticos.efectoNombre(d['efecto_nombre']),
+        presentacion: CancionFav.desde(d['presentacion']),
+        compatibilidad: d['compatibilidad'] is num ? (d['compatibilidad'] as num).round().clamp(0, 100) : null,
+        amigosComun: _i(d['amigos_comun']).clamp(0, 100000),
+        teSigue: _b(d['te_sigue']),
+        loSigo: _b(d['lo_sigo']),
+        seguidores: _i(d['seguidores']).clamp(0, 1 << 31),
+        puedoSeguir: _b(d['puedo_seguir']),
+        traeSeguimiento: d.containsKey('lo_sigo'),
       );
 
   PerfilTarjeta conLike(bool di, int total) => PerfilTarjeta(
         id: id, usuario: usuario, nombre: nombre, fotoUrl: fotoUrl, bio: bio, cancionFav: cancionFav,
         colorPerfil: colorPerfil, relacion: relacion, likes: total, diLike: di, numSubidas: numSubidas,
         esArtista: total >= Social.likesParaArtista || esArtista, fundador: fundador, titulos: titulos,
-        bannerUrl: bannerUrl, marco: marco, efectoNombre: efectoNombre,
+        bannerUrl: bannerUrl, marco: marco, efectoNombre: efectoNombre, presentacion: presentacion,
+        compatibilidad: compatibilidad, amigosComun: amigosComun, teSigue: teSigue, loSigo: loSigo,
+        seguidores: seguidores, puedoSeguir: puedoSeguir, traeSeguimiento: traeSeguimiento,
       );
 
   PerfilTarjeta conRelacion(String r) => PerfilTarjeta(
         id: id, usuario: usuario, nombre: nombre, fotoUrl: fotoUrl, bio: bio, cancionFav: cancionFav,
         colorPerfil: colorPerfil, relacion: r, likes: likes, diLike: diLike, numSubidas: numSubidas,
         esArtista: esArtista, fundador: fundador, titulos: titulos,
-        bannerUrl: bannerUrl, marco: marco, efectoNombre: efectoNombre,
+        bannerUrl: bannerUrl, marco: marco, efectoNombre: efectoNombre, presentacion: presentacion,
+        compatibilidad: compatibilidad, amigosComun: amigosComun, teSigue: teSigue, loSigo: loSigo,
+        seguidores: seguidores, puedoSeguir: puedoSeguir, traeSeguimiento: traeSeguimiento,
       );
 }
 

@@ -95,6 +95,7 @@ def nombre_estilo(v):
 
 
 LARGO = 15             # segundos que dura el fragmento
+MAX_LARGO = 60         # las del teléfono pueden durar 5, 10, 15, 30 o 60 s
 MAX_TEXTO = 80
 MAX_LINEAS = 12
 MAX_INICIO = 600
@@ -212,7 +213,7 @@ def historia_limpia(v, ahora=None):
     c = PS.cancion_limpia(m.get("cancion"))
     if c is None:
         return None
-    largo = _entre(_i(m.get("largo"), LARGO), 5, LARGO)
+    largo = _entre(_i(m.get("largo"), LARGO), 5, MAX_LARGO)
     letra = []
     for x in m.get("letra") if isinstance(m.get("letra"), list) else []:
         if isinstance(x, (list, tuple)) and len(x) >= 2 and _s(x[1]).strip():

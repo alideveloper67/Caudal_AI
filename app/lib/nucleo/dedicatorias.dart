@@ -111,7 +111,11 @@ class ControlFragmento {
     required this.pausar,
     this.instantanea,
     this.restaurar,
+    this.posicion,
   });
+
+  /// Opcional: el segundo en que va lo que suena (para comprobar que un salto quedó donde se pidió).
+  final Duration Function()? posicion;
 
   final Json? Function() actual;
   final bool Function() sonando;

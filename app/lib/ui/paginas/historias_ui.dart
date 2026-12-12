@@ -34,6 +34,7 @@ import '../tema.dart';
 import 'compartir_letra.dart';
 import 'etiquetar_amigos.dart';
 import 'perfil_comun.dart';
+import '../plataforma.dart' show Haptico;
 import 'perfil_social_ui.dart' show haceCuanto, animacionesActivas, BotonMeGusta, colorMeGusta;
 import '../../nucleo/duracion_segura.dart';
 import '../../nucleo/ahorro.dart' show Ahorro;
@@ -1725,6 +1726,9 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
   bool buscandoLetra = true;
   int inicio = 0;
   bool _tocado = false;
+
+  /// Cuántos segundos dura la historia (5, 10, 15, 30 o 60, como en Instagram).
+  int largo = PaletaHistorias.largo.inSeconds;
   String estilo = 'portada';
   final texto = TextEditingController();
 
@@ -1737,18 +1741,49 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
   SonidoHistorias? _sonido;
   Timer? _reescuchar;
 
-  /// Vuelve a empezar el tramo cada 15 s mientras se escucha (suena en bucle, como en Instagram).
+  /// Vuelve a empezar el tramo al acabar mientras se escucha (suena en bucle, como en Instagram).
   Timer? _bucle;
   late final AnimationController _previa =
       AnimationController(vsync: this, duration: PaletaHistorias.largo);
 
   int get duracion => segundosDe(pista['duracion']);
 
+  Duration get _largo => Duration(seconds: largo);
+
   /// Hasta dónde puede empezar el fragmento.
   int get maxInicio {
     final d = duracion;
-    final tope = d > 0 ? d - PaletaHistorias.largo.inSeconds : PaletaHistorias.maxInicio;
+    final tope = d > 0 ? d - largo : PaletaHistorias.maxInicio;
     return tope.clamp(0, PaletaHistorias.maxInicio);
+  }
+
+  /// Las duraciones que caben en la canción (una de 20 s no da para 30 ni 60).
+  List<int> get largosPosibles {
+    final d = duracion;
+    final l = [for (final x in PaletaHistorias.largos) if (d <= 0 || x <= d) x];
+    return l.isEmpty ? [PaletaHistorias.largos.first] : l;
+  }
+
+  void ponerLargo(int s) {
+    if (s == largo) return;
+    setState(() {
+      largo = s;
+      inicio = inicio.clamp(0, maxInicio);
+    });
+    _previa.duration = _largo;
+    _reiniciarPrevia();
+    if (escuchando) unawaited(_escucharDeNuevo());
+  }
+
+  /// Toca una línea de la letra: el fragmento empieza justo ahí y suena.
+  Future<void> elegirLinea(int ms) async {
+    ponerInicio(ms ~/ 1000);
+    _reescuchar?.cancel();
+    if (!escuchando) {
+      await alternarEscuchar();
+    } else {
+      await _escucharDeNuevo();
+    }
   }
 
   CancionFav get cancion => CancionFav.dePista(pista);
@@ -1758,10 +1793,11 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
         id: 0,
         cancion: cancion,
         inicio: inicio,
+        largo: _largo,
         texto: PaletaHistorias.limpiarTexto(texto.text),
         // sin selector de emojis: se escriben con el teclado dentro del texto
         estilo: estilo,
-        letra: letraDelTramo(lineas, inicio),
+        letra: letraDelTramo(lineas, inicio, largo: _largo),
         esMia: true,
         vista: true,
         etiquetas: etiquetas,
@@ -1794,7 +1830,8 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
     setState(() {
       buscandoLetra = true;
       lineas = const [];
-      if (!_tocado) inicio = inicioSugerido(duracion, const []);
+      if (!largosPosibles.contains(largo)) largo = largosPosibles.last;
+      if (!_tocado) inicio = inicioSugerido(duracion, const [], largo: largo);
       _paleta = widget.conPaleta ? paletaEnCache(cancion.miniatura) : null;
     });
     if (widget.conPaleta && _paleta == null) {
@@ -1807,7 +1844,7 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
     setState(() {
       lineas = l;
       buscandoLetra = false;
-      if (!_tocado) inicio = inicioSugerido(duracion, l);
+      if (!_tocado) inicio = inicioSugerido(duracion, l, largo: largo);
     });
   }
 
@@ -1869,7 +1906,7 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
     if (!mounted || !escuchando) return;
     if (ok) {
       _reiniciarPrevia();
-      _bucle = Timer(PaletaHistorias.largo, _escucharDeNuevo);
+      _bucle = Timer(_largo, _escucharDeNuevo);
     }
   }
 
@@ -1913,7 +1950,7 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
     try {
       final h = await api.publicar(
           cancion: b.cancion, inicio: b.inicio, texto: b.texto, emoji: null, estilo: b.estilo, letra: b.letra,
-          etiquetas: [for (final p in etiquetas) p.usuario]);
+          etiquetas: [for (final p in etiquetas) p.usuario], largo: largo);
       if (!mounted) return;
       escuchando = false;
       _bucle?.cancel();
@@ -1960,7 +1997,8 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
         ),
         ListView(
           padding: EdgeInsets.fromLTRB(
-              Esp.lado, MediaQuery.paddingOf(context).top + kToolbarHeight + 6, Esp.lado, 130 + BarraTramo.altoTotal + abajo),
+              Esp.lado, MediaQuery.paddingOf(context).top + kToolbarHeight + 6, Esp.lado,
+              130 + BarraTramo.altoTotal + SelectorLargo.alto + 8 + abajo),
           children: [
             // vista previa en vivo (un toque la escucha)
             Center(
@@ -1986,7 +2024,7 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
                         animation: _previa,
                         builder: (_, _) => LienzoHistoria(
                           historia: b,
-                          ms: (_previa.value * PaletaHistorias.largo.inMilliseconds).round(),
+                          ms: (_previa.value * largo * 1000).round(),
                           paleta: _paleta,
                           animar: widget.animar && animacionesActivas(context),
                         ),
@@ -2072,6 +2110,19 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
                 ),
               ),
             ),
+            // elegir el tramo por la letra, como en Instagram: tocar una línea y empieza ahí
+            if (lineas.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              ElegirPorLetra(
+                key: const ValueKey('elegir_por_letra'),
+                lineas: lineas,
+                inicio: inicio,
+                largo: largo,
+                maxInicio: maxInicio,
+                color: colores.acento,
+                alElegir: elegirLinea,
+              ),
+            ],
             // sin letra con tiempos: se avisa una vez, sin más controles (el tramo se elige en la tira de abajo)
             if (!buscandoLetra && lineas.isEmpty)
               const Padding(
@@ -2198,10 +2249,19 @@ class CrearHistoriaPaginaState extends State<CrearHistoriaPagina> with SingleTic
               ),
             ),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
+              SelectorLargo(
+                key: const ValueKey('selector_largo'),
+                opciones: largosPosibles,
+                elegido: largo,
+                color: colores.acento,
+                alElegir: ponerLargo,
+              ),
+              const SizedBox(height: 8),
               BarraTramo(
                 key: const ValueKey('tira_fragmento'),
-                duracion: duracion > 0 ? duracion : maxInicio + PaletaHistorias.largo.inSeconds,
+                duracion: duracion > 0 ? duracion : maxInicio + largo,
                 inicio: inicio,
+                largo: largo,
                 maxInicio: maxInicio,
                 lineas: lineas,
                 color: colores.acento,
@@ -2340,6 +2400,216 @@ String _tiempo(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
 ///
 /// Las barras no son el audio de verdad (no se descarga la canción para dibujarla): salen de la propia
 /// canción (siempre las mismas para ella) y suben donde se canta, para orientarse con la letra.
+/// «5 s · 10 s · 15 s · 30 s · 60 s»: cuánto dura la historia, como en Instagram.
+class SelectorLargo extends StatelessWidget {
+  const SelectorLargo({super.key, required this.opciones, required this.elegido, required this.color, required this.alElegir});
+  final List<int> opciones;
+  final int elegido;
+  final Color color;
+  final void Function(int) alElegir;
+
+  static const alto = 36.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final tinta = color.computeLuminance() > 0.45 ? const Color(0xFF111111) : Colors.white;
+    return SizedBox(
+      height: alto,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(color: C.superficie2.withValues(alpha: 0.9), borderRadius: BorderRadius.circular(999)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            for (final s in opciones)
+              Semantics(
+                button: true,
+                selected: s == elegido,
+                label: 'Que dure $s segundos',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    Haptico.seleccion();
+                    alElegir(s);
+                  },
+                  child: AnimatedContainer(
+                    duration: Mov.rapido,
+                    curve: Curves.easeOutCubic,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: s == elegido ? color : Colors.transparent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text('$s s',
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: s == elegido ? tinta : C.texto2,
+                            fontFeatures: const [FontFeature.tabularFigures()])),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Elegir el tramo por la letra (como en Instagram): las líneas en fila; tocar una hace que la
+/// historia empiece justo ahí. Las que entran en el tramo elegido salen resaltadas.
+class ElegirPorLetra extends StatefulWidget {
+  const ElegirPorLetra({
+    super.key,
+    required this.lineas,
+    required this.inicio,
+    required this.largo,
+    required this.maxInicio,
+    required this.color,
+    required this.alElegir,
+  });
+  final List<(int, String)> lineas;
+  final int inicio;
+  final int largo;
+  final int maxInicio;
+  final Color color;
+  final Future<void> Function(int ms) alElegir;
+
+  @override
+  State<ElegirPorLetra> createState() => _ElegirPorLetraState();
+}
+
+class _ElegirPorLetraState extends State<ElegirPorLetra> {
+  final _scroll = ScrollController();
+  int _ultimaVisible = -1;
+  static const _ancho = 196.0;
+
+  List<(int, String)> get _lineas => [
+        for (final l in widget.lineas)
+          if (l.$2.trim().isNotEmpty && l.$1 ~/ 1000 <= widget.maxInicio) l
+      ];
+
+  int _primeraDelTramo(List<(int, String)> ls) {
+    final desde = widget.inicio * 1000;
+    var i = 0;
+    for (var k = 0; k < ls.length; k++) {
+      if (ls[k].$1 <= desde + 999) i = k;
+    }
+    return i;
+  }
+
+  @override
+  void didUpdateWidget(ElegirPorLetra old) {
+    super.didUpdateWidget(old);
+    if (old.inicio != widget.inicio) WidgetsBinding.instance.addPostFrameCallback((_) => _mostrarActual());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _mostrarActual());
+  }
+
+  /// Lleva la fila a la línea donde empieza el tramo (al arrastrar la tira también se mueve).
+  void _mostrarActual() {
+    if (!mounted) return;
+    final i = _primeraDelTramo(_lineas);
+    if (i == _ultimaVisible) return;
+    _ultimaVisible = i;
+    // solo la fila (ensureVisible movería también la página)
+    if (!_scroll.hasClients) return;
+    final destino = (i * (_ancho + 8) - 16).clamp(0.0, _scroll.position.maxScrollExtent);
+    unawaited(_scroll.animateTo(destino, duration: Mov.normal, curve: Curves.easeOutCubic));
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ls = _lineas;
+    final desde = widget.inicio * 1000;
+    final hasta = desde + widget.largo * 1000;
+    final primera = _primeraDelTramo(ls);
+    final tinta = widget.color.computeLuminance() > 0.45 ? const Color(0xFF111111) : Colors.white;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.only(left: 4, bottom: 8),
+        child: Row(children: [
+          Icon(Icons.lyrics_rounded, size: 16, color: widget.color),
+          const SizedBox(width: 6),
+          const Expanded(
+            child: Text('Toca una línea para empezar ahí',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: C.texto2)),
+          ),
+        ]),
+      ),
+      SizedBox(
+        height: 72,
+        child: ListView.separated(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          itemCount: ls.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (context, i) {
+            final l = ls[i];
+            final empieza = i == primera;
+            final dentro = !empieza && l.$1 > desde && l.$1 < hasta;
+            return Semantics(
+              button: true,
+              selected: empieza,
+              label: 'Empezar en ${_tiempo(l.$1 ~/ 1000)}: ${l.$2}',
+              excludeSemantics: true,
+              child: GestureDetector(
+                onTap: () {
+                  Haptico.seleccion();
+                  widget.alElegir(l.$1);
+                },
+                child: AnimatedContainer(
+                  duration: Mov.rapido,
+                  width: _ancho,
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  decoration: BoxDecoration(
+                    color: empieza
+                        ? widget.color
+                        : dentro
+                            ? widget.color.withValues(alpha: 0.2)
+                            : C.superficie2,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                        color: empieza ? Colors.transparent : widget.color.withValues(alpha: dentro ? 0.45 : 0.18)),
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Text(_tiempo(l.$1 ~/ 1000),
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: empieza ? tinta.withValues(alpha: 0.75) : C.texto3,
+                            fontFeatures: const [FontFeature.tabularFigures()])),
+                    const SizedBox(height: 2),
+                    Text(l.$2,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 13,
+                            height: 1.2,
+                            fontWeight: FontWeight.w700,
+                            color: empieza ? tinta : C.texto)),
+                  ]),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    ]);
+  }
+}
+
 class BarraTramo extends StatefulWidget {
   const BarraTramo({
     super.key,
@@ -2352,7 +2622,11 @@ class BarraTramo extends StatefulWidget {
     this.alEmpezar,
     this.alSoltar,
     this.semilla = '',
+    this.largo = 15,
   });
+
+  /// Cuántos segundos abarca el recuadro (lo que dura la historia).
+  final int largo;
 
   /// Lo que dura la canción, en segundos.
   final int duracion;
@@ -2373,8 +2647,12 @@ class BarraTramo extends StatefulWidget {
   static const altoTiempo = 24.0;
   static const altoTotal = altoTira + altoTiempo;
 
-  /// Cuántos píxeles mide un segundo: el recuadro de 15 s ocupa algo menos de la mitad de la tira.
-  static double pixelesPorSegundo(double ancho) => math.min(ancho * 0.42, 170.0) / PaletaHistorias.largo.inSeconds;
+  /// Cuántos píxeles mide un segundo: el recuadro ocupa algo menos de la mitad de la tira (para 5 s
+  /// algo menos, para 60 s algo más) y dentro caben los segundos que dura la historia.
+  static double pixelesPorSegundo(double ancho, [int largo = 15]) {
+    final ventana = math.min(ancho * 0.42, 170.0) * (largo <= 5 ? 0.7 : largo >= 60 ? 1.45 : largo >= 30 ? 1.2 : 1.0);
+    return math.min(ventana, ancho - 48) / largo;
+  }
 
   @override
   State<BarraTramo> createState() => _BarraTramoState();
@@ -2397,7 +2675,7 @@ class _BarraTramoState extends State<BarraTramo> {
   }
 
   List<double> _calcularAlturas() {
-    final total = math.max(widget.duracion, PaletaHistorias.largo.inSeconds + 1);
+    final total = math.max(widget.duracion, widget.largo + 1);
     final n = (total / _paso).ceil();
     final azar = math.Random(widget.semilla.codeUnits.fold<int>(17, (a, b) => (a * 31 + b) & 0x7FFFFFFF));
     // dónde se canta: las barras suben ahí
@@ -2442,10 +2720,10 @@ class _BarraTramoState extends State<BarraTramo> {
     final maxInicio = widget.maxInicio;
     return LayoutBuilder(builder: (context, caja) {
       final ancho = caja.maxWidth;
-      final pps = BarraTramo.pixelesPorSegundo(ancho);
+      final pps = BarraTramo.pixelesPorSegundo(ancho, widget.largo);
       return Semantics(
         slider: true,
-        label: 'Inicio del fragmento. Arrastra para elegir los 15 segundos',
+        label: 'Inicio del fragmento. Arrastra para elegir los ${widget.largo} segundos',
         value: _tiempo(inicio),
         increasedValue: _tiempo(math.min(maxInicio, inicio + 1)),
         decreasedValue: _tiempo(math.max(0, inicio - 1)),
@@ -2480,7 +2758,7 @@ class _BarraTramoState extends State<BarraTramo> {
                 SizedBox(
                   height: BarraTramo.altoTiempo,
                   child: Center(
-                    child: Text(_tiempo(inicio),
+                    child: Text('${_tiempo(inicio)} – ${_tiempo(math.min(inicio + widget.largo, math.max(widget.duracion, inicio + widget.largo)))}',
                         style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
@@ -2498,6 +2776,7 @@ class _BarraTramoState extends State<BarraTramo> {
                         paso: _paso,
                         inicio: _arrastre ?? inicio.toDouble(),
                         pps: pps,
+                        largo: widget.largo,
                         color: widget.color,
                         activa: _arrastre != null,
                       ),
@@ -2515,7 +2794,8 @@ class _BarraTramoState extends State<BarraTramo> {
 
 class _PintorTira extends CustomPainter {
   _PintorTira({required this.alturas, required this.paso, required this.inicio, required this.pps, required this.color,
-      required this.activa});
+      required this.activa, this.largo = 15});
+  final int largo;
   final List<double> alturas;
   final double paso;
   final double inicio;
@@ -2525,7 +2805,6 @@ class _PintorTira extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final largo = PaletaHistorias.largo.inSeconds;
     final anchoVentana = largo * pps;
     final x0 = (size.width - anchoVentana) / 2;
     final ventana = Rect.fromLTWH(x0, 2, anchoVentana, size.height - 4);
@@ -2568,7 +2847,8 @@ class _PintorTira extends CustomPainter {
 
   @override
   bool shouldRepaint(_PintorTira old) =>
-      old.inicio != inicio || old.pps != pps || old.color != color || old.activa != activa || !identical(old.alturas, alturas);
+      old.inicio != inicio || old.pps != pps || old.largo != largo || old.color != color || old.activa != activa ||
+      !identical(old.alturas, alturas);
 }
 
 // ============================================================ la respuesta en el chat

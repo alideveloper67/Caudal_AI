@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:caudal/nucleo/coleccion.dart' show Json;
 import 'package:caudal/nucleo/dedicatorias.dart' show ControlFragmento;
 import 'package:caudal/nucleo/historias.dart';
@@ -260,7 +262,7 @@ void main() {
         texto: '  hola   ',
         emoji: '💩',
         estilo: 'SAKURA',
-        letra: [for (var i = 0; i < 20; i++) (i * 100, 'l$i')],
+        letra: [for (var i = 0; i < 40; i++) (i * 100, 'l$i')],
       );
       expect(h?.id, 7);
       final p = f.de('publicar_historia').single;
@@ -270,6 +272,22 @@ void main() {
       expect(p['p_estilo'], 'sakura');
       expect((p['p_letra'] as List).length, PaletaHistorias.maxLineas);
       expect((p['p_cancion'] as Map)['video_id'], 'abc123');
+    });
+
+    test('la duración: 15 no se manda (servidor viejo), las demás sí; se leen hasta 60 s', () async {
+      final f = _ApiFalsa()..respuestas['publicar_historia'] = _historia(7, mia: true);
+      const c = CancionFav(videoId: 'abc123', titulo: 'Canción', artista: 'Artista');
+      await f.api.publicar(cancion: c, inicio: 0);
+      expect(f.de('publicar_historia').last.containsKey('p_largo'), isFalse);
+      await f.api.publicar(cancion: c, inicio: 0, largo: 30);
+      expect(f.de('publicar_historia').last['p_largo'], 30);
+      await f.api.publicar(cancion: c, inicio: 0, largo: 44);
+      expect(f.de('publicar_historia').last['p_largo'], 30, reason: 'la más cercana de las que se ofrecen');
+      expect(Historia.desde({..._historia(1), 'largo': 60})!.largo, const Duration(seconds: 60));
+      expect(Historia.desde({..._historia(1), 'largo': 500})!.largo, const Duration(seconds: 60));
+      expect(Historia.desde({..._historia(1), 'largo': 2})!.largo, const Duration(seconds: 5));
+      expect(letraDelTramo([(10000, 'a'), (40000, 'b'), (80000, 'c')], 5, largo: const Duration(seconds: 60)),
+          [(5000, 'a'), (35000, 'b')]);
     });
 
     test('leer sin el servidor actualizado no rompe nada; sin red, sí avisa', () async {
@@ -324,6 +342,44 @@ void main() {
       await s.cerrar();
       expect(r.devueltas.single.$2, isTrue, reason: 'sonaba: vuelve a sonar');
       expect(r.actual?['clave'], 'yt:antes');
+    });
+
+    test('si el primer salto se pierde (la canción aún cargaba), lo repite hasta quedar en su segundo', () async {
+      var actual = <String, dynamic>{};
+      var sonando = false;
+      var pos = Duration.zero;
+      var dur = const Duration(seconds: 30); // la duración de la canción ANTERIOR (aún no llegó la nueva)
+      final saltos = <Duration>[];
+      final control = ControlHistoria(
+        fragmento: ControlFragmento(
+          actual: () => actual,
+          sonando: () => sonando,
+          duracion: () => dur,
+          posicion: () => pos,
+          reproducir: (p) async {
+            actual = p;
+            sonando = true;
+            // la duración de verdad llega un poco después
+            unawaited(Future<void>.delayed(const Duration(milliseconds: 4), () => dur = const Duration(minutes: 3)));
+          },
+          buscar: (d) async {
+            saltos.add(d);
+            // los dos primeros saltos los ignora el motor; luego ya obedece
+            if (saltos.length >= 3) pos = d;
+          },
+          pausar: () async => sonando = false,
+        ),
+        ocupado: () => sonando,
+        reanudar: () async => sonando = true,
+        tomarCola: () => null,
+        devolverCola: (_, _) async {},
+      );
+      final s = SonidoHistorias(control, paso: const Duration(milliseconds: 1));
+      await s.abrir();
+      expect(await s.sonar(Historia.desde(_historia(1, inicio: 42))!), isTrue);
+      expect(pos, const Duration(seconds: 42), reason: 'suena desde donde se eligió, no desde el principio');
+      expect(saltos.length, 3);
+      await s.cerrar();
     });
 
     test('si no sonaba nada, el fragmento queda en pausa al cerrar', () async {
@@ -738,7 +794,7 @@ void main() {
       // la tira del fragmento va fija abajo, como en Instagram: se ve el inicio y no hay botones de pasos
       final tira = find.byKey(const ValueKey('tira_fragmento'));
       expect(tira, findsOneWidget);
-      expect(find.descendant(of: tira, matching: find.text('1:01')), findsOneWidget);
+      expect(find.descendant(of: tira, matching: find.text('1:01 – 1:16')), findsOneWidget);
       expect(find.text('−5 s'), findsNothing);
       expect(find.text('Escuchar'), findsNothing);
       // zona táctil cómoda para el dedo
@@ -748,7 +804,7 @@ void main() {
       await t.drag(tira, Offset(5 * pps, 0));
       await t.pump();
       expect(estado.inicio, 56);
-      expect(find.descendant(of: tira, matching: find.text('0:56')), findsOneWidget);
+      expect(find.descendant(of: tira, matching: find.text('0:56 – 1:11')), findsOneWidget);
       // y hacia la izquierda avanza
       await t.drag(tira, Offset(-2 * pps, 0));
       await t.pump();
@@ -785,6 +841,83 @@ void main() {
       ]);
       expect(publicada?.id, 10);
       expect(t.takeException(), isNull);
+    });
+
+    testWidgets('el creador: elegir la duración (5 a 60 s) y empezar tocando una línea de la letra', (t) async {
+      final f = _ApiFalsa()..respuestas['publicar_historia'] = _historia(10, mia: true);
+      final lineas = [(20000, 'Uno'), (55000, 'Antes del estribillo'), (61000, 'El estribillo'), (90000, 'Puente')];
+      await t.pumpWidget(_app(Builder(
+        builder: (context) => Center(
+          child: TextButton(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => CrearHistoriaPagina(
+                api: f.api,
+                pista: {..._cancion, 'duracion': 180},
+                cargarLetra: (_) async => lineas,
+                conSonido: false,
+                conPaleta: false,
+                animar: false,
+              ),
+            )),
+            child: const Text('crear'),
+          ),
+        ),
+      )));
+      await t.tap(find.text('crear'));
+      await t.pumpAndSettle();
+      final estado = t.state<CrearHistoriaPaginaState>(find.byType(CrearHistoriaPagina));
+      expect(estado.largo, 15);
+      for (final s in ['5 s', '10 s', '15 s', '30 s', '60 s']) {
+        expect(find.text(s), findsOneWidget);
+      }
+      await t.tap(find.text('30 s'));
+      await t.pump();
+      expect(estado.largo, 30);
+      final tira = find.byKey(const ValueKey('tira_fragmento'));
+      expect(find.descendant(of: tira, matching: find.text('1:01 – 1:31')), findsOneWidget);
+      // tocar una línea de la letra: empieza ahí y se pone a sonar
+      final letra = find.byKey(const ValueKey('elegir_por_letra'));
+      await t.scrollUntilVisible(letra, 150, scrollable: find.byType(Scrollable).first);
+      // que quede encima del panel fijo de abajo (la tira y «Compartir»)
+      Scrollable.ensureVisible(t.element(letra), alignment: 0.3);
+      await t.pumpAndSettle();
+      expect(letra, findsOneWidget);
+      final puente = find.descendant(of: letra, matching: find.text('Puente'));
+      await t.dragUntilVisible(puente, find.descendant(of: letra, matching: find.byType(ListView)), const Offset(-120, 0));
+      await t.pumpAndSettle();
+      // centrada en la fila y en la página (por encima del panel fijo de abajo)
+      unawaited(Scrollable.ensureVisible(t.element(puente), alignment: 0.5));
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: letra, matching: find.text('Puente')));
+      await t.pump();
+      expect(estado.inicio, 90);
+      expect(estado.escuchando, isTrue);
+      expect(find.descendant(of: tira, matching: find.text('1:30 – 2:00')), findsOneWidget);
+      await t.tap(find.text('Compartir'));
+      await t.pumpAndSettle();
+      final p = f.de('publicar_historia').single;
+      expect(p['p_largo'], 30);
+      expect(p['p_inicio'], 90);
+      expect(p['p_letra'], [
+        [0, 'Puente'],
+      ]);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('una canción corta solo ofrece las duraciones que caben', (t) async {
+      final f = _ApiFalsa();
+      await t.pumpWidget(_app(CrearHistoriaPagina(
+        api: f.api,
+        pista: {..._cancion, 'duracion': 25},
+        cargarLetra: (_) async => const [],
+        conSonido: false,
+        conPaleta: false,
+        animar: false,
+      )));
+      await t.pumpAndSettle();
+      expect(find.text('15 s'), findsOneWidget);
+      expect(find.text('30 s'), findsNothing);
+      expect(find.text('60 s'), findsNothing);
     });
 
     testWidgets('el creador avisa si la canción no tiene letra con tiempos', (t) async {

@@ -202,6 +202,13 @@ class SeguimientoControl extends ChangeNotifier {
   Seguimiento? get dato => _dato;
   bool get ocupado => _ocupado;
 
+  /// Usa unos contadores que ya llegaron por otro lado (la lista de «Perfiles de Caudal»), sin pedir nada.
+  void poner(Seguimiento d) {
+    if (_cerrado) return;
+    _dato = d;
+    notifyListeners();
+  }
+
   /// Pide los contadores (sin red, se queda como estaba).
   Future<void> cargar() async {
     final a = api;

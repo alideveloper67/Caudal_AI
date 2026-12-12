@@ -42,11 +42,18 @@ class PaletaHistorias {
   /// nuevos (vinilo, neón…) tienen dibujo propio. La lista vive en [DisenosHistoria].
   static final List<String> estilos = DisenosHistoria.claves;
 
-  /// Lo que dura el fragmento de cada historia.
+  /// Lo que dura el fragmento de cada historia si no se elige otra cosa.
   static const largo = Duration(seconds: 15);
 
+  /// Las duraciones que se pueden elegir (como en Instagram). El servidor guarda la más cercana.
+  static const largos = [5, 10, 15, 30, 60];
+
+  /// La duración elegible más cercana a [s] segundos.
+  static int largoValido(int s) =>
+      largos.reduce((a, b) => (a - s).abs() <= (b - s).abs() ? a : b);
+
   static const maxTexto = 80;
-  static const maxLineas = 12;
+  static const maxLineas = 30;
   static const maxInicio = 600;
   static const maxRespuesta = 300;
 
@@ -115,9 +122,9 @@ int lineaActiva(List<(int, String)> letra, int ms) {
 
 /// Dónde empezar por defecto: cerca del estribillo (un tercio de la canción), pegado a una línea de
 /// la letra si hay una cerca, y sin pasarse del final ni de los 10 minutos.
-int inicioSugerido(int duracionSegundos, List<(int, String)> lineas) {
-  if (duracionSegundos <= 20) return 0;
-  final tope = (duracionSegundos - PaletaHistorias.largo.inSeconds).clamp(0, PaletaHistorias.maxInicio);
+int inicioSugerido(int duracionSegundos, List<(int, String)> lineas, {int largo = 15}) {
+  if (duracionSegundos <= largo + 5) return 0;
+  final tope = (duracionSegundos - largo).clamp(0, PaletaHistorias.maxInicio);
   var objetivo = (duracionSegundos / 3).round();
   final cercanas = [for (final l in lineas) if ((l.$1 ~/ 1000 - objetivo).abs() <= 12) l.$1 ~/ 1000];
   if (cercanas.isNotEmpty) {
@@ -200,7 +207,7 @@ class Historia {
     if (m == null || _i(m['id']) <= 0) return null;
     final c = CancionFav.desde(m['cancion']);
     if (c == null || c.videoId.isEmpty) return null;
-    final largo = _i(m['largo'], 15).clamp(5, 15);
+    final largo = _i(m['largo'], 15).clamp(5, 60);
     return Historia(
       id: _i(m['id']),
       cancion: c,
@@ -508,6 +515,7 @@ class HistoriasApi {
     String estilo = 'portada',
     List<(int, String)> letra = const [],
     List<String> etiquetas = const [],
+    int largo = 15,
   }) async {
     // Solo se manda p_etiquetas si hay alguna: así sigue funcionando contra un servidor viejo.
     final et = Etiquetas.limpiar(etiquetas, Etiquetas.maxHistoria);
@@ -519,6 +527,8 @@ class HistoriasApi {
         'p_estilo': PaletaHistorias.estiloValido(estilo),
         'p_letra': [for (final l in letra.take(PaletaHistorias.maxLineas)) [l.$1, l.$2]],
         if (et.isNotEmpty) 'p_etiquetas': et,
+        // solo si no es la de siempre: así un servidor viejo (sin p_largo) sigue aceptándola
+        if (largo != 15) 'p_largo': PaletaHistorias.largoValido(largo),
       }));
   }
 
@@ -647,13 +657,37 @@ class SonidoHistorias {
         esperado += paso;
       }
       if (gen != _gen) return false;
-      final dur = f.duracion();
-      if (dur == Duration.zero || inicio < dur.inSeconds - 5) {
-        await f.buscar(Duration(seconds: inicio));
-      }
+      await _irAlInicio(f, inicio, gen);
       return gen == _gen;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Salta al segundo [inicio] y comprueba que de verdad quedó ahí. Una canción recién puesta a veces
+  /// aún no admite saltos (o sigue con la duración de la anterior): el salto se perdía y la historia
+  /// sonaba desde el principio. Se repite hasta que la posición cuadra (unos 3 s como mucho).
+  Future<void> _irAlInicio(ControlFragmento f, int inicio, int gen) async {
+    if (inicio <= 0) return;
+    final objetivo = Duration(seconds: inicio);
+    var esperas = 0;
+    for (var intento = 0; intento < 8;) {
+      if (gen != _gen) return;
+      final dur = f.duracion();
+      // pasado el final de la canción no se salta (si la duración aún es la de la anterior, se espera
+      // a que llegue la de verdad, unos 3 s como mucho)
+      if (dur > Duration.zero && inicio >= dur.inSeconds - 1) {
+        if (++esperas > 15) return;
+        await Future<void>.delayed(paso);
+        continue;
+      }
+      intento++;
+      await f.buscar(objetivo);
+      final pos = f.posicion;
+      if (pos == null) return; // sin forma de comprobarlo: un salto, como siempre
+      await Future<void>.delayed(paso * 2);
+      if (gen != _gen) return;
+      if ((pos() - objetivo).inMilliseconds.abs() < 2500) return;
     }
   }
 
